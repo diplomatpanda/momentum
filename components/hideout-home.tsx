@@ -22,7 +22,6 @@ import {
 import Link from "next/link";
 import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
 import { SuccessToast, useSuccessToast } from "./success-toast";
-import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
 const dateRange = new Intl.DateTimeFormat("en", {
@@ -65,9 +64,7 @@ export function HideoutHome() {
     { value: string; label: string }[]
   >([]);
   const [taskTitle, setTaskTitle] = useState("");
-  const [openAfterCreate, setOpenAfterCreate] = useState(false);
   const [error, setError] = useState("");
-  const [editor, setEditor] = useState<"open" | "closed" | null>(null);
   const [taskOpener, setTaskOpener] = useState<HTMLButtonElement | null>(null);
   const [taskNotice, showTaskNotice] = useSuccessToast();
   const [completedTask, setCompletedTask] = useState<{
@@ -185,18 +182,6 @@ export function HideoutHome() {
     };
   }, [hasActiveAgent]);
 
-  useEffect(() => {
-    const openWeeklyLink = () => {
-      if (window.location.hash === "#weekly-shortlist") setEditor("open");
-    };
-    const timer = window.setTimeout(openWeeklyLink, 0);
-    window.addEventListener("hashchange", openWeeklyLink);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("hashchange", openWeeklyLink);
-    };
-  }, []);
-
   useLayoutEffect(() => {
     const previous = focusedCardControl.current;
     if (
@@ -216,22 +201,19 @@ export function HideoutHome() {
         `[data-hideout-task-id="${CSS.escape(highlightTaskId)}"]`,
       );
       if (!card) return;
-      if (editor !== "open") {
-        card.scrollIntoView({
-          block: "nearest",
-          behavior: window.matchMedia("(prefers-reduced-motion: reduce)")
-            .matches
-            ? "instant"
-            : "smooth",
-        });
-      }
+      card.scrollIntoView({
+        block: "nearest",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+      });
       clear = window.setTimeout(() => setHighlightTaskId(null), 1_800);
     }, 0);
     return () => {
       window.clearTimeout(timer);
       if (clear !== undefined) window.clearTimeout(clear);
     };
-  }, [editor, highlightTaskId, taskOpener, work]);
+  }, [highlightTaskId, taskOpener, work]);
 
   const weeklyItems = work?.items ?? [];
   const completed = weeklyItems.filter(isComplete);
@@ -314,7 +296,11 @@ export function HideoutHome() {
 
   return (
     <>
-      <section className="hideout-work" aria-labelledby="this-week-heading">
+      <section
+        id="weekly-shortlist"
+        className="hideout-work"
+        aria-labelledby="this-week-heading"
+      >
         <div className="hideout-week-heading">
           <div>
             <h2 ref={weekHeading} id="this-week-heading" tabIndex={-1}>
@@ -333,15 +319,6 @@ export function HideoutHome() {
             )}
           </div>
           <div className="hideout-week-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              aria-expanded={editor === "open"}
-              aria-controls="weekly-shortlist"
-              onClick={() => setEditor(editor === "open" ? "closed" : "open")}
-            >
-              {editor === "open" ? "Close editor" : "Edit week"}
-            </button>
             <button
               type="button"
               className="secondary-button hideout-add-task"
@@ -372,23 +349,12 @@ export function HideoutHome() {
                 } catch {
                   setRecentParents([]);
                 }
-                setOpenAfterCreate(false);
                 setTaskOpener(event.currentTarget);
               }}
             >
               <Plus size={20} aria-hidden="true" />
             </button>
           </div>
-        </div>
-        <div id="weekly-shortlist">
-          {editor && (
-            <div hidden={editor !== "open"}>
-              <WeeklyShortlistPanel
-                onSaved={refresh}
-                currentWeekStart={work?.weekStart}
-              />
-            </div>
-          )}
         </div>
         {error && (
           <div className="hideout-work-message">
@@ -559,10 +525,6 @@ export function HideoutHome() {
               setHighlightTaskId(result.task.id);
               setBatchTitles((titles) => [...titles, field(fields, "title")]);
               setTaskTitle("");
-              if (openAfterCreate) {
-                closeTaskForm();
-                router.push("/tasks/" + encodeURIComponent(result.task.id));
-              }
             }
             showTaskNotice("Task added to this week");
             router.refresh();
@@ -637,14 +599,6 @@ export function HideoutHome() {
               </ul>
             </details>
           )}
-          <label>
-            <input
-              type="checkbox"
-              checked={openAfterCreate}
-              onChange={(event) => setOpenAfterCreate(event.target.checked)}
-            />
-            Open task after creating
-          </label>
           <label>
             Notes (optional)
             <textarea name="notes" rows={3} />

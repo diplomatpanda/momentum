@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
 
-test("weekly editor loads choices on demand and refresh failures retain the last week", async ({
+test("hideout keeps weekly work visible without an editor", async ({
   page,
   baseURL,
 }) => {
@@ -29,8 +29,9 @@ test("weekly editor loads choices on demand and refresh failures retain the last
     page.getByText("No tasks, quests, or reviews planned this week."),
   ).toBeVisible();
   expect(choiceReads).toBe(0);
-  await page.getByRole("button", { name: "Edit week" }).click();
-  await expect.poll(() => choiceReads).toBeGreaterThan(0);
+  await expect(
+    page.getByRole("button", { name: "Edit week", exact: true }),
+  ).toHaveCount(0);
   fail = true;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(

@@ -523,6 +523,10 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     await dialog
       .getByLabel("Goal")
       .fill("Draft a release packaging checklist.");
+    await expect(
+      dialog.getByRole("option", { name: "Auto", exact: true }),
+    ).toHaveCount(1);
+    await expect(dialog.getByText(/Auto matches the task goal/)).toHaveCount(0);
     await dialog
       .getByRole("combobox", { name: "Companion" })
       .selectOption(agentId);

@@ -41,12 +41,10 @@ test("lists Scratch captures and existing tagged items using their Library recor
   await page.reload();
   await expect(existing).toHaveAttribute("href", `/library/${note.id}`);
 
-  await scratch
-    .getByRole("searchbox", { name: "Search Scratch" })
-    .fill(noteText);
-  await expect(scratch.getByText(/1 item matching/)).toBeVisible();
-  await expect(scratch.getByRole("listitem")).toHaveCount(1);
-  await scratch.getByRole("searchbox", { name: "Search Scratch" }).fill("");
+  await expect(
+    scratch.getByRole("searchbox", { name: "Search Scratch" }),
+  ).toHaveCount(0);
+  await expect(scratch.getByLabel("Order")).toHaveCount(0);
 
   const captureTitle = `Scratch thought ${suffix}`;
   const captureText = `${captureTitle}\nKeep the exact second line.`;
@@ -65,7 +63,7 @@ test("lists Scratch captures and existing tagged items using their Library recor
       candidate.request().method() === "POST" &&
       new URL(candidate.url()).pathname === "/api/library",
   );
-  await dialog.getByRole("button", { name: /Save to Scratch/i }).click();
+  await dialog.getByRole("button", { name: /^Save$/ }).click();
   const saved = await pending;
   expect(saved.status()).toBe(201);
   const { item } = await saved.json();
@@ -341,7 +339,7 @@ test("keeps an older submitted draft from creating a duplicate Scratch item", as
   await expect(dialog.getByLabel("Context (optional)")).toHaveValue(
     "Older draft context",
   );
-  const save = dialog.getByRole("button", { name: /Save to Scratch/i });
+  const save = dialog.getByRole("button", { name: /^Save$/ });
   await save.click();
   await expect(dialog.getByRole("alert")).toContainText(
     "This draft was already submitted.",

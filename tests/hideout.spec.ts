@@ -30,7 +30,7 @@ test.describe("M2-04 live Hideout", () => {
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Edit week", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Next task" })).toHaveCount(
       0,
     );

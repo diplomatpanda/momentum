@@ -651,9 +651,9 @@ test.describe("M15-01 journey evidence", () => {
           ).toBeVisible();
           await page
             .getByRole("combobox", { name: "Project filter" })
-            .selectOption(project.id);
+            .fill(project.name);
           await page
-            .getByRole("button", { name: "Expand all", exact: true })
+            .getByRole("option", { name: project.name, exact: true })
             .click();
           await page
             .getByRole("button", { name: new RegExp(quest.title) })

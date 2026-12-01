@@ -59,8 +59,7 @@ type OpenForm = {
 type SourceItem = SourceQuestItem;
 type SourceIssue = "archived" | "missing" | "unavailable";
 
-function projectPickerLabel(project: Project, projects: Project[]) {
-  const byId = new Map(projects.map((item) => [item.id, item]));
+function projectPickerLabel(project: Project, byId: Map<string, Project>) {
   const names = [project.name];
   const seen = new Set([project.id]);
   let parentId = project.parentProjectId;
@@ -98,6 +97,7 @@ export function TasksWorkspace({
   initialSourceIssue,
   initialTaskSearch,
   initialProjectFilter,
+  initialProjectQuery,
 }: {
   workspace: Workspace;
   groups: QuestGroup[] | null;
@@ -106,6 +106,7 @@ export function TasksWorkspace({
   initialSourceIssue?: SourceIssue | null;
   initialTaskSearch?: string;
   initialProjectFilter?: string;
+  initialProjectQuery?: string;
 }) {
   const router = useRouter();
   const [planningVisited, setPlanningVisited] = useState(false);
@@ -144,10 +145,7 @@ export function TasksWorkspace({
       0,
     );
   }, [setForm]);
-  const [selected, setSelected] = useState("");
-  const [projectFilterInput, setProjectFilterInput] = useState(
-    initialProjectFilter ?? "",
-  );
+
   const active = workspace.projects.filter(
     (project) => project.state !== "archived",
   );
@@ -155,48 +153,123 @@ export function TasksWorkspace({
     (project) => project.state === "archived",
   );
   const archivedIds = new Set(archived.map((project) => project.id));
-  const selectedProjectIds = new Set<string>();
-  if (selected && selected !== "standalone") {
-    const pending = [selected];
+  const activeById = new Map(active.map((project) => [project.id, project]));
+  const projectOptions = active.map((project) => ({
+    id: project.id,
+    label: projectPickerLabel(project, activeById),
+  }));
+  const [projectFilter, setProjectFilter] = useState(() => {
+    if (initialProjectQuery !== undefined)
+      return { id: "", query: initialProjectQuery };
+    const legacy = initialProjectFilter?.trim() ?? "";
+    const normalized = legacy.toLocaleLowerCase();
+    if (!normalized || normalized === "all projects")
+      return { id: "", query: "" };
+    if (normalized === "no project" || legacy === "standalone")
+      return { id: "standalone", query: "" };
+    const project = projectOptions.find(
+      ({ id, label }) =>
+        id === legacy || label.toLocaleLowerCase() === normalized,
+    );
+    return project ? { id: project.id, query: "" } : { id: "", query: legacy };
+  });
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [activeOption, setActiveOption] = useState(-1);
+  const selectedProject = activeById.get(projectFilter.id);
+  const standalone = projectFilter.id === "standalone";
+  const projectFilterInput = standalone
+    ? "No project"
+    : selectedProject
+      ? projectPickerLabel(selectedProject, activeById)
+      : projectFilter.query;
+  const normalizedProjectQuery = projectFilter.query.trim().toLocaleLowerCase();
+  const projectMatches = projectOptions.filter(({ label }) =>
+    label.toLocaleLowerCase().includes(normalizedProjectQuery),
+  );
+  const specialOptions = [
+    { id: "", label: "All projects" },
+    { id: "standalone", label: "No project" },
+  ];
+  const pickerOptions = normalizedProjectQuery
+    ? [...projectMatches, ...specialOptions]
+    : [...specialOptions, ...projectMatches];
+  const showNoProjectMatches = Boolean(
+    normalizedProjectQuery && !projectMatches.length,
+  );
+
+  function chooseProject(id: string) {
+    setProjectFilter({ id, query: "" });
+    setPickerOpen(false);
+    setActiveOption(-1);
+  }
+
+  useEffect(() => {
+    if (pickerOpen && activeOption >= 0) {
+      document
+        .getElementById(`task-project-option-${activeOption}`)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeOption, pickerOpen]);
+
+  const scopedProjectIds = new Set(projectMatches.map(({ id }) => id));
+  if (projectFilter.id) scopedProjectIds.clear();
+  if (selectedProject) {
+    const children = new Map<string, string[]>();
+    for (const project of active) {
+      const parentId = project.parentProjectId;
+      if (!parentId) continue;
+      const ids = children.get(parentId) ?? [];
+      ids.push(project.id);
+      children.set(parentId, ids);
+    }
+    const pending = [selectedProject.id];
     while (pending.length) {
-      const id = pending.shift();
-      if (!id || selectedProjectIds.has(id)) continue;
-      selectedProjectIds.add(id);
-      active.forEach((project) => {
-        if (project.parentProjectId === id) pending.push(project.id);
-      });
+      const id = pending.pop()!;
+      if (scopedProjectIds.has(id)) continue;
+      scopedProjectIds.add(id);
+      pending.push(...(children.get(id) ?? []));
+    }
+  }
+  const projectParams = new URLSearchParams();
+  if (projectFilter.id) projectParams.set("project", projectFilter.id);
+  else if (normalizedProjectQuery)
+    projectParams.set("projectQuery", projectFilter.query.trim());
+  const projectFilterKey = projectParams.toString();
+  const contextProjectIds = new Set<string>();
+  if (
+    projectFilterKey &&
+    !standalone &&
+    (selectedProject || normalizedProjectQuery)
+  ) {
+    for (const id of scopedProjectIds) {
+      let current: string | null = id;
+      while (current && !contextProjectIds.has(current)) {
+        contextProjectIds.add(current);
+        current = activeById.get(current)?.parentProjectId ?? null;
+      }
     }
   }
   function matchesProject(projectId: string | null) {
-    return (
-      !selected ||
-      (selected === "standalone"
-        ? projectId === null
-        : projectId !== null && selectedProjectIds.has(projectId))
-    );
+    if (!projectFilterKey) return true;
+    if (standalone) return projectId === null;
+    return projectId !== null && scopedProjectIds.has(projectId);
   }
   const availableTasks = workspace.quests.filter(
     (task) => !task.projectId || !archivedIds.has(task.projectId),
   );
   const activeGroups = (groups ?? []).filter((group) => !group.archived);
   const groupById = new Map(activeGroups.map((group) => [group.id, group]));
-  function taskTreeProject(task: Quest) {
+  function matchesTaskProject(task: Quest) {
     const group = task.questGroupId && groupById.get(task.questGroupId);
-    return group ? group.projectId : task.projectId;
+    return matchesProject(group ? group.projectId : task.projectId);
   }
-  const treeProjects = active.filter((project) => matchesProject(project.id));
+  const treeProjects = projectFilterKey
+    ? active.filter((project) => contextProjectIds.has(project.id))
+    : active;
   const treeGroups = activeGroups.filter((group) =>
     matchesProject(group.projectId),
   );
-  const treeTasks = availableTasks.filter((task) =>
-    matchesProject(taskTreeProject(task)),
-  );
-  const archivedTasks = workspace.archivedTasks
-    ? workspace.archivedTasks.filter((task) =>
-        matchesProject(taskTreeProject(task)),
-      )
-    : undefined;
-  const selectedProject = active.find((project) => project.id === selected);
+  const treeTasks = availableTasks.filter(matchesTaskProject);
   const areas = workspace.areas ?? [];
   return (
     <div className="workspace-shell quest-workspace">
@@ -210,9 +283,14 @@ export function TasksWorkspace({
         tasks={treeTasks}
         projects={treeProjects}
         groups={treeGroups}
-        archivedTasks={archivedTasks}
+        archivedTasks={workspace.archivedTasks}
+        matchesArchivedTask={matchesTaskProject}
+        projectFilterParams={projectFilterKey}
+        noMatchingProjects={Boolean(
+          projectFilterKey && !standalone && !treeProjects.length,
+        )}
         areas={
-          selected
+          projectFilterKey
             ? areas.filter((area) =>
                 treeProjects.some((project) => project.areaId === area.id),
               )
@@ -221,7 +299,7 @@ export function TasksWorkspace({
         defaultProject={selectedProject}
         creationChoices={{ areas, projects: active, groups: activeGroups }}
         onCreated={(creation: WorkspaceCreation) => {
-          if (!selected) return;
+          if (!projectFilterKey) return;
           const parent = creation.parent;
           const projectId =
             parent?.kind === "project"
@@ -234,62 +312,97 @@ export function TasksWorkspace({
             (creation.kind === "project" && parent?.kind !== "project") ||
             !matchesProject(projectId)
           )
-            setSelected("");
+            chooseProject("");
         }}
         initialSearchQuery={initialTaskSearch}
-        originProjectFilter={projectFilterInput}
-        onOrigin={(searchQuery) => {
-          const params = new URLSearchParams();
-          if (searchQuery.trim()) params.set("taskQuery", searchQuery.trim());
-          if (projectFilterInput.trim())
-            params.set("project", projectFilterInput.trim());
-          const path = params.size ? "/tasks?" + params : "/tasks";
-          window.sessionStorage.setItem("momentum:task-origin-url", path);
-        }}
         controls={
-          <label className="task-project-picker">
-            <span className="sr-only">Project filter</span>
+          <div className="task-project-picker">
             <input
               type="search"
               aria-label="Project filter"
               role="combobox"
               aria-autocomplete="list"
               aria-controls="task-project-filter-options"
-              aria-expanded="false"
-              list="task-project-filter-options"
+              aria-expanded={pickerOpen}
+              aria-activedescendant={
+                pickerOpen &&
+                activeOption >= 0 &&
+                activeOption < pickerOptions.length
+                  ? `task-project-option-${activeOption}`
+                  : undefined
+              }
+              autoComplete="off"
               placeholder="All projects"
               value={projectFilterInput}
+              onFocus={() => setPickerOpen(true)}
+              onClick={() => setPickerOpen(true)}
+              onBlur={() => {
+                setPickerOpen(false);
+                setActiveOption(-1);
+              }}
               onChange={(event) => {
-                const value = event.currentTarget.value;
-                setProjectFilterInput(value);
-                const normalized = value.trim().toLocaleLowerCase();
-                if (!normalized || normalized === "all projects") {
-                  setSelected("");
-                  return;
+                setProjectFilter({ id: "", query: event.currentTarget.value });
+                setActiveOption(-1);
+                setPickerOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setPickerOpen(true);
+                  const direction = event.key === "ArrowDown" ? 1 : -1;
+                  setActiveOption((index) =>
+                    index < 0
+                      ? direction > 0
+                        ? 0
+                        : pickerOptions.length - 1
+                      : (index + direction + pickerOptions.length) %
+                        pickerOptions.length,
+                  );
+                } else if (
+                  event.key === "Enter" &&
+                  pickerOpen &&
+                  pickerOptions[activeOption]
+                ) {
+                  event.preventDefault();
+                  chooseProject(pickerOptions[activeOption].id);
+                } else if (event.key === "Escape" && pickerOpen) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setPickerOpen(false);
+                  setActiveOption(-1);
                 }
-                if (normalized === "no project") {
-                  setSelected("standalone");
-                  return;
-                }
-                const match = active.find(
-                  (project) =>
-                    projectPickerLabel(project, active).toLocaleLowerCase() ===
-                    normalized,
-                );
-                setSelected(match?.id ?? "");
               }}
             />
-            <datalist id="task-project-filter-options">
-              <option value="All projects" />
-              <option value="No project" />
-              {active.map((project) => (
-                <option
-                  key={project.id}
-                  value={projectPickerLabel(project, active)}
-                />
-              ))}
-            </datalist>
-          </label>
+            <div className="task-project-filter-popup" hidden={!pickerOpen}>
+              {showNoProjectMatches && (
+                <p role="status">No matching projects</p>
+              )}
+              <ul
+                id="task-project-filter-options"
+                className="task-project-filter-options"
+                role="listbox"
+                aria-label="Project matches"
+              >
+                {pickerOptions.map(({ id, label }, index) => (
+                  <li
+                    key={id}
+                    id={`task-project-option-${index}`}
+                    role="option"
+                    aria-selected={
+                      index === activeOption ||
+                      (activeOption === -1 &&
+                        !normalizedProjectQuery &&
+                        id === projectFilter.id)
+                    }
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => chooseProject(id)}
+                  >
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
         }
       />
       <details
@@ -1567,17 +1680,8 @@ export function QuestPage({
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const [edit, setEdit] = useState<HTMLElement | null>(null);
-  const [returnHref, setReturnHref] = useState(
-    requestedReturnHref ?? (origin === "weekly" ? "/weekly" : "/tasks"),
-  );
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const stored = window.sessionStorage.getItem("momentum:task-origin-url");
-      if (stored?.startsWith("/")) setReturnHref(stored);
-      if (stored) window.sessionStorage.removeItem("momentum:task-origin-url");
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const returnHref =
+    requestedReturnHref ?? (origin === "weekly" ? "/weekly" : "/tasks");
   const close = useCallback(() => setEdit(null), []);
   const blocked = Boolean(quest.blockedReason || quest.prerequisiteBlocked);
   const markDone = () =>

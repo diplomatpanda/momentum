@@ -6,10 +6,12 @@ import {
   Archive,
   ArrowUpRight,
   Boxes,
-  Check,
+  CalendarCheck,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   Folder,
+  FolderPlus,
   Flag,
   Plus,
   RotateCcw,
@@ -45,6 +47,11 @@ import {
   type WorkspaceParent,
 } from "./workspace-create-form";
 
+type CreationScope = {
+  kind: "project" | "quest" | "task";
+  parent: WorkspaceParent;
+};
+
 type Week = { weekStart: string; version: number; items: WeeklyItemRef[] };
 
 type TaskTreeProps = {
@@ -58,8 +65,9 @@ type TaskTreeProps = {
   creationChoices: WorkspaceCreateChoices;
   onCreated: (creation: WorkspaceCreation) => void;
   initialSearchQuery?: string;
-  onOrigin?: (searchQuery: string) => void;
-  originProjectFilter?: string;
+  projectFilterParams?: string;
+  noMatchingProjects?: boolean;
+  matchesArchivedTask?: (task: Quest) => boolean;
 };
 
 type Branch = {
@@ -82,26 +90,13 @@ function branchKey(node: Pick<Branch, "kind" | "id">) {
   return `${node.kind}:${node.id}`;
 }
 
-function rememberTaskOrigin(
-  searchQuery: string,
-  onOrigin?: (searchQuery: string) => void,
-) {
-  onOrigin?.(searchQuery);
-  if (typeof window === "undefined") return;
-  window.sessionStorage.setItem(
-    "momentum:task-origin-url",
-    window.location.pathname + window.location.search,
-  );
-}
-
 function taskOriginHref(
   taskId: string,
   searchQuery: string,
-  projectFilter: string,
+  originProjectParams: string,
 ) {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams(originProjectParams);
   if (searchQuery.trim()) params.set("taskQuery", searchQuery.trim());
-  if (projectFilter.trim()) params.set("project", projectFilter.trim());
   const returnUrl = params.size ? "/tasks?" + params : "/tasks";
   return (
     "/tasks/" +
@@ -141,22 +136,25 @@ function treeOrder<T extends { id: string }>(
 
 function useWeeklySelection() {
   const [week, setWeek] = useState<Week | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const writing = useRef(false);
   const [message, setMessage] = useState("");
   const weekRef = useRef<Week | null>(null);
   const etag = useRef<string | null>(null);
   const refreshing = useRef(false);
 
   const acceptWeek = useCallback((next: Week) => {
-    weekRef.current = next;
-    setWeek((current) =>
+    const current = weekRef.current;
+    if (
       current &&
       (current.weekStart > next.weekStart ||
         (current.weekStart === next.weekStart &&
           current.version > next.version))
-        ? current
-        : next,
-    );
+    )
+      return current;
+    weekRef.current = next;
+    setWeek(next);
+    return next;
   }, []);
 
   const refresh = useCallback(async () => {
@@ -175,8 +173,7 @@ function useWeeklySelection() {
     if (!response.ok) throw new Error("Weekly list unavailable");
     etag.current = response.headers.get("etag");
     const value = (await response.json()).week as Week;
-    acceptWeek(value);
-    return value;
+    return acceptWeek(value);
   }, [acceptWeek]);
 
   useEffect(() => {
@@ -203,33 +200,35 @@ function useWeeklySelection() {
     };
   }, [acceptWeek, refresh]);
 
-  const add = async (task: Quest) => {
-    if (
-      !week ||
-      pending ||
-      week.items.some((item) => item.kind === "task" && item.id === task.id)
-    )
-      return;
-    setPending(task.id);
+  const toggle = async (task: Quest) => {
+    const current = weekRef.current;
+    if (!current || writing.current) return;
+    writing.current = true;
+    setPending(true);
     setMessage("");
+    const selected = current.items.some(
+      (item) => item.kind === "task" && item.id === task.id,
+    );
     try {
       const response = await fetch(currentWeeklyUrl, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          action: "add",
-          weekStart: week.weekStart,
-          expectedVersion: week.version,
+          action: selected ? "remove" : "add",
+          weekStart: current.weekStart,
+          expectedVersion: current.version,
           item: { kind: "task", id: task.id },
         }),
       });
       const body = await response.json();
-      if (body.week) acceptWeek(body.week);
+      if (body.week) {
+        const updated = acceptWeek(body.week);
+        window.dispatchEvent(
+          new CustomEvent(weeklyChangeEvent, { detail: updated }),
+        );
+      }
       if (!response.ok)
         throw new Error(body.error ?? "This Week changed. Try again.");
-      window.dispatchEvent(
-        new CustomEvent(weeklyChangeEvent, { detail: body.week }),
-      );
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -237,11 +236,12 @@ function useWeeklySelection() {
           : "This Week is unavailable. Try again.",
       );
     } finally {
-      setPending(null);
+      writing.current = false;
+      setPending(false);
     }
   };
 
-  return { week, pending, message, add, refresh };
+  return { week, pending, message, toggle, refresh };
 }
 
 function buildTree(
@@ -475,8 +475,9 @@ export function TaskTree({
   creationChoices,
   onCreated,
   initialSearchQuery = "",
-  onOrigin,
-  originProjectFilter = "",
+  projectFilterParams = "",
+  noMatchingProjects = false,
+  matchesArchivedTask,
 }: TaskTreeProps) {
   const [localMutations, setLocalMutations] = useState<Record<string, Quest>>(
     {},
@@ -493,9 +494,13 @@ export function TaskTree({
     });
     return {
       activeTasks: items.filter((task) => !task.archivedAt),
-      archived: items.filter((task) => task.archivedAt),
+      archived: items.filter(
+        (task) =>
+          task.archivedAt &&
+          (!matchesArchivedTask || matchesArchivedTask(task)),
+      ),
     };
-  }, [tasks, remoteArchivedTasks, localMutations]);
+  }, [tasks, remoteArchivedTasks, localMutations, matchesArchivedTask]);
 
   useEffect(() => {
     // Server refreshes can provide an archive snapshot after the initial shell.
@@ -535,11 +540,12 @@ export function TaskTree({
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [searchOpen, setSearchOpen] = useState<Record<string, boolean>>({});
+  const [searchOpenScope, setSearchOpenScope] = useState("");
   const [created, setCreated] = useState<WorkspaceCreation | null>(null);
   const [lastArchived, setLastArchived] = useState<Quest | null>(null);
   const [createForm, setCreateForm] = useState<{
     opener: HTMLElement;
-    target?: WorkspaceParent;
+    scope?: CreationScope;
   } | null>(null);
   const [filing, setFiling] = useState<Record<string, boolean>>({});
   const [filingParent, setFilingParent] = useState("");
@@ -552,9 +558,21 @@ export function TaskTree({
     const tree = withParentPaths(
       buildTree(activeTasks, projects, groups, areas),
     );
-    const visible = hideEmpty ? withTasks(tree) : tree;
+    const visible = projectFilterParams
+      ? tree
+      : hideEmpty
+        ? withTasks(tree)
+        : tree;
     return filterTree(visible, searchQuery);
-  }, [activeTasks, areas, groups, hideEmpty, projects, searchQuery]);
+  }, [
+    activeTasks,
+    areas,
+    groups,
+    hideEmpty,
+    projects,
+    projectFilterParams,
+    searchQuery,
+  ]);
   const noProjectTaskIds = useMemo(
     () =>
       new Set(
@@ -569,9 +587,23 @@ export function TaskTree({
   );
 
   const searchTerm = searchQuery.trim().toLocaleLowerCase();
-  const expandedOpen = searchTerm
-    ? { ...searchExpansion(nodes, searchTerm), ...searchOpen }
-    : open;
+  const filterActive = Boolean(projectFilterParams);
+  const temporaryScope = `${filterActive ? "project" : "search"}:${projectFilterParams}:${searchTerm}`;
+  const temporaryOverrides =
+    searchOpenScope === temporaryScope ? searchOpen : {};
+  const temporaryExpansion = filterActive
+    ? Object.fromEntries(
+        [...collectBranchKeys(nodes)].map((key) => [key, true]),
+      )
+    : {};
+  const expandedOpen =
+    searchTerm || filterActive
+      ? {
+          ...temporaryExpansion,
+          ...(searchTerm ? searchExpansion(nodes, searchTerm) : {}),
+          ...temporaryOverrides,
+        }
+      : open;
 
   useEffect(() => {
     if (focusPosition.current === null) return;
@@ -635,26 +667,32 @@ export function TaskTree({
     }
   }
 
-  const toggle = (node: Branch) =>
-    (searchTerm ? setSearchOpen : setOpen)((current) => ({
-      ...current,
-      [branchKey(node)]: !isExpanded(node, expandedOpen),
-    }));
+  const toggle = (node: Branch) => {
+    if (searchTerm || filterActive) {
+      setSearchOpenScope(temporaryScope);
+      setSearchOpen((current) => ({
+        ...current,
+        [branchKey(node)]: !isExpanded(node, expandedOpen),
+      }));
+    } else {
+      setOpen((current) => ({
+        ...current,
+        [branchKey(node)]: !isExpanded(node, expandedOpen),
+      }));
+    }
+  };
   const expandAll = () => {
     const next = Object.fromEntries(
       [...collectBranchKeys(nodes)].map((key) => [key, true]),
     );
-    (searchTerm ? setSearchOpen : setOpen)(next);
-  };
-  const expandBranchToTasks = (branch: Branch) => {
-    const keys = collectBranchKeys([branch]);
-    setOpen((current) => ({
-      ...current,
-      ...Object.fromEntries([...keys].map((key) => [key, true])),
-    }));
+    if (searchTerm || filterActive) {
+      setSearchOpenScope(temporaryScope);
+      setSearchOpen(next);
+    } else setOpen(next);
   };
   const collapseAll = () => {
-    if (searchTerm) {
+    if (searchTerm || filterActive) {
+      setSearchOpenScope(temporaryScope);
       setSearchOpen(
         Object.fromEntries(
           [...collectBranchKeys(nodes)].map((key) => [key, false]),
@@ -681,8 +719,8 @@ export function TaskTree({
     );
   }
   const anyExpanded = nodes.some((node) => hasOpenBranch(node, expandedOpen));
-  const openCreateForm = (opener: HTMLElement, target?: WorkspaceParent) =>
-    setCreateForm({ opener, target });
+  const openCreateForm = (opener: HTMLElement, scope?: CreationScope) =>
+    setCreateForm({ opener, scope });
   const fileSelectedTasks = async () => {
     const projectId = filingParent.trim();
     if (!projectId || !selectedFilingTasks.length || filingBusy) return;
@@ -841,7 +879,7 @@ export function TaskTree({
           choices={creationChoices}
           opener={createForm.opener}
           defaultProject={defaultProject}
-          taskParent={createForm.target}
+          scope={createForm.scope}
           onClose={closeCreateForm}
           onCreated={(creation) => {
             const { areas, projects, groups } = creationChoices;
@@ -913,11 +951,9 @@ export function TaskTree({
                 onCreate={openCreateForm}
                 weekly={weekly}
                 searchQuery={searchQuery}
-                expandBranchToTasks={expandBranchToTasks}
                 selectableTaskIds={noProjectTaskIds}
                 selectedTaskIds={filing}
-                onOrigin={onOrigin}
-                originProjectFilter={originProjectFilter}
+                originProjectParams={projectFilterParams}
                 onSelectTask={(id, checked) =>
                   setFiling((current) => ({ ...current, [id]: checked }))
                 }
@@ -926,11 +962,19 @@ export function TaskTree({
           </div>
         ) : (
           <div className="workspace-empty">
-            <h2>{searchQuery ? "No matching tasks" : "No tasks yet"}</h2>
+            <h2>
+              {noMatchingProjects
+                ? "No matching projects"
+                : searchQuery
+                  ? "No matching tasks"
+                  : "No tasks yet"}
+            </h2>
             <p>
-              {searchQuery
-                ? "Try a different title or parent."
-                : "Create a task when you’re ready."}
+              {noMatchingProjects
+                ? "Try a different project name."
+                : searchQuery
+                  ? "Try a different title or parent."
+                  : "Create a task when you’re ready."}
             </p>
           </div>
         )}
@@ -993,7 +1037,7 @@ export function TaskTree({
             {!archivedLoading &&
               !archivedError &&
               remoteArchivedTasks !== null &&
-              (remoteArchivedTasks.length ? (
+              (archived.length ? (
                 <ul>
                   {archived.map((task) => (
                     <li key={task.id}>
@@ -1001,11 +1045,8 @@ export function TaskTree({
                         href={taskOriginHref(
                           task.id,
                           searchQuery,
-                          originProjectFilter,
+                          projectFilterParams,
                         )}
-                        onClick={() =>
-                          rememberTaskOrigin(searchQuery, onOrigin)
-                        }
                       >
                         {task.title}
                       </Link>
@@ -1040,11 +1081,9 @@ function TreeNode({
   onCreate,
   weekly,
   searchQuery,
-  expandBranchToTasks,
   selectableTaskIds,
   selectedTaskIds,
-  onOrigin,
-  originProjectFilter,
+  originProjectParams,
   onSelectTask,
 }: {
   node: TaskTreeNode;
@@ -1053,14 +1092,12 @@ function TreeNode({
   toggle: (node: Branch) => void;
   setDetails: Dispatch<SetStateAction<Record<string, boolean>>>;
   onArchive: (task: Quest) => void;
-  onCreate: (opener: HTMLElement, target: WorkspaceParent) => void;
+  onCreate: (opener: HTMLElement, scope?: CreationScope) => void;
   weekly: ReturnType<typeof useWeeklySelection>;
   searchQuery: string;
-  expandBranchToTasks: (branch: Branch) => void;
   selectableTaskIds: Set<string>;
   selectedTaskIds: Record<string, boolean>;
-  onOrigin?: (searchQuery: string) => void;
-  originProjectFilter: string;
+  originProjectParams: string;
   onSelectTask: (id: string, checked: boolean) => void;
 }) {
   if (node.kind === "task") {
@@ -1113,20 +1150,20 @@ function TreeNode({
             <button
               type="button"
               className="task-tree-icon-button"
-              aria-label={
+              aria-label={`This week for ${task.title}`}
+              title={
                 selected
-                  ? `${task.title} is on this week’s list`
+                  ? `Remove ${task.title} from this week`
                   : `Add ${task.title} to this week`
               }
-              disabled={
-                !weekly.week || Boolean(selected) || weekly.pending === task.id
-              }
-              onClick={() => void weekly.add(task)}
+              aria-pressed={Boolean(selected)}
+              disabled={!weekly.week || weekly.pending}
+              onClick={() => void weekly.toggle(task)}
             >
               {selected ? (
-                <Check size={17} aria-hidden="true" />
+                <CalendarCheck size={17} aria-hidden="true" />
               ) : (
-                <Plus size={17} aria-hidden="true" />
+                <CalendarDays size={17} aria-hidden="true" />
               )}
             </button>
             <button
@@ -1173,8 +1210,7 @@ function TreeNode({
               </p>
             )}
             <Link
-              href={taskOriginHref(task.id, searchQuery, originProjectFilter)}
-              onClick={() => rememberTaskOrigin(searchQuery, onOrigin)}
+              href={taskOriginHref(task.id, searchQuery, originProjectParams)}
             >
               Open task
             </Link>
@@ -1194,74 +1230,166 @@ function TreeNode({
       className={`task-tree-node task-tree-${node.kind}${node.isSubproject ? " task-tree-subproject" : ""}`}
     >
       <div className="task-tree-row">
-        <button
-          type="button"
-          className="task-tree-toggle"
-          data-tree-focusable
-          data-tree-toggle={node.id}
-          aria-expanded={expanded}
-          aria-controls={`${key}-children`}
-          onClick={() => toggle(node)}
-          onKeyDown={(event) => {
-            navigateTree(event);
-            if (event.key === "ArrowRight" && !expanded) {
-              event.preventDefault();
-              toggle(node);
-            } else if (event.key === "ArrowLeft" && expanded) {
-              event.preventDefault();
-              toggle(node);
-            }
-          }}
-        >
-          {expanded ? (
-            <ChevronDown size={18} aria-hidden="true" />
-          ) : (
-            <ChevronRight size={18} aria-hidden="true" />
-          )}
-          <Icon size={17} aria-hidden="true" />
-          <span>{title}</span>
-          <span className="task-tree-count">
-            {total} {total === 1 ? "task" : "tasks"}
-          </span>
-        </button>
-        {node.href && (
-          <Link
-            className="task-tree-icon-button"
-            href={node.href}
-            aria-label={`Open ${node.kind === "group" ? "quest" : node.kind} ${title}`}
-          >
-            <ArrowUpRight size={16} aria-hidden="true" />
-          </Link>
-        )}
-        {node.kind !== "area" && node.id !== "none" && (
+        {node.kind === "group" || node.id === "none" ? (
           <button
             type="button"
-            className="task-tree-icon-button"
-            aria-label={`Add task to ${title}`}
-            aria-haspopup="dialog"
-            disabled={node.projectDone}
-            onClick={(event) =>
-              onCreate(event.currentTarget, {
-                kind: node.kind === "group" ? "group" : "project",
-                id: node.id,
-                title,
-              })
-            }
+            className="task-tree-toggle"
+            data-tree-focusable
+            data-tree-toggle={node.id}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${title}`}
+            aria-expanded={expanded}
+            aria-controls={`${key}-children`}
+            onClick={() => toggle(node)}
+            onKeyDown={(event) => {
+              navigateTree(event);
+              if (event.key === "ArrowRight" && !expanded) {
+                event.preventDefault();
+                toggle(node);
+              } else if (event.key === "ArrowLeft" && expanded) {
+                event.preventDefault();
+                toggle(node);
+              }
+            }}
           >
-            <Plus size={16} aria-hidden="true" />
+            {expanded ? (
+              <ChevronDown size={18} aria-hidden="true" />
+            ) : (
+              <ChevronRight size={18} aria-hidden="true" />
+            )}
+            <Icon size={17} aria-hidden="true" />
+            <span>{title}</span>
+            <span className="task-tree-count">
+              {total} {total === 1 ? "task" : "tasks"}
+            </span>
           </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="task-tree-toggle task-tree-branch-toggle"
+              data-tree-focusable
+              data-tree-toggle={node.id}
+              aria-label={`${expanded ? "Collapse" : "Expand"} ${title}`}
+              aria-expanded={expanded}
+              aria-controls={`${key}-children`}
+              onClick={() => toggle(node)}
+              onKeyDown={(event) => {
+                navigateTree(event);
+                if (event.key === "ArrowRight" && !expanded) {
+                  event.preventDefault();
+                  toggle(node);
+                } else if (event.key === "ArrowLeft" && expanded) {
+                  event.preventDefault();
+                  toggle(node);
+                }
+              }}
+            >
+              {expanded ? (
+                <ChevronDown size={18} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={18} aria-hidden="true" />
+              )}
+            </button>
+            <Icon size={17} aria-hidden="true" />
+            <Link className="task-tree-title-link" href={node.href!}>
+              {title}
+            </Link>
+            <span className="task-tree-count">
+              {total} {total === 1 ? "task" : "tasks"}
+            </span>
+          </>
         )}
-        {node.kind !== "group" &&
-          node.children.some((child) => child.kind !== "task") && (
+        <div className="task-tree-actions">
+          {node.kind === "group" && node.href && (
+            <Link
+              className="task-tree-icon-button"
+              href={node.href}
+              aria-label={`Open quest ${title}`}
+            >
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          )}
+          {node.kind === "area" && node.id !== "none" && (
             <button
               type="button"
               className="task-tree-icon-button"
-              aria-label={`Expand ${title} to tasks`}
-              onClick={() => expandBranchToTasks(node)}
+              aria-label={`Add project to ${title}`}
+              aria-haspopup="dialog"
+              onClick={(event) =>
+                onCreate(event.currentTarget, {
+                  kind: "project",
+                  parent: { kind: "area", id: node.id, title },
+                })
+              }
             >
-              <ChevronDown size={16} aria-hidden="true" />
+              <FolderPlus size={16} aria-hidden="true" />
             </button>
           )}
+          {node.kind === "project" && node.id !== "none" && (
+            <>
+              <button
+                type="button"
+                className="task-tree-icon-button"
+                aria-label={`Add subproject to ${title}`}
+                aria-haspopup="dialog"
+                onClick={(event) =>
+                  onCreate(event.currentTarget, {
+                    kind: "project",
+                    parent: { kind: "project", id: node.id, title },
+                  })
+                }
+              >
+                <FolderPlus size={16} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="task-tree-icon-button"
+                aria-label={`Add quest to ${title}`}
+                aria-haspopup="dialog"
+                onClick={(event) =>
+                  onCreate(event.currentTarget, {
+                    kind: "quest",
+                    parent: { kind: "project", id: node.id, title },
+                  })
+                }
+              >
+                <Flag size={16} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="task-tree-icon-button"
+                aria-label={`Add task to ${title}`}
+                aria-haspopup="dialog"
+                disabled={node.projectDone}
+                onClick={(event) =>
+                  onCreate(event.currentTarget, {
+                    kind: "task",
+                    parent: { kind: "project", id: node.id, title },
+                  })
+                }
+              >
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            </>
+          )}
+          {node.kind === "group" && node.id !== "none" && (
+            <button
+              type="button"
+              className="task-tree-icon-button"
+              aria-label={`Add task to ${title}`}
+              aria-haspopup="dialog"
+              disabled={node.projectDone}
+              onClick={(event) =>
+                onCreate(event.currentTarget, {
+                  kind: "task",
+                  parent: { kind: "group", id: node.id, title },
+                })
+              }
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
       {expanded && (
         <div className="task-tree-children" id={`${key}-children`}>
@@ -1278,11 +1406,9 @@ function TreeNode({
                 onCreate={onCreate}
                 weekly={weekly}
                 searchQuery={searchQuery}
-                expandBranchToTasks={expandBranchToTasks}
                 selectableTaskIds={selectableTaskIds}
                 selectedTaskIds={selectedTaskIds}
-                onOrigin={onOrigin}
-                originProjectFilter={originProjectFilter}
+                originProjectParams={originProjectParams}
                 onSelectTask={onSelectTask}
               />
             ))

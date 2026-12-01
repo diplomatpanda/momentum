@@ -3,43 +3,6 @@
   margin-inline: auto;
 }
 
-.search {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 4px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.search input {
-  width: 100%;
-  min-height: 44px;
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  color: var(--ink);
-  background: #111327;
-}
-
-.sort {
-  display: inline-grid;
-  gap: 4px;
-  margin-block: 0 8px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.sort select {
-  min-height: 40px;
-  padding: 6px 28px 6px 9px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  color: var(--ink);
-  background: #111327;
-}
-
 .count {
   margin: 0 0 10px;
   color: var(--dim);

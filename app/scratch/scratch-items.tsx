@@ -51,8 +51,6 @@ export function ScratchItems({
   const [removed, setRemoved] = useState<Record<string, number>>({});
   const [versions, setVersions] = useState<Record<string, number>>({});
   const [latest, setLatest] = useState<Receipt | null>(null);
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<"newest" | "oldest">("newest");
   const [loaded, setLoaded] = useState(items);
   const [pageTotal, setPageTotal] = useState(total);
   const [pageHasMore, setPageHasMore] = useState(hasMore);
@@ -67,71 +65,22 @@ export function ScratchItems({
     ...item,
     version: versions[item.id] ?? item.version,
   }));
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const visible = currentItems.filter((item) => {
-    if (removed[item.id] === item.version) return false;
-    if (!normalizedQuery) return true;
-    return `${item.title}\n${item.context ?? ""}`
-      .toLocaleLowerCase()
-      .includes(normalizedQuery);
-  });
+  const visible = currentItems.filter(
+    (item) => removed[item.id] !== item.version,
+  );
 
   useEffect(() => {
-    const term = query.trim();
-    if (!term && sort === "newest") {
-      setLoaded(items);
-      setPageTotal(total);
-      setPageHasMore(hasMore);
-      setCursor(nextCursor);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      setLoadingPage(true);
-      const params = new URLSearchParams({ limit: "25", q: term });
-      params.set("sort", sort);
-      void fetch(`/api/library/scratch?${params}`, {
-        signal: controller.signal,
-      })
-        .then(async (response) => {
-          if (!response.ok) throw new Error("Scratch could not be searched.");
-          return (await response.json()) as {
-            items: ScratchItem[];
-            total: number;
-            hasMore: boolean;
-            nextCursor: string | null;
-          };
-        })
-        .then((result) => {
-          setLoaded(result.items);
-          setPageTotal(result.total);
-          setPageHasMore(result.hasMore);
-          setCursor(result.nextCursor);
-        })
-        .catch((error) => {
-          if (error?.name !== "AbortError")
-            setErrors((current) => ({
-              ...current,
-              _page: "Could not load Scratch items.",
-            }));
-        })
-        .finally(() => setLoadingPage(false));
-    }, 150);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query, sort, items, total, hasMore, nextCursor]);
+    setLoaded(items);
+    setPageTotal(total);
+    setPageHasMore(hasMore);
+    setCursor(nextCursor);
+  }, [items, total, hasMore, nextCursor]);
 
   async function loadMore() {
     if (loadingPage || !pageHasMore) return;
     setLoadingPage(true);
     try {
-      const params = new URLSearchParams({
-        limit: "25",
-        q: normalizedQuery,
-        sort,
-      });
+      const params = new URLSearchParams({ limit: "25" });
       if (cursor) params.set("after", cursor);
       const response = await fetch(`/api/library/scratch?${params}`);
       if (!response.ok) throw new Error("Could not load more Scratch items.");
@@ -297,30 +246,8 @@ export function ScratchItems({
 
   return (
     <section className={styles.scratch} aria-label="Scratch items">
-      <label className={styles.search}>
-        <span>Search Scratch</span>
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder="Search titles and context"
-        />
-      </label>
-      <label className={styles.sort}>
-        <span>Order</span>
-        <select
-          value={sort}
-          onChange={(event) =>
-            setSort(event.currentTarget.value as "newest" | "oldest")
-          }
-        >
-          <option value="newest">Newest first</option>
-          <option value="oldest">Oldest first</option>
-        </select>
-      </label>
       <p className={styles.count} aria-live="polite">
         {pageTotal} {pageTotal === 1 ? "item" : "items"}
-        {normalizedQuery ? ` matching “${query.trim()}”` : ""}
       </p>
       {selected.size > 0 && (
         <div
@@ -447,17 +374,6 @@ export function ScratchItems({
             </li>
           ))}
         </ul>
-      ) : normalizedQuery ? (
-        <p>
-          No Scratch items match “{query.trim()}”.{" "}
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => setQuery("")}
-          >
-            Clear search
-          </button>
-        </p>
       ) : (
         <p>No items yet. Use Capture to add one.</p>
       )}

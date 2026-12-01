@@ -867,13 +867,6 @@ function AssignmentDialog({
                 ))}
               </select>
             </label>
-            {freshAssignment && (
-              <p className="simulation-muted" role="status">
-                Auto matches the task goal and selected context to the best
-                eligible companion. The server confirms the final choice when
-                you start.
-              </p>
-            )}
             {fitKey && routingFit?.key === fitKey && (
               <p className="form-note" role="status">
                 Auto recommends {routingFit.name}

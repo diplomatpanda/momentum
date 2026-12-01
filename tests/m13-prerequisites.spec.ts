@@ -283,15 +283,14 @@ test("prerequisites gate readiness without changing status and allow cross-proje
     ).toBe(true);
     expect(overview.nextQuest.id).toBe(prerequisite.id);
     await page.goto("/tasks");
-    await page
-      .getByRole("combobox", { name: "Project filter" })
-      .fill(project.name);
+    const filter = page.getByRole("combobox", { name: "Project filter" });
+    await filter.fill(project.name);
+    await filter.press("Escape");
     const reviewDetail = await request.get(`/api/quests/${reviewQuest.id}`);
     expect((await reviewDetail.json()).quest).toMatchObject({
       status: "review",
       prerequisiteBlocked: true,
     });
-    await page.getByRole("button", { name: "Expand all", exact: true }).click();
     await page
       .getByRole("button", { name: new RegExp(dependent.title) })
       .and(page.locator("[aria-expanded]"))

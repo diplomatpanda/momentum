@@ -205,7 +205,7 @@ test("replays a committed Scratch capture before making one linked task", async 
     await page.goto("/?capture=1");
     const capture = page.getByRole("dialog", { name: "Quick capture" });
     await capture.getByLabel("Text or URL").fill(title);
-    await capture.getByRole("button", { name: /^Save to Scratch/ }).click();
+    await capture.getByRole("button", { name: /^Save/ }).click();
     await expect(
       page.getByText("Queued on this device.", { exact: false }),
     ).toBeVisible();

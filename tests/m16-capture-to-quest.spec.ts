@@ -9,7 +9,7 @@ import { isLocalTestTarget } from "./local-test-target";
 type Item = { id: string; title: string; status: string; version: number };
 type Quest = { id: string; title: string; sourceItemId: string | null };
 
-const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
 
 async function archiveItem(request: APIRequestContext, item: Item) {
   const current = (await (await request.get(`/api/library/${item.id}`)).json())

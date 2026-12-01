@@ -98,7 +98,10 @@ export function splitReviewedImportMigrations(migrations) {
     [["0068_offline_operation_receipts"], "offlineOperationReceipts"],
     // M28's wire-identity extension is additive to the upload session.
     [["0069_attachment_upload_wire_identity"], "attachmentUploadWireIdentity"],
-    [["0070_m17_scope_restore_qualification"], "movementScopeRestoreQualification"],
+    [
+      ["0070_m17_scope_restore_qualification"],
+      "movementScopeRestoreQualification",
+    ],
   ];
   const applied = {};
   let offset = 0;

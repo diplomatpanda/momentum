@@ -162,7 +162,9 @@ test(
         windowsHide: true,
       });
       if (pgDump.status !== 0 || pgRestore.status !== 0) {
-        t.diagnostic("pg_dump/pg_restore unavailable; logical restore check skipped");
+        t.diagnostic(
+          "pg_dump/pg_restore unavailable; logical restore check skipped",
+        );
         return;
       }
       const dumpPath = join(tmpdir(), `momentum-scope-${database.name}.dump`);

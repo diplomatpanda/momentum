@@ -142,6 +142,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   await expect(disclosure(taskTitle)).toBeVisible();
   await expect(disclosure("No project")).toHaveCount(0);
   await filter.fill("");
+  await filter.press("Escape");
   await expect(disclosure("No project")).toBeVisible();
   const scan = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
@@ -171,18 +172,19 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
       })
     ).ok(),
   ).toBe(true);
-  const add = page.getByRole("button", {
-    name: new RegExp(`add.*${taskTitle}.*week|add.*week.*${taskTitle}`, "i"),
+  const weekly = page.getByRole("button", {
+    name: `This week for ${taskTitle}`,
+    exact: true,
   });
   const archive = page.getByRole("button", {
     name: new RegExp(`archive.*${taskTitle}`, "i"),
   });
-  for (const control of [add, archive]) {
+  for (const control of [weekly, archive]) {
     const box = await control.boundingBox();
     expect(box?.width).toBeGreaterThanOrEqual(44);
     expect(box?.height).toBeGreaterThanOrEqual(44);
   }
-  await add.click();
+  await weekly.click();
   await expect
     .poll(
       async () =>
@@ -190,11 +192,8 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
           .length,
     )
     .toBe(1);
-  await expect(
-    page.getByRole("button", {
-      name: new RegExp(`added.*${taskTitle}|${taskTitle}.*this week`, "i"),
-    }),
-  ).toBeDisabled();
+  await expect(weekly).toHaveAttribute("aria-pressed", "true");
+  await expect(weekly).toBeEnabled();
   const before = await week(request, date);
   await archive.click();
   await expect(disclosure(taskTitle)).toHaveCount(0);
@@ -314,7 +313,7 @@ test("archive serializes with Weekly add and blocks stale edits", async ({
   ).toBe(true);
 });
 
-test("adds and reorders tasks after the first 25", async ({
+test("toggles weekly tasks beyond the first 25 and preserves ordered API writes", async ({
   page,
   request,
 }) => {
@@ -349,21 +348,41 @@ test("adds and reorders tasks after the first 25", async ({
   expect(seeded.status(), await seeded.text()).toBe(200);
 
   try {
-    const [inline, detail, editor] = tasks.slice(25);
+    const [inline, detail, ordered] = tasks.slice(25);
     await page.goto("/tasks");
     await page.getByRole("button", { name: "Expand all", exact: true }).click();
-    const add = page.getByRole("button", {
-      name: `Add ${inline.title} to this week`,
+    const weekly = page.getByRole("button", {
+      name: `This week for ${inline.title}`,
       exact: true,
     });
-    await expect(add).toBeEnabled();
-    await add.click();
+    await expect(weekly).toHaveAttribute("aria-pressed", "false");
+    await weekly.click();
+    await expect(weekly).toHaveAttribute("aria-pressed", "true");
+
+    const beforeConcurrentEdit = await week(request, date);
+    const concurrentEdit = await request.post(endpoint, {
+      data: {
+        action: "add",
+        weekStart: date,
+        expectedVersion: beforeConcurrentEdit.version,
+        item: { kind: "task", id: ordered.id },
+      },
+    });
+    expect(concurrentEdit.status(), await concurrentEdit.text()).toBe(200);
+    await weekly.click();
     await expect(
-      page.getByRole("button", {
-        name: `${inline.title} is on this week’s list`,
-        exact: true,
-      }),
-    ).toBeDisabled();
+      page.getByText(
+        "This week changed. Review the saved list before retrying.",
+      ),
+    ).toBeVisible();
+    await expect(weekly).toHaveAttribute("aria-pressed", "true");
+    await weekly.click();
+    await expect(weekly).toHaveAttribute("aria-pressed", "false");
+    expect(
+      (await week(request, date)).items.some(({ id }) => id === inline.id),
+    ).toBe(false);
+    await weekly.click();
+    await expect(weekly).toHaveAttribute("aria-pressed", "true");
 
     await page.goto(`/tasks/${detail.id}`);
     await page
@@ -373,19 +392,18 @@ test("adds and reorders tasks after the first 25", async ({
       page.getByRole("button", { name: "Added this week", exact: true }),
     ).toBeDisabled();
 
-    await page.goto("/");
-    await page.getByRole("button", { name: "Edit week", exact: true }).click();
-    const list = page.getByRole("region", { name: "Weekly list", exact: true });
-    await list.getByLabel("Add work").selectOption(`task:${editor.id}`);
-    await list.getByRole("button", { name: "Add", exact: true }).click();
-    const row = list.getByRole("listitem").filter({
-      has: page.getByRole("link", { name: editor.title, exact: true }),
-    });
-    await row.getByRole("button", { name: "Move up", exact: true }).click();
-    await list.getByRole("button", { name: "Save list", exact: true }).click();
-    const expected = [...tasks.slice(0, 26), editor, detail].map(
+    const expected = [...tasks.slice(0, 26), ordered, detail].map(
       ({ id }) => id,
     );
+    const latest = await week(request, date);
+    const saved = await request.put(endpoint, {
+      data: {
+        weekStart: date,
+        expectedVersion: latest.version,
+        items: [...original, ...expected.map((id) => ({ kind: "task", id }))],
+      },
+    });
+    expect(saved.status(), await saved.text()).toBe(200);
     const fixtureIds = new Set(tasks.map(({ id }) => id));
     await expect
       .poll(async () =>

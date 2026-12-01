@@ -739,8 +739,8 @@ async function questBlocker(
     const started = performance.now();
     await page
       .getByRole("combobox", { name: "Project filter" })
-      .selectOption(project.id);
-    await page.getByRole("button", { name: "Expand all", exact: true }).click();
+      .fill(project.name);
+    await page.getByRole("option", { name: project.name, exact: true }).click();
     await page
       .getByRole("button", { name: new RegExp(quest.title) })
       .and(page.locator("[aria-expanded]"))

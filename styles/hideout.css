@@ -342,14 +342,6 @@
   padding-inline: 0;
 }
 
-.hideout-work #weekly-shortlist {
-  scroll-margin-block-start: 12px;
-}
-
-.hideout-work #weekly-shortlist > div:not([hidden]) {
-  margin-block-end: 16px;
-}
-
 .hideout-work-items,
 .hideout-card-list,
 .hideout-card-list > li {
@@ -519,19 +511,6 @@ span.hideout-done {
   to {
     box-shadow: 0 0 0 0 transparent;
   }
-}
-
-.weekly-shortlist-item[draggable="true"] {
-  cursor: grab;
-}
-
-.weekly-shortlist-item[draggable="true"]:active {
-  cursor: grabbing;
-}
-
-.weekly-shortlist-drag-over {
-  outline: 2px dashed var(--accent);
-  outline-offset: 2px;
 }
 
 .hideout-card-details > :first-child {
