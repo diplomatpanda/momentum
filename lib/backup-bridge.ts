@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   lstat,
   mkdir,
@@ -321,10 +321,7 @@ export async function getBackupSnapshot(): Promise<BackupSnapshot> {
     progress,
     capabilities: {
       canCreate: status !== "running" && row.status !== "failed",
-      canRestore:
-        status !== "running" &&
-        row.status !== "failed" &&
-        Boolean(expectedPassphraseHash()),
+      canRestore: status !== "running" && row.status !== "failed",
     },
   };
 }
@@ -362,27 +359,6 @@ export async function enqueueBackupJob(input: {
       finishedAt: null,
     },
   };
-}
-
-function expectedPassphraseHash() {
-  const value =
-    process.env.MOMENTUM_BACKUP_OPERATOR_PASSPHRASE_SHA256?.trim().toLowerCase();
-  return value && SHA256.test(value) ? value : null;
-}
-
-/** Compare the submitted passphrase without ever writing or forwarding it. */
-export function verifyBackupOperatorPassphrase(passphrase: unknown) {
-  if (
-    typeof passphrase !== "string" ||
-    passphrase.length === 0 ||
-    passphrase.length > 256
-  )
-    return false;
-  const expected = expectedPassphraseHash();
-  if (!expected) return false;
-  const actual = createHash("sha256").update(passphrase, "utf8").digest();
-  const wanted = Buffer.from(expected, "hex");
-  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
 }
 
 export function isValidBackupId(value: unknown): value is string {

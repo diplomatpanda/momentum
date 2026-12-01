@@ -5,7 +5,6 @@ import {
   getBackupSnapshot,
   isValidBackupId,
   rejectUntrustedBackupRequest,
-  verifyBackupOperatorPassphrase,
 } from "../../../../lib/backup-bridge";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +38,6 @@ type BackupMutation =
       action: "restore";
       backupId: string;
       confirmBackupId: string;
-      operatorPassphrase: string;
     };
 
 function parseMutation(value: unknown): BackupMutation | null {
@@ -50,16 +48,12 @@ function parseMutation(value: unknown): BackupMutation | null {
   if (
     body.action === "restore" &&
     isValidBackupId(body.backupId) &&
-    body.confirmBackupId === body.backupId &&
-    typeof body.operatorPassphrase === "string" &&
-    body.operatorPassphrase.length > 0 &&
-    body.operatorPassphrase.length <= 256
+    body.confirmBackupId === body.backupId
   )
     return {
       action: "restore",
       backupId: body.backupId,
       confirmBackupId: body.confirmBackupId,
-      operatorPassphrase: body.operatorPassphrase,
     };
   return null;
 }
@@ -72,12 +66,6 @@ export async function POST(request: Request) {
   const mutation = parseMutation(json);
   if (!mutation)
     return errorResponse("Confirm the requested backup action first.", 400);
-
-  if (
-    mutation.action === "restore" &&
-    !verifyBackupOperatorPassphrase(mutation.operatorPassphrase)
-  )
-    return errorResponse("The operator passphrase was not accepted.", 403);
 
   try {
     const receipt = await enqueueBackupJob(

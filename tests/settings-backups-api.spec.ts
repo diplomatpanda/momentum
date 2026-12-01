@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   mkdtemp,
   mkdir,
@@ -14,8 +13,6 @@ import { GET, POST } from "../app/api/settings/backups/route";
 
 test.describe.configure({ mode: "serial" });
 
-const originalPassphraseHash =
-  process.env.MOMENTUM_BACKUP_OPERATOR_PASSPHRASE_SHA256;
 const originalNodeEnv = process.env.NODE_ENV;
 const originalHttpsOrigin = process.env.MOMENTUM_HTTPS_ORIGIN;
 const originalProxyToken = process.env.MOMENTUM_BACKUP_PROXY_TOKEN;
@@ -57,7 +54,6 @@ function request(init: RequestInit = {}) {
 
 test.beforeEach(() => {
   process.env.MOMENTUM_BACKUP_SPOOL_ROOT = spoolRoot;
-  delete process.env.MOMENTUM_BACKUP_OPERATOR_PASSPHRASE_SHA256;
 });
 
 test.beforeAll(async () => {
@@ -90,11 +86,6 @@ test.afterAll(() => {
     delete process.env.MOMENTUM_BACKUP_PROXY_TOKEN;
   else process.env.MOMENTUM_BACKUP_PROXY_TOKEN = originalProxyToken;
   void rm(spoolRoot, { recursive: true, force: true });
-  if (originalPassphraseHash === undefined)
-    delete process.env.MOMENTUM_BACKUP_OPERATOR_PASSPHRASE_SHA256;
-  else
-    process.env.MOMENTUM_BACKUP_OPERATOR_PASSPHRASE_SHA256 =
-      originalPassphraseHash;
 });
 
 test("reads only reduced backup metadata and progress from the host spool", async () => {
@@ -103,7 +94,7 @@ test("reads only reduced backup metadata and progress from the host spool", asyn
   expect(await response.json()).toMatchObject({
     backups: snapshot.backups,
     progress: snapshot.progress,
-    capabilities: { canCreate: true, canRestore: false },
+    capabilities: { canCreate: true, canRestore: true },
   });
 });
 
@@ -133,11 +124,7 @@ test("requires explicit create confirmation and queues a typed create job", asyn
   });
 });
 
-test("requires the passphrase and exact selected backup before restore", async () => {
-  const passphrase = "operator test phrase";
-  process.env.MOMENTUM_BACKUP_OPERATOR_PASSPHRASE_SHA256 = createHash("sha256")
-    .update(passphrase)
-    .digest("hex");
+test("requires exact selected backup confirmation before restore", async () => {
   const mismatch = await POST(
     request({
       method: "POST",
@@ -145,7 +132,6 @@ test("requires the passphrase and exact selected backup before restore", async (
         action: "restore",
         backupId: "backup-2026-11-30",
         confirmBackupId: "different-backup",
-        operatorPassphrase: passphrase,
       }),
     }),
   );
@@ -157,7 +143,6 @@ test("requires the passphrase and exact selected backup before restore", async (
         action: "restore",
         backupId: "backup-2026-11-30",
         confirmBackupId: "backup-2026-11-30",
-        operatorPassphrase: passphrase,
       }),
     }),
   );
@@ -175,7 +160,7 @@ test("requires the passphrase and exact selected backup before restore", async (
     confirmed: true,
     requestedBy: "local",
   });
-  expect(JSON.stringify(restoreEnvelope)).not.toContain(passphrase);
+  expect(JSON.stringify(restoreEnvelope)).not.toContain("operatorPassphrase");
 });
 
 test("rejects cross-origin settings requests before contacting the bridge", async () => {
@@ -226,10 +211,9 @@ test("requires Caddy transport proof and private HTTPS Origin in production", as
   }
 });
 
-test("Settings backups UI confirms create and selected restore, then shows a safe error", async ({
+test("Settings backups UI confirms create and selected restore", async ({
   page,
 }) => {
-  let restoreAttempts = 0;
   const jobs: unknown[] = [];
   await page.route("**/api/settings/backups", async (route) => {
     if (route.request().method() === "GET") {
@@ -238,13 +222,6 @@ test("Settings backups UI confirms create and selected restore, then shows a saf
     }
     const body = route.request().postDataJSON();
     jobs.push(body);
-    if (body.action === "restore" && restoreAttempts++ === 0) {
-      await route.fulfill({
-        status: 403,
-        json: { error: "The operator passphrase was not accepted." },
-      });
-      return;
-    }
     await route.fulfill({
       status: 202,
       json: {
@@ -275,25 +252,12 @@ test("Settings backups UI confirms create and selected restore, then shows a saf
   await page.getByRole("button", { name: "Load backup", exact: true }).click();
   const restoreDialog = page.getByRole("dialog", { name: "Load backup" });
   await restoreDialog.getByRole("checkbox").check();
-  await restoreDialog.getByLabel("Operator passphrase").fill("wrong phrase");
-  await restoreDialog
-    .getByRole("button", { name: "Load backup", exact: true })
-    .click();
-  await expect(page.locator("p[role=alert]")).toContainText(
-    "passphrase was not accepted",
-  );
-  await restoreDialog.getByLabel("Operator passphrase").fill("operator phrase");
   await restoreDialog
     .getByRole("button", { name: "Load backup", exact: true })
     .click();
   await expect(restoreDialog).toHaveCount(0);
   expect(jobs).toEqual([
     { action: "create", confirmCreate: true },
-    expect.objectContaining({
-      action: "restore",
-      backupId: "backup-2026-11-30",
-      confirmBackupId: "backup-2026-11-30",
-    }),
     expect.objectContaining({
       action: "restore",
       backupId: "backup-2026-11-30",

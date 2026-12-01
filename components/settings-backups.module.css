@@ -112,27 +112,14 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.checkbox,
-.field {
+.checkbox {
   display: grid;
   gap: 0.35rem;
-}
-.checkbox {
   grid-template-columns: auto 1fr;
   align-items: start;
 }
 .checkbox input {
   margin-top: 0.2rem;
-}
-.field input {
-  min-height: 44px;
-  width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 0.55rem 0.7rem;
-  color: var(--ink);
-  background: var(--bg);
-  font: inherit;
 }
 
 @media (max-width: 560px) {
