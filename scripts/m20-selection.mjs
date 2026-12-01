@@ -277,6 +277,7 @@ export async function supportsBundleMigrations(source) {
     "0067_attachment_upload_sessions",
     "0068_offline_operation_receipts",
     "0069_attachment_upload_wire_identity",
+    "0070_m17_scope_restore_qualification",
   ]) {
     const index = expected.indexOf(migration);
     if (

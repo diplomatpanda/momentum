@@ -161,6 +161,6 @@ BEGIN
     normalized := jsonb_set(value, '{guideSources}', normalized);
   END IF;
   normalized := normalized - 'peopleContext' - 'workflowPrompt' - 'outputDetail' - 'dateRange';
-  RETURN m17_movement_scope_valid_legacy(normalized, expected_kind);
+  RETURN public.m17_movement_scope_valid_legacy(normalized, expected_kind);
 END;
 $$;
