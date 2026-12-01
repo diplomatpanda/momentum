@@ -339,7 +339,7 @@ test("works through weekly tasks, a quest, and agent decisions from Hideout", as
     await expect(
       page
         .getByRole("dialog")
-        .getByRole("button", { name: "Start", exact: true }),
+        .getByRole("button", { name: "Review assignment" }),
     ).toBeDisabled();
     await page.keyboard.press("Escape");
 
@@ -541,6 +541,16 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     expect(await runs()).toHaveLength(0);
 
     await refreshHeartbeat();
+    const preflight = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/quests/${taskId}/runs/preflight`) &&
+        response.request().method() === "POST",
+    );
+    await dialog.getByRole("button", { name: "Review assignment" }).click();
+    await preflight;
+    await expect(
+      dialog.getByRole("heading", { name: "Review assignment" }),
+    ).toBeVisible();
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
     await expect(page.locator(".simulation-success-note")).toContainText(
       "Started with Release verifier.",

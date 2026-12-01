@@ -1,5 +1,6 @@
 {
   "enabled_providers": ["opencode-go"],
+  "plugin": ["file:///etc/momentum/crew-search-plugin.mjs"],
   "model": "opencode-go/deepseek-v4.1-flash",
   "small_model": "opencode-go/deepseek-v4.1-flash",
   "default_agent": "momentum",
@@ -33,7 +34,7 @@
       "models": {
         "deepseek-v4.1-flash": {
           "name": "DeepSeek V4.1 Flash",
-          "tool_call": false,
+          "tool_call": true,
           "limit": { "context": 8192, "output": 3072 }
         }
       }

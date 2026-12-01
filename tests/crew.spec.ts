@@ -85,7 +85,7 @@ test("companion profile keeps its own run history without an all-runs link", asy
   }
 });
 
-test("edits companion instructions and preserves the draft after a conflict", async ({
+test("edits a companion profile and reports a stale draft conflict", async ({
   page,
   request,
   baseURL,
@@ -106,10 +106,8 @@ test("edits companion instructions and preserves the draft after a conflict", as
   const draft = `Keep draft ${crypto.randomUUID()}`;
   try {
     await page.goto(`/crew/${scout.id}`);
-    await page.getByText("Instructions", { exact: true }).click();
-    await page.getByRole("button", { name: "Edit instructions" }).click();
     const editor = page.getByRole("textbox", {
-      name: "Companion instructions",
+      name: "Instructions",
     });
     await expect(editor).toHaveValue(scout.instructions);
     await editor.fill(draft);
@@ -120,18 +118,16 @@ test("edits companion instructions and preserves the draft after a conflict", as
         })
       ).ok(),
     ).toBe(true);
-    const save = page.getByRole("button", { name: "Save instructions" });
+    const save = page.getByRole("button", { name: "Save profile" });
     await save.click();
     await expect(
-      page.getByRole("alert").filter({ hasText: "changed elsewhere" }),
+      page.getByRole("status").filter({ hasText: "changed elsewhere" }),
     ).toBeVisible();
     await expect(editor).toHaveValue(draft);
-    await expect(page.getByText(savedElsewhere)).toBeVisible();
-    await save.click();
-    await expect(page.getByText("Instructions saved.")).toBeVisible();
     await page.reload();
-    await page.getByText("Instructions", { exact: true }).click();
-    await expect(page.getByText(draft, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Instructions" }),
+    ).toHaveValue(savedElsewhere);
   } finally {
     const { agent } = await (await request.get(endpoint)).json();
     if (agent.instructions !== scout.instructions) {
@@ -195,6 +191,7 @@ test("saves a companion's default harness and rejects stale or unknown settings"
   const endpoint = `/api/crew/${muse.id}`;
   try {
     await page.goto(`/crew/${muse.id}`);
+    await page.getByText("Runner and permissions", { exact: true }).click();
     const harness = page.getByRole("combobox", { name: "Default harness" });
     await expect(harness).toHaveValue("opencode-go");
     await harness.selectOption("mock");
@@ -203,6 +200,7 @@ test("saves a companion's default harness and rejects stale or unknown settings"
       page.getByRole("status").filter({ hasText: "Default harness saved." }),
     ).toBeVisible();
     await page.reload();
+    await page.getByText("Runner and permissions", { exact: true }).click();
     await expect(harness).toHaveValue("mock");
 
     const { agent } = await (await request.get(endpoint)).json();
@@ -229,6 +227,156 @@ test("saves a companion's default harness and rejects stale or unknown settings"
         },
       });
       expect(restored.ok()).toBe(true);
+    }
+  }
+});
+
+test("creates a custom Crew profile with a pinned skill and inherited prompt", async ({
+  page,
+  request,
+  baseURL,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "desktop" ||
+      !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL ||
+      process.env.MOMENTUM_WORKER_TEST !== "1",
+    "Use a disposable local database with the worker enabled.",
+  );
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const name = `Custom Scout ${suffix}`;
+  const skillName = `Review skill ${suffix}`;
+  const skillBody = "Use a short, evidence-backed checklist.";
+  let agentId = "";
+  try {
+    await page.goto("/crew/new");
+    const editor = page.locator("form.simulation-form").first();
+    await editor.getByLabel("Name").fill(name);
+    await editor.getByLabel("Role").fill("Release helper");
+    await editor.getByLabel("Purpose").fill("Review release readiness.");
+    await editor
+      .getByLabel("Instructions")
+      .fill("Keep the review concise and grounded in the supplied context.");
+    await editor.getByLabel(/Specialties/).fill("release, review");
+    await editor.getByRole("button", { name: "Save profile" }).click();
+    await expect(page).toHaveURL(/\/crew\/[0-9a-f-]+$/);
+    agentId = new URL(page.url()).pathname.split("/").pop()!;
+
+    const initial = await (await request.get(`/api/crew/${agentId}`)).json();
+    const harnessPatch = await request.patch(`/api/crew/${agentId}`, {
+      data: {
+        version: initial.agent.version,
+        defaultHarnessId: "mock",
+      },
+    });
+    expect(harnessPatch.ok()).toBeTruthy();
+    await page.reload();
+    await page.getByRole("button", { name: "Recruit profile" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Profile recruited." }),
+    ).toBeVisible();
+    await page.getByText("Runner and permissions", { exact: true }).click();
+    await page.getByText("Permissions", { exact: true }).click();
+    const draftGrant = page.getByRole("checkbox", {
+      name: /write draft/,
+    });
+    await expect(draftGrant).toBeEnabled();
+    await draftGrant.click();
+    await expect(draftGrant).toBeChecked();
+    await expect(
+      page.getByText("Ready for tasks", { exact: true }),
+    ).toBeVisible();
+
+    const catalog = page
+      .locator("details")
+      .filter({ hasText: "Asset catalog" });
+    await catalog.locator("summary").click();
+    await catalog.getByLabel("New asset name").fill(skillName);
+    await catalog.getByLabel("Body").fill(skillBody);
+    await catalog.getByRole("button", { name: "Create asset" }).click();
+    await expect(
+      catalog.getByRole("status").filter({ hasText: "Asset created" }),
+    ).toBeVisible();
+    await page.reload();
+    const profile = page.locator("form.simulation-form").first();
+    const skill = profile.getByRole("checkbox", {
+      name: new RegExp(skillName),
+    });
+    await skill.check();
+    await profile.getByRole("button", { name: "Save asset pins" }).click();
+    await expect(
+      profile.getByRole("status").filter({ hasText: "Asset pins saved" }),
+    ).toBeVisible();
+
+    const refreshedCatalog = page
+      .locator("details")
+      .filter({ hasText: "Asset catalog" });
+    await refreshedCatalog.locator("summary").click();
+    const assetRow = refreshedCatalog.locator(".simulation-form").filter({
+      hasText: skillName,
+    });
+    await assetRow.getByRole("button", { name: "Edit asset" }).click();
+    await assetRow.getByLabel("Asset text").fill(`${skillBody} Publish v2.`);
+    await assetRow.getByRole("button", { name: "Publish version" }).click();
+    await expect(
+      refreshedCatalog.getByRole("status").filter({ hasText: "Asset updated" }),
+    ).toBeVisible();
+
+    const updatePin = profile.getByRole("checkbox", {
+      name: `Update ${skillName} to v2`,
+    });
+    await expect(updatePin).toBeVisible();
+    const readAgent = async () =>
+      (await (await request.get(`/api/crew/${agentId}`)).json()).agent;
+    const pinned = await readAgent();
+    const savedPins = await request.put(`/api/crew/${agentId}/assets`, {
+      data: {
+        version: pinned.version,
+        assetIds: pinned.assetRefs.map(({ id }: { id: string }) => id),
+      },
+    });
+    expect(savedPins.ok()).toBeTruthy();
+    expect((await savedPins.json()).agent.assetRefs).toContainEqual(
+      expect.objectContaining({ name: skillName, version: 1 }),
+    );
+    await page.reload();
+    await updatePin.check();
+    await profile.getByRole("button", { name: "Save asset pins" }).click();
+    await expect
+      .poll(async () => (await readAgent()).assetRefs)
+      .toContainEqual(expect.objectContaining({ name: skillName, version: 2 }));
+
+    const prompt = page.getByLabel("Prompt template");
+    const originalPrompt = await prompt.inputValue();
+    await prompt.fill(`${originalPrompt}\nPrefer the pinned review skill.`);
+    await page.getByRole("button", { name: "Save prompt" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Prompt saved" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Use owner default" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "inherits the owner prompt" }),
+    ).toBeVisible();
+    await expect(page.getByText("Using the owner default.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Archive profile" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Profile archived" }),
+    ).toBeVisible();
+    const archived = await (await request.get(`/api/crew/${agentId}`)).json();
+    expect(archived.agent.archived).toBe(true);
+  } finally {
+    if (agentId) {
+      const currentResponse = await request.get(`/api/crew/${agentId}`);
+      if (currentResponse.ok()) {
+        const current = await currentResponse.json();
+        if (!current.agent.archived) {
+          await request.patch(`/api/crew/${agentId}`, {
+            data: { version: current.agent.version, archived: true },
+          });
+        }
+      }
     }
   }
 });

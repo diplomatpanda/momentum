@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import type { AgentProfile } from "../lib/crew";
 import { getHarnessName } from "../lib/harness";
 
@@ -11,6 +12,7 @@ export function CompanionHarnessSetting({
   agent: AgentProfile;
   choices: { id: string; name: string; available: boolean }[];
 }) {
+  const router = useRouter();
   const [saved, setSaved] = useState(agent);
   const [selected, setSelected] = useState(agent.defaultHarnessId);
   const [busy, setBusy] = useState(false);
@@ -41,6 +43,7 @@ export function CompanionHarnessSetting({
         throw new Error(payload.error ?? "Could not save the default harness.");
       setSelected(payload.agent.defaultHarnessId);
       setMessage("Default harness saved.");
+      router.refresh();
     } catch (failure) {
       setError(
         failure instanceof Error

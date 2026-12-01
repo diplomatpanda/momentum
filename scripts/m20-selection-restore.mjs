@@ -167,6 +167,22 @@ function canonicalPromptRows(rows, history = false) {
   });
 }
 
+function canonicalCrewAssets(rows) {
+  if (rows.length !== 1) return false;
+  const [asset] = rows;
+  return (
+    UUID.test(String(asset.id)) &&
+    asset.owner_key === "local" &&
+    Number(asset.version) === 1 &&
+    asset.name === "Search selected Library sources" &&
+    asset.kind === "tool" &&
+    asset.body === null &&
+    asset.runtime_key === "search_selected_library" &&
+    asset.enabled === true &&
+    asset.created_at === asset.updated_at
+  );
+}
+
 async function tableNames(tx) {
   const rows =
     await tx`SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename`;
@@ -201,6 +217,10 @@ export async function captureRecoveryBaseline(tx) {
         throw new Error(
           "disposable recovery baseline contains non-canonical offline sync state",
         );
+      seeded.set(name, data);
+      continue;
+    }
+    if (name === "crew_assets" && canonicalCrewAssets(data)) {
       seeded.set(name, data);
       continue;
     }

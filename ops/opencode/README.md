@@ -19,12 +19,22 @@ Set `MOMENTUM_OPENCODE_GO_KEY_FILE` to an absolute, private file on the
 Docker host containing the OpenCode Go key. Give the runner's `node` user
 (UID 1000) read access to that file, and keep it out of the source tree and
 backups containing application data. Only the gateway mounts the key.
-The gateway accepts text-only inference for a single model and forwards the
+The gateway accepts inference for a single model and forwards the
 native session header to the documented Go endpoint. It has no generic
 proxy route. The gateway caps ordinary drafts at 1,024 output tokens and
 reviewed Coordinator proposals at 3,072. Only the adapter's system instruction
-selects the Coordinator cap. The local runner remains on the internal network with all tools
-denied.
+selects the Coordinator cap. The runner remains on the internal network.
+
+The runner image includes a reviewed Crew search plugin. It can search the
+Library snapshots from one confirmed assignment while built-in tools remain
+denied. Instruction, rule, Markdown skill, and text command assets are included
+in the Crew instructions.
+
+Go tool mode is off by default. Set `MOMENTUM_ENABLE_OPENCODE_GO_TOOLS=1` on
+both the worker and the gateway after qualifying the exact Go configuration
+with a synthetic tool round trip. Ordinary OpenCode Go text runs continue to
+use the text path. Local mode requires an inference model and chat template
+that support function calls.
 
 The connection check verifies the model catalog and transport. A subscription
 or quota error during a run fails that attempt. Validate with a synthetic
@@ -75,10 +85,10 @@ no ports, have read-only roots, run as non-root, and have bounded process,
 memory, and CPU use. Their application logs are disabled. The runner has no
 project mounts, personal configuration, credentials, or Docker socket.
 
-The OpenCode agent and each native session deny all tools. The model receives
-the companion instructions and the explicitly scoped task text. It cannot
-fetch additional Library entries, browse, execute code, or make external
-changes. Momentum rechecks equipment during execution. Revocation stops the
+The OpenCode agent denies tools by default. A confirmed assignment can enable
+Library search for its native session. The model receives the companion
+instructions and scoped task text. Search is limited to that assignment's
+selected Library snapshots. Momentum rechecks equipment during execution. Revocation stops the
 run and prevents saving a result. Text already delivered to the local model
 cannot be recalled. Treat generated text as untrusted during review.
 

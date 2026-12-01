@@ -35,6 +35,16 @@ test("the native prompt numbers only supplied source snapshots", () => {
     goal: "Draft a summary",
     sources: [{ title: "Fixture source", body: "A supplied value." }],
     revisionFeedback: "Be concise.",
+    assignmentContext: {
+      version: 1,
+      selection: { quest: true, project: false },
+      quest: {
+        id: "quest",
+        version: 1,
+        title: "Parent quest",
+        notes: "Context",
+      },
+    },
   });
   const [instruction, payload] = prompt.split("\n\n", 2);
   assert.match(instruction, /\[source N\]/);
@@ -42,6 +52,10 @@ test("the native prompt numbers only supplied source snapshots", () => {
     { reference: 1, title: "Fixture source", body: "A supplied value." },
   ]);
   assert.equal(JSON.parse(payload).revisionFeedback, "Be concise.");
+  assert.equal(
+    JSON.parse(payload).assignmentContext.quest.title,
+    "Parent quest",
+  );
 });
 
 test("the native prompt renders the saved assignment template", () => {

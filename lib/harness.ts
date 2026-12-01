@@ -19,6 +19,8 @@ export type HarnessConnection = {
   reason?: string;
   model?: string;
   version?: string;
+  /** Exact reviewed executable Crew assets verified on this runner. */
+  crewRuntimeKeys?: string[];
 };
 
 export type HarnessOption = HarnessDescriptor & HarnessConnection;

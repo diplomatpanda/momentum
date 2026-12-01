@@ -11,7 +11,11 @@ export function draftHarness(agent: Candidate, harnesses: HarnessOption[]) {
         (harness) =>
           harness.id === agent.defaultHarnessId &&
           harness.available &&
-          harness.capabilities.includes("write_draft"),
+          harness.capabilities.includes("write_draft") &&
+          (!agent.crewRuntimeKeys?.length ||
+            agent.crewRuntimeKeys.every((key) =>
+              harness.crewRuntimeKeys?.includes(key),
+            )),
       )
     : undefined;
 }

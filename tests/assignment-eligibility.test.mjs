@@ -11,6 +11,98 @@ import { createWorker } from "../worker-dist/worker/engine.js";
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 
 test(
+  "assignment context follows the current parents and freezes at confirmation",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  () =>
+    withDisposableDatabase("momentum_crew_context", async ({ sql, url }) => {
+      const loaded = await importDal(url);
+      try {
+        const [agent] =
+          await sql`UPDATE agents SET enabled=true,default_harness_id='mock'
+          WHERE template_id='scout' RETURNING id,version`;
+        await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled)
+          VALUES (${agent.id},'write_draft',true)
+          ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true`;
+        await sql`INSERT INTO worker_heartbeat(id,checked_at,harnesses)
+          VALUES (1,now()+interval '30 seconds','[]'::jsonb)`;
+        const [project] =
+          await sql`INSERT INTO projects(id,request_id,name,description,state,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},'Project context','Original project notes','active',now(),now())
+          RETURNING id`;
+        const [quest] =
+          await sql`INSERT INTO quest_groups(id,request_id,project_id,title,notes,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},${project.id},'Quest context','Parent quest notes',now(),now())
+          RETURNING id`;
+        const [task] =
+          await sql`INSERT INTO quests(id,request_id,quest_group_id,title,notes,status,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},${quest.id},'Task context','Task notes','ready',now(),now())
+          RETURNING id,version`;
+        const input = {
+          requestId: randomUUID(),
+          questVersion: task.version,
+          agentId: agent.id,
+          agentVersion: agent.version,
+          harnessId: "mock",
+          goal: "Review this task",
+          includeQuestNotes: true,
+          items: [],
+          capabilityIds: ["write_draft"],
+          scenario: "draft",
+          context: { quest: true, project: true },
+        };
+        const preview = (assignment = input) =>
+          loaded.runs.getRunPreflight(task.id, {
+            assignment,
+            action: { action: "assign" },
+          });
+        const first = await preview();
+        assert.equal(first.scope.questNotes, "Task notes");
+        assert.equal(
+          first.scope.assignmentContext.quest.notes,
+          "Parent quest notes",
+        );
+        assert.equal(first.scope.assignmentContext.project.id, project.id);
+        assert.equal(
+          first.scope.assignmentContext.project.description,
+          "Original project notes",
+        );
+        const trimmed = await preview({
+          ...input,
+          includeQuestNotes: false,
+          context: { quest: false, project: true },
+        });
+        assert.equal(trimmed.scope.questNotes, null);
+        assert.equal(trimmed.scope.assignmentContext.quest, undefined);
+        await sql`UPDATE projects SET description='Updated notes', version=version+1 WHERE id=${project.id}`;
+        const confirm = (preflightFingerprint) =>
+          loaded.runs.assignSimulation(task.id, {
+            ...input,
+            preflightFingerprint,
+          });
+        await assert.rejects(
+          confirm(first.fingerprint),
+          (error) => error.status === 409,
+        );
+        const current = await preview();
+        const { run } = await confirm(current.fingerprint);
+        await sql`UPDATE projects SET description='Edited after queuing', version=version+1 WHERE id=${project.id}`;
+        const [queued] =
+          await sql`SELECT scope FROM agent_runs WHERE id=${run.id}`;
+        assert.deepEqual(
+          queued.scope.assignmentContext,
+          current.scope.assignmentContext,
+        );
+        assert.equal(
+          queued.scope.assignmentContext.project.description,
+          "Updated notes",
+        );
+      } finally {
+        loaded.restore();
+      }
+    }),
+);
+
+test(
   "Auto ranks eligible specialists without adding match context to the run",
   { skip: !canUseDatabase, timeout: 90_000 },
   () =>

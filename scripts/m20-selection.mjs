@@ -280,6 +280,7 @@ export async function supportsBundleMigrations(source) {
     "0070_m17_scope_restore_qualification",
     "0071_offline_restore_generation",
     "0072_scratch_task_receipt_provenance",
+    "0073_crew_profiles_assets",
   ]) {
     const index = expected.indexOf(migration);
     if (

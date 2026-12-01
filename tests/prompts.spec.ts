@@ -5,19 +5,9 @@ import { isLocalTestTarget } from "./local-test-target";
 
 const promptUrl = "/api/prompts/quest-assignment";
 
-test("Crew opens Workshop and the responsive Prompts editor", async ({
-  page,
-}, testInfo) => {
+test("Crew opens the responsive Prompts editor", async ({ page }, testInfo) => {
   await page.goto("/crew");
   const tools = page.getByRole("navigation", { name: "Crew tools" });
-  const workshop = tools.getByRole("button", { name: "Workshop" });
-  await workshop.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Workshop" });
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(workshop).toBeFocused();
-
   await tools.getByRole("link", { name: "Prompts" }).click();
   await expect(page).toHaveURL(/\/prompts$/);
   await expect(

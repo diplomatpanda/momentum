@@ -1,9 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-const scoutId = "00000000-0000-4000-8000-000000000001";
-
-function grants(requested: boolean, version: number) {
+function grants(scoutId: string, requested: boolean, version: number) {
   return {
     agent: { id: scoutId, version },
     requested: requested ? ["write_draft"] : [],
@@ -37,21 +35,17 @@ function grants(requested: boolean, version: number) {
   };
 }
 
-test("companion Workshop selects an enabled companion and retries stale grants", async ({
+test("Crew permissions reload after a stale grant and can be retried", async ({
   page,
+  request,
 }) => {
+  const { agents } = await (await request.get("/api/crew")).json();
+  const scoutId = agents.find(
+    ({ templateId }: { templateId: string }) => templateId === "scout",
+  ).id as string;
   let requested = false;
   let version = 1;
   let conflict = true;
-  await page.route("**/api/crew", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        agents: [{ id: scoutId, name: "Scout", enabled: true }],
-      }),
-    }),
-  );
   await page.route(`**/api/crew/${scoutId}/grants`, async (route) => {
     if (route.request().method() === "PATCH") {
       const payload = route.request().postDataJSON();
@@ -70,63 +64,40 @@ test("companion Workshop selects an enabled companion and retries stale grants",
         });
         return;
       }
+      expect(payload.version).toBe(version);
       requested = payload.enabled === true;
       version += 1;
     }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(grants(requested, version)),
+      body: JSON.stringify(grants(scoutId, requested, version)),
     });
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/crew");
-  await page
-    .getByRole("navigation", { name: "Crew tools" })
-    .getByRole("button", { name: "Workshop" })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Workshop" });
-  await expect(dialog.getByRole("button", { name: /Scout/ })).toBeVisible();
-  await dialog.getByRole("button", { name: /Scout/ }).click();
-  const requestDraft = dialog.getByRole("checkbox", {
-    name: "Request Ink & Quill",
-  });
+  await page.goto(`/crew/${scoutId}`);
+  await page.getByText("Runner and permissions", { exact: true }).click();
+  await page.getByText("Permissions", { exact: true }).click();
+  const requestDraft = page.getByRole("checkbox", { name: "write draft" });
   await expect(requestDraft).toBeVisible();
-  const filter = dialog.getByRole("combobox", { name: "Filter capabilities" });
-  await filter.selectOption("unavailable");
-  await expect(requestDraft).toHaveCount(0);
-  await expect(
-    dialog.getByRole("checkbox", { name: "Request Field Glass" }),
-  ).toBeVisible();
-  await filter.selectOption("all");
   await requestDraft.click();
-  await expect(dialog.getByRole("alert")).toContainText(
-    "changed elsewhere (Read Library)",
-  );
-  await expect(dialog.getByRole("button", { name: /Scout/ })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Companion changed." }),
+  ).toBeVisible();
   await requestDraft.click();
   await expect(requestDraft).toBeChecked();
-  await expect(
-    dialog.getByText("Available for simulation", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("write draft", { exact: true })).toBeVisible();
   const scan = await new AxeBuilder({ page })
-    .include("dialog")
+    .include("details")
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
   expect(scan.violations.map(({ id }) => id)).toEqual([]);
 
   await page.reload();
-  await page
-    .getByRole("navigation", { name: "Crew tools" })
-    .getByRole("button", { name: "Workshop" })
-    .click();
-  const afterReload = page.getByRole("dialog", { name: "Workshop" });
-  await afterReload.getByRole("button", { name: /Scout/ }).click();
+  await page.getByText("Runner and permissions", { exact: true }).click();
+  await page.getByText("Permissions", { exact: true }).click();
   await expect(
-    afterReload.getByRole("checkbox", { name: "Request Ink & Quill" }),
+    page.getByRole("checkbox", { name: "write draft" }),
   ).toBeChecked();
 });

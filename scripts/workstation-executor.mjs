@@ -48,6 +48,7 @@ export function buildDraftPrompt(input) {
     title: input.title,
     goal: input.goal,
     notes: input.notes,
+    assignmentContext: input.assignmentContext,
     sources: input.sources.map(({ title, body }, index) => ({
       reference: index + 1,
       title,

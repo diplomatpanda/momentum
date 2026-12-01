@@ -95,9 +95,9 @@ from the same page, and use its history to open the generated work.
 
 ## Run a local simulation
 
-With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
+With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in its profile permissions. Request **Read selected Library items** if the companion needs linked context.
 
-Open a ready task, use its Crew button on Hideout, or assign from a Crew profile. **Auto** is the default from a task. It matches the task context to the specialties of companions who are eligible to draft. Assigning from a Crew profile preselects that companion. Edit the goal and select **Start** to validate and queue the assignment. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt.
+Open a ready task, use its Crew button on Hideout, or assign from a Crew profile. **Auto** matches the task to eligible Crew specialties. Assigning from a profile preselects that companion. Edit the goal, choose which context to include, and review the effective scope before selecting **Start**. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt.
 
 ## Configure OpenCode
 

@@ -15,6 +15,11 @@ import { readMovementSources } from "../lib/db/movement-sources";
 import { readMovementTarget } from "../lib/db/movement-sources";
 import { MOVEMENT_MAX_BYTES } from "../lib/movement-contract";
 import {
+  CREW_LIBRARY_SEARCH,
+  readAssignmentContextSnapshot,
+  readCrewAssetSnapshots,
+} from "../lib/crew-assignment";
+import {
   guidePeopleContextMatches,
   readGuidePeopleContext,
   type GuidePeopleContext,
@@ -255,6 +260,16 @@ export function parseScope(value: unknown): RunScope | null {
           ? record.kind
           : "quest";
   const guideSources = parseGuideSources(record.guideSources, kind);
+  const assignmentContext = readAssignmentContextSnapshot(
+    record.assignmentContext,
+  );
+  const crewAssets = readCrewAssetSnapshots(record.crewAssets);
+  if (
+    (record.assignmentContext !== undefined &&
+      (!assignmentContext || kind !== "quest")) ||
+    (record.crewAssets !== undefined && (!crewAssets || kind !== "quest"))
+  )
+    return null;
   if (guideSources === null || (isMovementLiveRunKind(kind) && !guideSources))
     return null;
   const peopleContext = parsePeopleContext(record.peopleContext, kind);
@@ -410,6 +425,8 @@ export function parseScope(value: unknown): RunScope | null {
     goal: record.goal,
     questTitle: record.questTitle,
     questNotes: record.questNotes,
+    ...(assignmentContext ? { assignmentContext } : {}),
+    ...(crewAssets ? { crewAssets } : {}),
     items: record.items as RunScope["items"],
     capabilityIds: record.capabilityIds,
     companion: companion(record.companion),
@@ -715,6 +732,13 @@ export async function scopedPermissions(
       (!run.content_item_id || scope.contentItemId !== run.content_item_id))
   )
     return "A required capability is not granted for the current scope and runner.";
+  if (
+    scope.crewAssets?.some(
+      ({ runtimeKey }) => runtimeKey === CREW_LIBRARY_SEARCH,
+    ) &&
+    (!scope.items.length || !allowed("read_library"))
+  )
+    return "Add an approved Library source to use the equipped search tool.";
   if (scope.priorArtifact) {
     const previous = scope.priorArtifact;
     const [source] = await tx`
@@ -767,7 +791,19 @@ export async function scopedPermissions(
         AND c.owner_key='local' AND c.status='active' AND (
           EXISTS (SELECT 1 FROM quests q WHERE q.id=${questId} AND q.source_item_id=c.id)
           OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=${questId} AND l.item_id=c.id)
-          OR EXISTS (SELECT 1 FROM project_library_items l WHERE l.project_id=${projectId} AND l.item_id=c.id)
+          OR EXISTS (
+            SELECT 1 FROM project_library_items l
+            WHERE l.item_id=c.id AND (
+              l.project_id=${projectId} OR (
+                ${projectId}::uuid IS NULL AND EXISTS (
+                  SELECT 1 FROM quests q JOIN quest_groups g
+                    ON g.id=q.quest_group_id AND g.owner_key=q.owner_key
+                  WHERE q.id=${questId} AND q.owner_key='local'
+                    AND q.project_id IS NULL AND g.project_id=l.project_id
+                )
+              )
+            )
+          )
         )
     `;
     if (Number(refs.count) !== scope.items.length)

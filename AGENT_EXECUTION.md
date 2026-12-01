@@ -1,13 +1,13 @@
 # Agent execution
 
-Open **Crew → Prompts** to edit the shared live quest assignment template or restore its default. Open **Crew → Workshop** to manage companion permissions.
+Open **Crew → Prompts** to edit the shared task delegation template. Open a Crew profile to edit its prompt override, assets, runner, and permissions.
 
 Open a ready task or a recruited companion's profile. Review the companion
 choice and the goal, which starts with the task title. A new assignment uses the companion's saved harness,
 the intersection of its grants and the harness's draft-writing capabilities,
-and an empty optional source selection. Select **Start** to validate and queue
-the assignment. Run details show the harness, effective grants, and recorded
-inputs. Auto matches task context with eligible companion specialties on the
+and an empty optional source selection. Review task notes and parent context
+before selecting **Start**. Run details show the harness, effective grants,
+and confirmed inputs. Auto matches task context with eligible companion specialties on the
 server without a model call. Matching context guides selection only. The
 selected companion's saved harness and the usual draft scope govern execution.
 
@@ -79,10 +79,11 @@ See the [workstation relay guide](docs/m6-workstation-relay-contract.md).
 
 ## Execution boundary
 
-M4 can read selected Library snapshots and return a text draft. OpenCode
-denies native tools at agent and session boundaries. The local model sees the
-explicit input, with source text separated from trusted instructions, and
-can return text only. General public web search for Review summaries is a
+Standard draft sessions deny tools. A task assignment that equips the reviewed
+Library search tool can search only its confirmed Library snapshots. See the
+[Crew assignment decision](docs/adr/0047-crew-assignment-snapshots.md).
+The model sees explicit input with source text separated from Crew instructions
+and returns a draft for review. General public web search for Review summaries is a
 Momentum-owned, bounded read performed by the isolated preview service, only
 when Field Glass is granted and the selected scope is one Review item. It
 searches through a fixed provider endpoint; it does not give OpenCode raw
@@ -93,7 +94,7 @@ provider data and must be treated as untrusted.
 OpenCode Go uses the same execution contract with a distinct registry entry.
 Selecting it authorizes sending the displayed execution context to the hosted
 model through the inference gateway. The gateway forwards native session IDs,
-denies tools and non-text inputs, and keeps the subscription API key out of
+allows reviewed read tool history only for a bound session, and keeps the subscription API key out of
 OpenCode. Cancellation closes the upstream request. The provider may already
 have processed or billed for the data it received.
 

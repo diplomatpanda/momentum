@@ -60,6 +60,8 @@ async function fakeServer({
           default: {},
         }),
       );
+    if (request.url === "/experimental/tool/ids")
+      return response.end(JSON.stringify(["search_selected_library"]));
     if (request.url === "/session" && request.method === "POST")
       return response.end(
         JSON.stringify({
@@ -188,7 +190,66 @@ test("OpenCode uses the saved assignment template in the user message", async ()
   }
 });
 
+test("OpenCode carries the approved assignment context and reviewed text assets", async () => {
+  const fake = await fakeServer();
+  try {
+    const execution = {
+      ...input,
+      scope: {
+        ...input.scope,
+        assignmentContext: {
+          version: 1,
+          selection: { quest: true, project: true },
+          quest: { id: "quest-1", version: 2, title: "Quest", notes: "Notes" },
+          project: {
+            id: "project-1",
+            version: 3,
+            name: "Project",
+            description: "Description",
+            checkpoint: {
+              savedAt: "2026-01-01T00:00:00.000Z",
+              lastDecision: "Keep scope",
+              nextAction: "Draft",
+            },
+          },
+        },
+        crewAssets: [
+          {
+            id: "asset-1",
+            version: 1,
+            name: "Drafting rule",
+            kind: "rule",
+            body: "Keep the draft concise.",
+          },
+        ],
+      },
+    };
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    const signal = new AbortController().signal;
+    const session = await adapter.start(execution, signal);
+    await adapter.execute(session, execution, {
+      signal,
+      authorize: async () => {},
+      emit: async () => {},
+    });
+    const prompt = fake.requests.find(({ path }) => path.endsWith("/message"));
+    const payload = JSON.parse(prompt.body.parts[0].text);
+    assert.deepEqual(payload.assignmentContext.project.checkpoint, {
+      savedAt: "2026-01-01T00:00:00.000Z",
+      lastDecision: "Keep scope",
+      nextAction: "Draft",
+    });
+    assert.match(prompt.body.system, /Drafting rule/);
+  } finally {
+    fake.server.close();
+  }
+});
+
 test("Hosted OpenCode is separately identified and rejects a local runner configuration", async () => {
+  const priorGoGate = process.env.MOMENTUM_ENABLE_OPENCODE_GO_LIVE;
+  const priorToolGate = process.env.MOMENTUM_ENABLE_OPENCODE_GO_TOOLS;
+  process.env.MOMENTUM_ENABLE_OPENCODE_GO_LIVE = "1";
+  delete process.env.MOMENTUM_ENABLE_OPENCODE_GO_TOOLS;
   const hosted = await fakeServer({ hosted: true });
   const local = await fakeServer();
   try {
@@ -226,6 +287,12 @@ test("Hosted OpenCode is separately identified and rejects a local runner config
   } finally {
     hosted.server.close();
     local.server.close();
+    if (priorGoGate === undefined)
+      delete process.env.MOMENTUM_ENABLE_OPENCODE_GO_LIVE;
+    else process.env.MOMENTUM_ENABLE_OPENCODE_GO_LIVE = priorGoGate;
+    if (priorToolGate === undefined)
+      delete process.env.MOMENTUM_ENABLE_OPENCODE_GO_TOOLS;
+    else process.env.MOMENTUM_ENABLE_OPENCODE_GO_TOOLS = priorToolGate;
   }
 });
 
@@ -238,6 +305,7 @@ test("OpenCode probes the pinned local harness and executes with tools denied", 
       available: true,
       model: "momentum/draft",
       version: "1.19.3",
+      crewRuntimeKeys: ["search_selected_library"],
     });
     const session = await adapter.start(input, controller.signal);
     const events = [];

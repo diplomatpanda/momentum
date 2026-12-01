@@ -123,6 +123,20 @@
   font-weight: 400;
 }
 
+.simulation-context-selection {
+  gap: 0.65rem;
+}
+
+.simulation-context-selection > p {
+  margin: 0;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.simulation-context-selection .simulation-context-preview {
+  margin-top: 0.15rem;
+}
+
 .simulation-check {
   display: flex;
   align-items: flex-start;

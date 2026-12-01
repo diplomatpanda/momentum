@@ -4,15 +4,14 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { matchingSpecialties } from "../lib/companion-specialty";
 import { Avatar } from "./art";
-import { useCamp } from "./camp";
 import type { AgentProfile } from "../lib/crew";
 import { runStatusLabel } from "../lib/runs";
 
 export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
-  const { openWorkshop } = useCamp();
   const [agents, setAgents] = useState(initialAgents);
   const [showEnabledOnly, setShowEnabledOnly] = useState(false);
   const [readyOnly, setReadyOnly] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const activeWrites = useRef(new Set<string>());
   const [busy, setBusy] = useState(new Set<string>());
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -93,12 +92,14 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
 
   const visibleAgents = agents.filter(
     (agent) =>
-      (!showEnabledOnly || agent.enabled) &&
-      (!readyOnly ||
-        (agent.enabled &&
-          agent.simulationAvailable &&
-          agent.defaultHarnessAvailable &&
-          agent.connectionStatus === "available")),
+      Boolean(agent.archived) === showArchived &&
+      (showArchived ||
+        ((!showEnabledOnly || agent.enabled) &&
+          (!readyOnly ||
+            (agent.enabled &&
+              agent.simulationAvailable &&
+              agent.defaultHarnessAvailable &&
+              agent.connectionStatus === "available")))),
   );
 
   return (
@@ -112,15 +113,11 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
           </p>
         </div>
         <nav className="crew-tools" aria-label="Crew tools">
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={openWorkshop}
-          >
-            Workshop
-          </button>
           <Link className="secondary-button" href="/prompts">
             Prompts
+          </Link>
+          <Link className="primary-button" href="/crew/new">
+            Create agent
           </Link>
         </nav>
       </div>
@@ -195,6 +192,16 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
       )}
       <div className="crew-grid live-crew-grid">
         <div className="crew-filter" role="group" aria-label="Crew filters">
+          {agents.some((agent) => agent.archived) && (
+            <button
+              type="button"
+              className="secondary-button"
+              aria-pressed={showArchived}
+              onClick={() => setShowArchived((current) => !current)}
+            >
+              Archived profiles
+            </button>
+          )}
           <button
             type="button"
             className="secondary-button"
@@ -224,7 +231,11 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
                 className={`status-pill ${agent.enabled ? "status-green" : "status-purple"}`}
               >
                 <span className="status-dot" />
-                {agent.enabled ? "Enabled" : "Not recruited"}
+                {agent.archived
+                  ? "Archived"
+                  : agent.enabled
+                    ? "Enabled"
+                    : "Not recruited"}
               </span>
             </div>
             <h2>{agent.name}</h2>
@@ -279,18 +290,20 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
               <Link className="text-button" href={`/crew/${agent.id}`}>
                 View profile
               </Link>
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => toggle(agent)}
-                disabled={busy.has(agent.id)}
-              >
-                {busy.has(agent.id)
-                  ? "Saving…"
-                  : agent.enabled
-                    ? `Disable ${agent.name}`
-                    : `Recruit ${agent.name}`}
-              </button>
+              {!agent.archived && (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => toggle(agent)}
+                  disabled={busy.has(agent.id)}
+                >
+                  {busy.has(agent.id)
+                    ? "Saving…"
+                    : agent.enabled
+                      ? `Disable ${agent.name}`
+                      : `Recruit ${agent.name}`}
+                </button>
+              )}
             </div>
           </article>
         ))}
@@ -302,7 +315,7 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
       </div>
       <section className="panel rules-panel">
         <h2>Camp rules</h2>
-        <p>Enabled companions use the permissions set in Workshop.</p>
+        <p>Enabled companions use the permissions set on their profiles.</p>
       </section>
     </>
   );
