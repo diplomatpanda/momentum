@@ -236,3 +236,131 @@ test("scoped creation keeps the selected parent and fits phone and desktop layou
     ),
   ).toBe(true);
 });
+
+test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", async ({
+  page,
+  request,
+}, testInfo) => {
+  const tag = crypto.randomUUID().slice(0, 8);
+  const { area } = await create(request, "/api/areas", {
+    name: "Layout " + tag,
+  });
+  const { project: root } = await create(request, "/api/projects", {
+    name: "Root " + tag,
+    areaId: area.id,
+  });
+  const { project: child } = await create(request, "/api/projects", {
+    name: "Child " + tag,
+    parentProjectId: root.id,
+  });
+  const { project: grandchild } = await create(request, "/api/projects", {
+    name: "Grandchild " + tag,
+    parentProjectId: child.id,
+  });
+  for (let index = 0; index < 18; index += 1) {
+    await create(request, "/api/tasks", {
+      title:
+        "Task with a title that should remain accessible when truncated " +
+        tag +
+        " " +
+        index,
+      projectId: grandchild.id,
+    });
+  }
+
+  if (testInfo.project.name === "phone")
+    await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/tasks");
+  const tree = page.getByRole("region", { name: "Tasks hierarchy" });
+  const expandAll = page.getByRole("button", {
+    name: "Expand all",
+    exact: true,
+  });
+  await expandAll.click();
+  await expect(
+    page.getByRole("button", { name: "Collapse all", exact: true }),
+  ).toBeVisible();
+  const grandchildRow = tree.locator(
+    `[data-tree-branch-key="project:${grandchild.id}"]`,
+  );
+  const grandchildTop = await grandchildRow.evaluate(
+    (row) => row.getBoundingClientRect().top + window.scrollY,
+  );
+  await page.evaluate(
+    (top) => window.scrollTo(0, Math.max(0, top - 20)),
+    grandchildTop,
+  );
+
+  const layout = await tree.locator(".task-tree-list").evaluate((list) => {
+    const listBox = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll<HTMLElement>(".task-tree-row")].map(
+      (row) => {
+        const style = getComputedStyle(row);
+        return {
+          right: row.getBoundingClientRect().right,
+          flexWrap: style.flexWrap,
+          titleWhiteSpace: row.querySelector<HTMLElement>(
+            ".task-tree-title-link, .task-tree-task-title, .task-tree-toggle > span:not(.task-tree-count)",
+          )
+            ? getComputedStyle(
+                row.querySelector<HTMLElement>(
+                  ".task-tree-title-link, .task-tree-task-title, .task-tree-toggle > span:not(.task-tree-count)",
+                )!,
+              ).whiteSpace
+            : null,
+        };
+      },
+    );
+    return {
+      listLeft: listBox.left,
+      listRight: listBox.right,
+      rows,
+    };
+  });
+
+  const expectedListLeft =
+    (page.viewportSize()?.width ?? 1366) <= 1099 ? 0 : 222;
+  expect(layout.listLeft).toBeCloseTo(expectedListLeft, 0);
+  expect(layout.listRight).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
+  expect(layout.rows.length).toBeGreaterThan(0);
+  for (const row of layout.rows) {
+    expect(row.right).toBeCloseTo(layout.listRight, 0);
+    expect(row.flexWrap).toBe("nowrap");
+    expect(row.titleWhiteSpace).toBe("nowrap");
+  }
+  const shortStack = (page.viewportSize()?.width ?? 1366) <= 390;
+  const activeRows = tree.locator(".task-tree-branch-row[data-sticky-rank]");
+  await expect(activeRows).toHaveCount(shortStack ? 2 : 3);
+  await expect(activeRows.first()).toHaveCSS("position", "sticky");
+  await expect(
+    tree.locator(`[data-tree-branch-key="project:${grandchild.id}"]`),
+  ).toHaveAttribute("data-sticky-rank", shortStack ? "1" : "2");
+  expect(
+    await activeRows.evaluateAll((rows) =>
+      rows
+        .map((row) => ({
+          rank: Number(row.getAttribute("data-sticky-rank")),
+          key: row.getAttribute("data-tree-branch-key"),
+        }))
+        .sort((left, right) => left.rank - right.rank),
+    ),
+  ).toEqual(
+    shortStack
+      ? [
+          { rank: 0, key: `project:${child.id}` },
+          { rank: 1, key: `project:${grandchild.id}` },
+        ]
+      : [
+          { rank: 0, key: `project:${root.id}` },
+          { rank: 1, key: `project:${child.id}` },
+          { rank: 2, key: `project:${grandchild.id}` },
+        ],
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(activeRows).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+});

@@ -13,6 +13,7 @@ export type LibraryFixtureRequest = {
   body: string;
   json: unknown;
   url: string;
+  headers: Headers;
 };
 
 export type LibraryFixtureResponse = {
@@ -30,6 +31,8 @@ const browserModulePaths = {
   "/outbox-module.js": "lib/capture-outbox.ts",
   "/browser-request-id": "lib/browser-request-id.ts",
   "/capture-storage": "lib/capture-storage.ts",
+  "/offline-restore-generation": "lib/offline-restore-generation.ts",
+  "/task-outbox.js": "lib/task-outbox.ts",
 } as const;
 
 function readRequestBody(request: IncomingMessage) {
@@ -73,6 +76,7 @@ export class M10LoopbackFixture {
   private serviceWorkerPreparationFailure = false;
   private serviceWorkerPreparationPaths = new Set(["/share", "/offline"]);
   private serviceWorkerScriptSuffix = "";
+  private restoreGeneration: string | null = null;
   private readonly defaultLibraryHandler: LibraryFixtureHandler = ({
     method,
     json,
@@ -179,6 +183,7 @@ export class M10LoopbackFixture {
     this.serviceWorkerPreparationFailure = false;
     this.serviceWorkerPreparationPaths = new Set(["/share", "/offline"]);
     this.serviceWorkerScriptSuffix = "";
+    this.restoreGeneration = null;
     this.requests.length = 0;
   }
 
@@ -197,6 +202,10 @@ export class M10LoopbackFixture {
 
   setServiceWorkerScriptSuffix(suffix: string) {
     this.serviceWorkerScriptSuffix = suffix;
+  }
+
+  setRestoreGeneration(generation: string | null) {
+    this.restoreGeneration = generation;
   }
 
   private serviceWorker() {
@@ -261,11 +270,19 @@ export class M10LoopbackFixture {
         } catch {
           json = null;
         }
+        const headerEntries: [string, string][] = Object.entries(
+          request.headers,
+        ).flatMap(([name, value]) =>
+          value === undefined
+            ? []
+            : [[name, Array.isArray(value) ? value.join(", ") : value]],
+        );
         const fixtureRequest = {
           method: request.method ?? "GET",
           body,
           json,
           url: requestUrl.pathname + requestUrl.search,
+          headers: new Headers(headerEntries),
         } satisfies LibraryFixtureRequest;
         this.requests.push(fixtureRequest);
         const result = await this.libraryHandler(fixtureRequest);
@@ -276,6 +293,18 @@ export class M10LoopbackFixture {
           {
             "content-type": "application/json; charset=utf-8",
             ...result.headers,
+          },
+        );
+        return;
+      }
+      if (requestUrl.pathname === "/api/sync/generation") {
+        writeResponse(
+          response,
+          200,
+          JSON.stringify({ restoreGeneration: this.restoreGeneration }),
+          {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
           },
         );
         return;

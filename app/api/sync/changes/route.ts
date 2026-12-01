@@ -46,8 +46,10 @@ export async function GET(request: Request) {
       "isolation level repeatable read read only",
       async (tx) => {
         const executor = tx as unknown as SqlExecutor;
-        const [state] =
-          await executor`SELECT epoch FROM offline_sync_state WHERE id=TRUE`;
+        const [state] = await executor`
+            SELECT epoch, restore_generation
+            FROM offline_sync_state
+            WHERE id=TRUE`;
         if (!state) throw new Error("offline sync state is unavailable");
         const epoch = String(state.epoch);
         if (epoch !== cursor.epoch) return { expired: true as const };
@@ -88,6 +90,9 @@ export async function GET(request: Request) {
         return {
           expired: false as const,
           epoch,
+          restoreGeneration: state.restore_generation
+            ? String(state.restore_generation)
+            : null,
           cursor: `${epoch}:${nextSequence}`,
           nextCursor: `${epoch}:${nextSequence}`,
           records,

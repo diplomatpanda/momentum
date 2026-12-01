@@ -82,24 +82,6 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
     expect(results.violations.map((v) => v.id)).toEqual([]);
-    await desktop.setViewportSize({ width: 320, height: 844 });
-    await desktop.keyboard.press("Control+k");
-    const search = desktop.getByRole("dialog");
-    await search.locator("#search-input").fill(source);
-    await expect(search.locator('a[href="' + detailPath + '"]')).toBeVisible();
-    expect(
-      await search
-        .locator(".search-results")
-        .evaluate((results) => results.scrollWidth <= results.clientWidth + 1),
-    ).toBe(true);
-    await search
-      .locator("#search-input")
-      .fill("Field Notes query with no match " + item.id);
-    await expect(search.getByText("Nothing matched.")).toBeVisible();
-    await search.locator("#search-input").fill(source);
-    await search.locator('a[href="' + detailPath + '"]').click();
-    await expect(desktop.getByRole("dialog")).toHaveCount(0);
-    await expect(desktop).toHaveURL(new RegExp(detailPath + "$"));
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect
       .poll(

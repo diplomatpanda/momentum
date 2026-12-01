@@ -277,6 +277,9 @@ test("works through weekly tasks, a quest, and agent decisions from Hideout", as
     expect(weekly.ok()).toBeTruthy();
 
     await page.goto("/");
+    await expect(
+      page.getByRole("combobox", { name: "Jump to project" }),
+    ).toHaveCount(0);
     const rowsOnPage = page.locator(".hideout-work-items > ol > li").filter({
       hasText: /Prepare next week|Launch checklist|Check the staging site/,
     });

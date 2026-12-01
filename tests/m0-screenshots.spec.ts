@@ -14,7 +14,7 @@ test("review screenshots from the running build", async ({ page }, info) => {
   const phone = info.project.name === "phone";
   const prefix = `output/playwright/live-${phone ? "mobile" : "desktop"}`;
   await page.screenshot({ path: `${prefix}-hideout.png`, fullPage: true });
-  const overlay = phone ? "Capture" : "Search";
+  const overlay = "Capture";
   await page
     .getByRole("button", { name: overlay, exact: true })
     .first()

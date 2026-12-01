@@ -65,6 +65,8 @@ export type OfflineMutationOperation = {
   base?: unknown;
   changes?: unknown;
   dependencies?: string[];
+  /** Opaque restore generation captured when this operation was queued. */
+  restoreGeneration?: string;
 };
 
 export type OfflineOutboxStatus = "pending" | "conflict" | "blocked" | "retry";
@@ -92,6 +94,7 @@ export type OfflineSyncEnvelope = {
   hasMore?: boolean;
   serverVersion?: number;
   enrolled?: boolean;
+  restoreGeneration?: string | null;
 };
 
 export type OfflineWorkspaceClientOptions = {
@@ -412,6 +415,9 @@ function wireOperation(entry: OfflineOutboxEntry): OfflineMutationOperation {
     base,
     changes,
     ...(entry.dependencies?.length ? { dependencies: entry.dependencies } : {}),
+    ...(entry.restoreGeneration
+      ? { restoreGeneration: entry.restoreGeneration }
+      : {}),
   };
 }
 
@@ -623,6 +629,15 @@ export class OfflineWorkspaceClient {
       Accept: "application/json",
       "X-Momentum-Device-ID": this.deviceId(),
     };
+  }
+
+  private async restoreGeneration() {
+    const row = await transaction<{ key: string; value: unknown }>(
+      ["meta"],
+      "readonly",
+      (tx) => tx.objectStore("meta").get("restoreGeneration"),
+    );
+    return typeof row?.value === "string" ? row.value : undefined;
   }
 
   deviceId() {
@@ -1009,9 +1024,11 @@ export class OfflineWorkspaceClient {
   async enqueueMutation(
     input: Omit<OfflineMutationOperation, "requestId"> & { requestId?: string },
   ) {
+    const restoreGeneration = await this.restoreGeneration();
     const operation: OfflineMutationOperation = {
       ...input,
       requestId: input.requestId ?? createBrowserRequestId(),
+      ...(restoreGeneration ? { restoreGeneration } : {}),
     };
     if (isApprovalOperation(operation))
       throw new Error("Approval changes are not available offline.");
@@ -1314,6 +1331,13 @@ export class OfflineWorkspaceClient {
             key: "serverVersion",
             value: envelope.serverVersion,
           });
+        if (envelope.restoreGeneration)
+          tx.objectStore("meta").put({
+            key: "restoreGeneration",
+            value: envelope.restoreGeneration,
+          });
+        else if (envelope.restoreGeneration === null)
+          tx.objectStore("meta").delete("restoreGeneration");
       },
     );
     if (records.some((record) => record.kind === "attachment_manifest"))
@@ -1485,7 +1509,16 @@ export class OfflineWorkspaceClient {
         if (!response.ok) {
           const errorBody = (await response.json().catch(() => null)) as {
             bootstrapRequired?: unknown;
+            restoreRequired?: unknown;
           } | null;
+          if (errorBody?.restoreRequired === true) {
+            const ids = await this.markRestoreRequired(
+              "The workspace was restored. Review this queued change before retrying it.",
+            );
+            await this.bootstrap();
+            empty.blocked.push(...ids);
+            return empty;
+          }
           if (
             !resynced &&
             (response.status === 409 || response.status === 410) &&
@@ -1576,6 +1609,35 @@ export class OfflineWorkspaceClient {
       releaseLease();
       this.patchState({ syncing: false });
     }
+  }
+
+  private async markRestoreRequired(message: string) {
+    const entries = await this.listOutbox();
+    const ids = entries
+      .filter((entry) => entry.status === "pending" || entry.status === "retry")
+      .map((entry) => entry.requestId);
+    if (!ids.length) return ids;
+    await transaction(["outbox", "pending"], "readwrite", (tx) => {
+      const outbox = tx.objectStore("outbox");
+      const pending = tx.objectStore("pending");
+      for (const requestId of ids) {
+        const read = outbox.get(requestId);
+        read.onsuccess = () => {
+          const entry = read.result as OfflineOutboxEntry | undefined;
+          if (!entry) return;
+          const blocked = {
+            ...entry,
+            status: "blocked" as const,
+            attempts: entry.attempts + 1,
+            lastError: message,
+          };
+          outbox.put(blocked);
+          pending.put({ ...blocked, key: requestId });
+        };
+      }
+    });
+    await this.refreshPendingCount();
+    return ids;
   }
 
   private async hasBootstrapped() {

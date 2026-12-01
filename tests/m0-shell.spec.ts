@@ -83,7 +83,7 @@ test("primary navigation, More destinations and disconnected Workshop", async ({
   await page.keyboard.press("Escape");
 });
 
-test("sample board, project search and Library tabs", async ({ page }) => {
+test("sample board and Library tabs", async ({ page }) => {
   await page.goto("/fixtures/full");
   await page
     .getByRole("group", { name: "Preview screen" })
@@ -99,18 +99,6 @@ test("sample board, project search and Library tabs", async ({ page }) => {
   await expect(page.locator(".quest-list-row")).toHaveCount(1);
   await page.getByRole("button", { name: "Board", exact: true }).click();
   await expect(page.locator(".quest-lane")).toHaveCount(4);
-  await page.goto("/fixtures/full");
-  await page
-    .getByRole("button", { name: "Search", exact: true })
-    .first()
-    .click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox").fill("home lab");
-  await dialog.getByRole("button", { name: /Home lab Project/ }).click();
-  await expect(
-    dialog.getByRole("heading", { name: "Home lab", exact: true }),
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
   await page
     .getByRole("group", { name: "Preview screen" })
     .getByRole("button", { name: "Library" })
@@ -163,10 +151,9 @@ for (const width of widths) {
       }
       for (const control of [
         /^Capture$/,
-        /^Search$/,
         ...(route === "/" && width >= 1100 ? [/^Workshop/] : []),
       ]) {
-        if (control.test("Search") || control.test("Workshop")) {
+        if (control.test("Workshop")) {
           const panel = await openMore(page);
           await panel.getByRole("button", { name: control }).click();
         } else {

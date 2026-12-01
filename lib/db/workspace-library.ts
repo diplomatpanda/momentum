@@ -1,3 +1,4 @@
+import { scratchTag } from "../library-kinds";
 import { decideDiscoverItem } from "./discover";
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
@@ -24,7 +25,7 @@ function reference(row: Row): LibraryReference {
 
 async function lockLibraryItem(tx: Tx, itemId: string) {
   const item =
-    await tx`SELECT id,title,status,kind,version,body FROM content_items WHERE id=${itemId} AND owner_key='local' FOR UPDATE`;
+    await tx`SELECT id,title,status,kind,version,body,tags FROM content_items WHERE id=${itemId} AND owner_key='local' FOR UPDATE`;
   if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
   return item[0];
 }
@@ -222,6 +223,7 @@ type ConvertLibraryItemInput = {
   expectedVersion?: number;
   markDiscoverKept?: boolean;
   passage?: string;
+  scratch?: { notes: string };
 };
 
 export async function convertLibraryItemToQuest(
@@ -236,7 +238,9 @@ export async function convertLibraryItemToQuestInTransaction(
   input: ConvertLibraryItemInput,
 ) {
   const item = await lockLibraryItem(tx, input.itemId);
-  if (item.kind === "Review")
+  if (input.scratch && !(item.tags as string[]).includes(scratchTag))
+    throw new WorkspaceError("This item is no longer in Scratch.", 409);
+  if (item.kind === "Review" && !input.scratch)
     throw new WorkspaceError("Make this task from Movement Review.", 409);
   if (
     input.expectedVersion !== undefined &&
@@ -265,7 +269,7 @@ export async function convertLibraryItemToQuestInTransaction(
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const rows =
-    await tx`INSERT INTO quests (id,request_id,project_id,source_item_id,title,notes,created_at,updated_at) VALUES (${id},${crypto.randomUUID()},${input.projectId ?? null},${input.itemId},${input.title},${input.passage ?? ""},${now},${now}) RETURNING *`;
+    await tx`INSERT INTO quests (id,request_id,project_id,source_item_id,title,notes,created_at,updated_at) VALUES (${id},${crypto.randomUUID()},${input.projectId ?? null},${input.itemId},${input.title},${input.passage ?? input.scratch?.notes ?? ""},${now},${now}) RETURNING *`;
   if (input.projectId) {
     await recordProjectEvent(
       tx,

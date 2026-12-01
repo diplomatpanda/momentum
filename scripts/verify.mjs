@@ -252,6 +252,7 @@ try {
       "tests/hq-graph.test.mjs",
       "tests/hq-recovery-contract.test.mjs",
       "tests/weekly-note-review-contract.test.mjs",
+      "tests/workspace-maintenance.test.mjs",
       "tests/movement-review-import.test.mjs",
       "tests/movement-review-reader.test.mjs",
       "tests/movement-review-assistant-contract.test.mjs",

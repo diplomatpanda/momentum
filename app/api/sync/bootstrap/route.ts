@@ -61,11 +61,16 @@ async function pageFor(
   offset: number,
   limit: number,
 ) {
+  const [state] = await sql`
+    SELECT epoch, restore_generation
+    FROM offline_sync_state
+    WHERE id=TRUE`;
   const [session] = await sql`
     SELECT id, epoch, snapshot_sequence, expires_at
     FROM offline_sync_bootstraps
     WHERE id=${bootstrapId} AND owner_key='local' AND expires_at > now()`;
-  if (!session) return null;
+  if (!session || !state || String(state.epoch) !== String(session.epoch))
+    return null;
   const rows = await sql`
     SELECT kind, entity_id, version, data
     FROM offline_sync_bootstrap_records
@@ -87,6 +92,9 @@ async function pageFor(
   const nextOffset = offset + records.length;
   return {
     epoch: String(session.epoch),
+    restoreGeneration: state.restore_generation
+      ? String(state.restore_generation)
+      : null,
     snapshotSeq: String(session.snapshot_sequence),
     changesCursor: `${String(session.epoch)}:${String(session.snapshot_sequence)}`,
     records,
@@ -126,8 +134,10 @@ export async function GET(request: Request) {
       async (tx) => {
         const executor = tx as unknown as SqlExecutor;
         await executor`DELETE FROM offline_sync_bootstraps WHERE expires_at <= now()`;
-        const [state] =
-          await executor`SELECT epoch FROM offline_sync_state WHERE id=TRUE`;
+        const [state] = await executor`
+          SELECT epoch, restore_generation
+          FROM offline_sync_state
+          WHERE id=TRUE`;
         if (!state) throw new Error("offline sync state is unavailable");
         const [highWater] =
           await executor`SELECT coalesce(max(sequence),0)::text AS sequence FROM offline_sync_changes WHERE owner_key='local'`;
@@ -185,6 +195,9 @@ export async function GET(request: Request) {
         }
         return {
           epoch: String(state.epoch),
+          restoreGeneration: state.restore_generation
+            ? String(state.restore_generation)
+            : null,
           snapshotSeq,
           changesCursor: `${String(state.epoch)}:${snapshotSeq}`,
           records: boundedRecords(records, 0, limit),

@@ -7,7 +7,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A01 — One-step capture.** Press Capture from any page, enter "idea for a recipe app", and save. Confirm the exact raw text appears in Scratch and Library after reload.
 - **A02 — Cross-device persistence:** Capture a URL on phone; open the workspace on desktop over the private LAN; find it with universal search; opening item preserves original URL and comment.
 - **A03 — Idempotent linking:** Convert saved item into a quest; Library still contains one canonical item linked to exactly one new quest; repeated click doesn't create accidental duplicates.
-- **Scratch conversion.** Convert separate Scratch items to Task, Note, and Review. Verify each leaves Scratch only after saving, retains its Library source and context, and links to the destination. Repeat a stale conversion and verify it creates nothing.
+- **Scratch conversion.** Convert separate Scratch items to Task, Note, and Review. Verify each leaves Scratch only after saving and links to the destination. Verify Task copies the capture text and context, archives the linked original, and offers Undo. Repeat a stale conversion and verify it creates nothing.
 - **A04 — Archive/restore:** Archive item; it leaves active browse, remains in Archived, can be restored with same links and notes.
 - **A05 — Manual task:** Create a quest, move its status, complete it without an AI agent.
 - **A06 — Resume factuality:** Pause project, add last decision and next action, return after reload; recap uses stored activity. Unknown facts remain absent, not hallucinated.
@@ -39,9 +39,9 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 
 - **Repeat creation.** Turn on Create multiple and save twice with the same text. Verify two distinct records, retained parent and type, cleared fields, and focus on the next entry. Simulate a lost response and confirm that retry returns the first committed record. Verify a durable offline capture advances once and syncs once.
 - **Tasks search.** Start in a fresh browser and verify empty parents are hidden. Change the preference, expand a branch, visit a detail, and return. Search for a task and verify its ancestor path opens. Clear search and verify the saved expansion returns.
-- **A13:** Open core workspaces from the sidebar or bottom navigation and reach Review queue, Search, Crew, and Runs through More. More also offers Workshop and Sync & storage on both screen sizes. Verify equal bottom-nav icon spacing and that More opens within the viewport.
+- **A13:** Open core workspaces from the sidebar or bottom navigation and reach Review queue, Crew, Runs, and Settings through More. Settings exposes independent Backups and Sync sections on both screen sizes. Verify equal bottom-nav icon spacing and that More opens within the viewport.
 - **A14:** Hideout follows the saved weekly order, groups a quest's tasks once, and persists inline task completion and run review. Verify the Crew dialog, membership-only removal, and automatic Monday rollover. Verify off-week runs, prerequisite blocks, stale decisions, and focus after a card leaves the list.
-- **A15:** Keyboard can operate menus, dialogs, board/list, assign, review, and capture. `Esc` closes overlays, `Ctrl/Cmd+K` opens search.
+- **A15:** Keyboard can operate menus, dialogs, board/list, assign, review, Settings sections, and capture. `Esc` closes overlays.
 - **A16.** At 320, 393, 768, 1024, 1366 and 1440px, content fits the document client width with classic and overlay scrollbars. Include a populated Tasks list and verify the last control clears bottom navigation.
 - **A17:** Reduced-motion support, visible focus, descriptive statuses without relying on color alone.
 - **A18:** Empty data, missing previews, offline, unavailable adapters, denied actions and failed runs have truthful states.

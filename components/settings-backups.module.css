@@ -1,0 +1,149 @@
+.section {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  padding: 0.9rem 1rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+.summary::after {
+  content: "⌄";
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+
+.title,
+.description {
+  display: block;
+}
+.title {
+  color: var(--ink);
+  font-weight: 800;
+}
+.description {
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.body {
+  display: grid;
+  gap: 0.85rem;
+  padding: 0 1rem 1rem;
+}
+.actions,
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+.retention,
+.meta {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.progress {
+  margin: 0;
+  color: var(--gold);
+}
+.list {
+  display: grid;
+  gap: 0.65rem;
+}
+.card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--bg);
+}
+.card h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+.card p {
+  margin: 0.25rem 0 0;
+}
+.empty {
+  margin: 0;
+  color: var(--muted);
+}
+.dialogForm {
+  display: grid;
+  gap: 0.85rem;
+}
+.dialogForm p {
+  margin: 0;
+}
+.confirmation {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.confirmation div {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.confirmation dt {
+  color: var(--muted);
+  font-weight: 700;
+}
+.confirmation dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.checkbox,
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+.checkbox {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+}
+.checkbox input {
+  margin-top: 0.2rem;
+}
+.field input {
+  min-height: 44px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0.55rem 0.7rem;
+  color: var(--ink);
+  background: var(--bg);
+  font: inherit;
+}
+
+@media (max-width: 560px) {
+  .card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .card .button {
+    width: 100%;
+  }
+  .retention {
+    width: 100%;
+  }
+}

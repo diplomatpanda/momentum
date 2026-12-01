@@ -1,0 +1,72 @@
+.page {
+  width: min(100%, 70rem);
+  margin: 0 auto;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+.header {
+  margin-bottom: 1.5rem;
+}
+
+.header h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(1.8rem, 4vw, 2.4rem);
+  font-weight: 600;
+}
+
+.sectionHint {
+  color: var(--muted);
+}
+
+.section {
+  overflow: hidden;
+  margin-top: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+
+.sectionToggle {
+  width: 100%;
+  min-height: 4.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.15rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.sectionToggle:hover {
+  background: color-mix(in srgb, var(--surface-2) 75%, transparent);
+}
+
+.sectionLabel,
+.sectionHint {
+  display: block;
+}
+
+.sectionLabel {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.sectionHint {
+  margin-top: 0.2rem;
+  font-size: 0.88rem;
+}
+
+.sectionContent {
+  padding: 1.15rem;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 560px) {
+  .page {
+    padding: 1rem;
+  }
+}

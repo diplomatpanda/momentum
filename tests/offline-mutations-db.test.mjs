@@ -141,13 +141,20 @@ test(
           "applied",
           JSON.stringify(createdCollection),
         );
+        const [collectionItem] = await send(
+          operation("library", { body: "Collectable note" }),
+        );
+        assert.equal(collectionItem.status, "applied");
         const [added] = await send({
           ...collection,
           requestId: randomUUID(),
           action: "add",
           baseVersion: createdCollection.record.version,
           base: createdCollection.record.data,
-          changes: { itemId: scratch.id, itemVersion: 2 },
+          changes: {
+            itemId: collectionItem.record.id,
+            itemVersion: collectionItem.record.version,
+          },
         });
         assert.equal(added.status, "applied", JSON.stringify(added));
         const workflow = operation("product_workflow", {
@@ -227,6 +234,40 @@ test(
         );
         assert.equal(afterRestore.status, 409);
         assert.equal((await afterRestore.json()).bootstrapRequired, true);
+        const nextEpoch = randomUUID();
+        const generation = randomUUID();
+        await sql`UPDATE offline_sync_state SET epoch=${nextEpoch}, restore_generation=${generation} WHERE id=true`;
+        const queued = operation("project", { name: "Queued before restore" });
+        async function sendAfterRestore(operation) {
+          return POST(
+            new Request("http://localhost/api/sync/mutations", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                epoch: nextEpoch,
+                operations: [operation],
+              }),
+            }),
+          );
+        }
+        const stale = await sendAfterRestore(queued);
+        assert.equal(stale.status, 409);
+        assert.equal((await stale.json()).restoreRequired, true);
+        assert.equal(
+          (await sql`SELECT 1 FROM projects WHERE id=${queued.id}`).length,
+          0,
+        );
+        const reviewed = await sendAfterRestore({
+          ...queued,
+          restoreGeneration: generation,
+        });
+        assert.equal(reviewed.status, 200);
+        assert.equal((await reviewed.json()).results[0].status, "applied");
+        const recorded = await sendAfterRestore({
+          ...project,
+          restoreGeneration: generation,
+        });
+        assert.equal((await recorded.json()).results[0].status, "applied");
         const unauthorized = await POST(
           new Request("http://localhost/api/sync/mutations", {
             method: "POST",

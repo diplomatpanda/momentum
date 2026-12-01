@@ -935,60 +935,16 @@ dialog.dialog::backdrop {
   font-family: var(--serif);
   font-size: 25px;
 }
-.capture-form,
-.search-form {
+.capture-form {
   display: grid;
   gap: 12px;
-}
-.search-scope {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.search-scope .secondary-button[aria-pressed="true"] {
-  border-color: var(--plum);
-  background: var(--surface-2);
-}
-.people-search-form {
-  display: grid;
-  gap: 12px;
-}
-.people-search-options {
-  display: grid;
-  gap: 7px;
-  max-height: min(34vh, 250px);
-  overflow: auto;
-  margin: 0;
-  padding: 11px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-}
-.people-search-options legend {
-  padding: 0 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.people-search-options label,
-.people-search-form .search-check {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  color: var(--ink);
-  font-size: 13px;
-}
-.people-search-options input,
-.people-search-form .search-check input {
-  accent-color: var(--plum);
-  flex: 0 0 auto;
-  margin-top: 2px;
 }
 .capture-form label {
   color: var(--ink);
   font-weight: 700;
 }
 .capture-form textarea,
-.capture-form input,
-.search-field input {
+.capture-form input {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -1098,7 +1054,7 @@ dialog.dialog.compact-capture-dialog[data-visual-viewport] {
 .compact-capture-actions button:disabled {
   opacity: 0.55;
 }
-.compact-capture-actions button:last-child {
+.compact-capture-actions button.secondary-button {
   background: transparent;
 }
 .compact-capture-recovery {
@@ -1134,23 +1090,13 @@ dialog.dialog.compact-capture-dialog[data-visual-viewport] {
 .quick-capture-receipt + .quick-capture-receipt {
   margin-top: 6px;
 }
-@media (max-width: 480px) {
-  .compact-capture-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .compact-capture-actions button:last-child {
-    grid-column: auto;
-  }
-}
 .toast.quick-capture-receipts {
   max-height: min(40dvh, 280px);
   overflow: auto;
   align-items: flex-start;
 }
 .capture-form textarea:focus,
-.capture-form input:focus,
-.search-field:focus-within {
+.capture-form input:focus {
   border-color: var(--plum);
   box-shadow: 0 0 0 3px #b58ce533;
 }
@@ -1274,54 +1220,6 @@ dialog.dialog.compact-capture-dialog[data-visual-viewport] {
   .android-share .standalone-share-preview {
     margin-bottom: 12px;
   }
-}
-.search-field {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  color: var(--muted);
-  background: #111327;
-}
-.search-field input {
-  border: 0;
-  padding-left: 0;
-  background: transparent;
-}
-.search-results {
-  display: grid;
-  gap: 5px;
-  max-height: 410px;
-  overflow: auto;
-}
-.search-result {
-  min-height: 58px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 9px 11px;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  color: var(--ink);
-  text-align: left;
-  background: var(--surface);
-}
-.search-result:hover {
-  border-color: var(--plum-deep);
-  background: var(--surface-2);
-}
-.search-result span {
-  display: grid;
-  gap: 2px;
-}
-.search-result small {
-  color: var(--muted);
-}
-.search-empty {
-  padding: 22px 4px;
 }
 .live-workshop {
   display: grid;
@@ -2142,10 +2040,6 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     grid-column: 1 / -1;
     justify-self: start;
   }
-}
-
-.search-result[aria-current="true"] {
-  box-shadow: inset 3px 0 var(--accent);
 }
 
 .more-panel {

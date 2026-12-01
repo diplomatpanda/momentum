@@ -3,6 +3,10 @@
 import type { CaptureKind, LibraryContentKind } from "./library-kinds";
 import { createBrowserRequestId } from "./browser-request-id";
 import { CAPTURES_STORE_NAME, openCaptureDatabase } from "./capture-storage";
+import {
+  fetchOfflineRestoreGeneration,
+  readOfflineRestoreGeneration,
+} from "./offline-restore-generation";
 
 /**
  * A very small, browser-only outbox for capture requests.
@@ -24,12 +28,14 @@ export type CaptureOutboxRecord = {
   createdAt: number;
   status: CaptureOutboxStatus;
   lastError?: string;
+  restoreGeneration?: string;
+  restoreRequired?: boolean;
 };
 
 type CaptureRequest = Pick<
   CaptureOutboxRecord,
   "requestId" | "originRequestId" | "text" | "context" | "kind" | "quickCapture"
->;
+> & { restoreGeneration?: string };
 
 export type CaptureLibraryItem = {
   id: string;
@@ -42,7 +48,11 @@ export type CaptureLibraryItem = {
 
 type CaptureResponse =
   | { status: "saved"; item: CaptureLibraryItem }
-  | { status: "conflict" | "deferred" | "rejected"; message: string };
+  | {
+      status: "conflict" | "deferred" | "rejected";
+      message: string;
+      restoreRequired?: boolean;
+    };
 
 export type CaptureSubmitResult = CaptureResponse & {
   durable: boolean;
@@ -169,6 +179,9 @@ async function changeRecord(
 export { createBrowserRequestId as createCaptureRequestId } from "./browser-request-id";
 
 export async function enqueueCapture(record: CaptureRequest) {
+  const restoreGeneration = await readOfflineRestoreGeneration().catch(
+    () => undefined,
+  );
   await changeRecord(record.requestId, (existing) => {
     if (
       existing &&
@@ -177,7 +190,14 @@ export async function enqueueCapture(record: CaptureRequest) {
         existing.kind !== record.kind)
     )
       throw new CaptureOutboxConflictError();
-    return existing ?? { ...record, createdAt: Date.now(), status: "pending" };
+    return (
+      existing ?? {
+        ...record,
+        ...(restoreGeneration ? { restoreGeneration } : {}),
+        createdAt: Date.now(),
+        status: "pending",
+      }
+    );
   });
 }
 
@@ -241,9 +261,18 @@ async function replaceRejectedCapture(
 }
 
 export async function retryCaptureFromOutbox(requestId: string) {
+  const current = await fetchOfflineRestoreGeneration();
+  if (!current.available)
+    throw new Error("Momentum could not read the current restore boundary.");
   await changeRecord(requestId, (record) =>
     record?.status === "conflict"
-      ? { ...record, status: "pending", lastError: undefined }
+      ? {
+          ...record,
+          status: "pending",
+          lastError: undefined,
+          restoreRequired: undefined,
+          restoreGeneration: current.generation,
+        }
       : record,
   );
 }
@@ -265,11 +294,20 @@ export async function discardRejectedCapture(requestId: string) {
   );
 }
 
-async function markCaptureConflict(requestId: string) {
-  const message =
-    "The server already has a different capture for this request.";
+async function markCaptureConflict(
+  requestId: string,
+  restoreRequired = false,
+  message = "The server already has a different capture for this request.",
+) {
   await changeRecord(requestId, (record) =>
-    record ? { ...record, status: "conflict", lastError: message } : undefined,
+    record
+      ? {
+          ...record,
+          status: "conflict",
+          lastError: message,
+          ...(restoreRequired ? { restoreRequired: true } : {}),
+        }
+      : undefined,
   );
 }
 
@@ -307,7 +345,12 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
   try {
     response = await fetch("/api/library", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(record.restoreGeneration
+          ? { "X-Momentum-Restore-Generation": record.restoreGeneration }
+          : {}),
+      },
       body: JSON.stringify({
         requestId: record.requestId,
         text: record.text,
@@ -325,6 +368,7 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
   const body = (await response.json().catch(() => null)) as {
     item?: CaptureLibraryItem;
     error?: unknown;
+    restoreRequired?: unknown;
   } | null;
   if (response.ok) {
     if (
@@ -342,7 +386,12 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
     typeof body?.error === "string"
       ? body.error
       : "Capture could not be saved.";
-  if (response.status === 409) return { status: "conflict", message };
+  if (response.status === 409)
+    return {
+      status: "conflict",
+      message,
+      restoreRequired: body?.restoreRequired === true,
+    };
   const retryable =
     response.status === 408 ||
     response.status === 429 ||
@@ -357,6 +406,14 @@ export async function submitCapture(
   let durable = false;
   try {
     const existing = await getCaptureOutboxRecord(request.requestId);
+    if (existing && existing.status !== "rejected")
+      request = { ...request, restoreGeneration: existing.restoreGeneration };
+    else if (!existing) {
+      const restoreGeneration = await readOfflineRestoreGeneration({
+        refreshServer: true,
+      });
+      if (restoreGeneration) request = { ...request, restoreGeneration };
+    }
     if (
       existing?.status === "rejected" &&
       existing.text === request.text &&
@@ -372,10 +429,14 @@ export async function submitCapture(
         requestId: existing.requestId,
       };
     if (existing?.status === "rejected") {
+      const restoreGeneration = await readOfflineRestoreGeneration({
+        refreshServer: true,
+      });
       request = {
         ...request,
         requestId: createBrowserRequestId(),
         originRequestId: existing.originRequestId ?? existing.requestId,
+        ...(restoreGeneration ? { restoreGeneration } : {}),
       };
       const replacement = await replaceRejectedCapture(
         existing.requestId,
@@ -439,7 +500,11 @@ export async function submitCapture(
   if (durable && response.status === "saved") {
     await discardCaptureFromOutbox(request.requestId).catch(() => undefined);
   } else if (durable && response.status === "conflict") {
-    await markCaptureConflict(request.requestId).catch(() => undefined);
+    await markCaptureConflict(
+      request.requestId,
+      response.restoreRequired,
+      response.message,
+    ).catch(() => undefined);
   } else if (durable && response.status === "rejected") {
     await markCaptureRejected(request.requestId, response.message).catch(
       () => undefined,
@@ -472,7 +537,11 @@ export function syncCaptureOutbox(): Promise<CaptureOutboxSyncResult> {
           result.acknowledged.push({ record, item: response.item });
           await discardCaptureFromOutbox(record.requestId);
         } else if (response.status === "conflict") {
-          await markCaptureConflict(record.requestId);
+          await markCaptureConflict(
+            record.requestId,
+            response.restoreRequired,
+            response.message,
+          );
           result.conflicts += 1;
         } else if (response.status === "rejected") {
           await markCaptureRejected(record.requestId, response.message);

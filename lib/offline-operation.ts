@@ -9,6 +9,8 @@ export type OfflineCommand = {
   base: OfflineFields;
   changes: OfflineFields;
   dependencies?: string[];
+  /** Opaque restore generation captured when this operation was queued. */
+  restoreGeneration?: string;
 };
 
 export type OperationRecord = {

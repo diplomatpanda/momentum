@@ -55,7 +55,6 @@ export function HideoutHome() {
   const router = useRouter();
   const [work, setWork] = useState<HideoutWork | null>(null);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
-  const [longList, setLongList] = useState(false);
   const [batchTitles, setBatchTitles] = useState<string[]>([]);
   const [openedWeek, setOpenedWeek] = useState("");
   const [targetWeek, setTargetWeek] = useState("");
@@ -220,32 +219,6 @@ export function HideoutHome() {
   const remaining = weeklyItems.filter((item) => !isComplete(item));
   const unmatched = work?.agents ?? [];
 
-  useEffect(() => {
-    const element = list.current;
-    if (!element) return;
-    const measure = () =>
-      setLongList(element.offsetHeight > window.innerHeight);
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, []);
-  const projectTargets = new Map<string, { name: string; target: string }>();
-  for (const item of remaining) {
-    if (
-      item.kind === "review" ||
-      !item.project ||
-      projectTargets.has(item.project.id)
-    )
-      continue;
-    projectTargets.set(item.project.id, {
-      name: item.project.name,
-      target: "weekly-" + item.kind + "-" + item.id,
-    });
-  }
   const parents = new Map(recentParents.map((p) => [p.value, p.label]));
   for (const item of weeklyItems) {
     if (item.kind === "review") continue;
@@ -393,25 +366,6 @@ export function HideoutHome() {
           </div>
         )}
         {!work && !error && <p role="status">Loading this week…</p>}
-        {longList && projectTargets.size > 0 && (
-          <label>
-            Jump to project
-            <select
-              defaultValue=""
-              onChange={(event) => {
-                document.getElementById(event.currentTarget.value)?.focus();
-                event.currentTarget.value = "";
-              }}
-            >
-              <option value="">Choose project</option>
-              {[...projectTargets.entries()].map(([id, project]) => (
-                <option key={id} value={project.target}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         <div className="hideout-work-items" ref={list}>
           {(unmatched.length > 0 || remaining.length > 0) && (
             <ol className="hideout-card-list">

@@ -38,9 +38,13 @@ const UUID =
 function isCanonicalOfflineSyncState(rows) {
   if (rows.length !== 1) return false;
   const [row] = rows;
+  const keys = Object.keys(row).sort().join(",");
   return (
-    Object.keys(row).sort().join(",") ===
-      "epoch,id,next_sequence,retention_started_at" &&
+    (keys === "epoch,id,next_sequence,retention_started_at" ||
+      (keys ===
+        "epoch,id,next_sequence,restore_generation,retention_started_at" &&
+        (row.restore_generation === null ||
+          UUID.test(String(row.restore_generation))))) &&
     row.id === true &&
     UUID.test(String(row.epoch)) &&
     Number(row.next_sequence) === 1 &&

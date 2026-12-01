@@ -151,7 +151,7 @@ These criteria describe the former bulk editor. Current weekly membership is man
 - **14a** Show an empty-inbox message when there are no Scratch items.
 - **14b** Extend Undo to Task, Note and Review conversions when the resulting record is still untouched.
 - **14c** List captures newest first and offer **Load more** to reach older captures.
-- **14d** Support selecting several items for the same conversion, with a count and per-item result.
+- **14d** Convert individual Scratch items using the actions on each row.
 - **14e** Make Archive the visible label for the reversible delete action and keep all four actions on one line.
 
 ## 15. Quick capture

@@ -25,6 +25,7 @@ import {
   useState,
   type Dispatch,
   type KeyboardEvent,
+  type CSSProperties,
   type ReactNode,
   type SetStateAction,
 } from "react";
@@ -411,6 +412,16 @@ function navigateTree(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
+function documentOffsetTop(element: HTMLElement) {
+  let top = 0;
+  let current: HTMLElement | null = element;
+  while (current) {
+    top += current.offsetTop;
+    current = current.offsetParent as HTMLElement | null;
+  }
+  return top;
+}
+
 function filterTree(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
   const normalized = query.trim().toLocaleLowerCase();
   if (!normalized) return nodes;
@@ -534,6 +545,8 @@ export function TaskTree({
     }
   }
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [stickyRanks, setStickyRanks] = useState<Record<string, number>>({});
+  const stickyRoot = useRef<HTMLElement | null>(null);
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
   const [hideEmpty, setHideEmpty] = useState(true);
@@ -604,6 +617,75 @@ export function TaskTree({
           ...temporaryOverrides,
         }
       : open;
+
+  useEffect(() => {
+    let frame = 0;
+    const updateStickyAncestors = () => {
+      frame = 0;
+      const root = stickyRoot.current;
+      if (!root) return;
+      const header = root.ownerDocument.querySelector<HTMLElement>(".topbar");
+      const headerHeight = header?.getBoundingClientRect().height ?? 35;
+      const branchRow = root.querySelector<HTMLElement>(
+        ".task-tree-branch-row",
+      );
+      root.style.setProperty("--task-tree-sticky-top", `${headerHeight}px`);
+      if (branchRow) {
+        root.style.setProperty(
+          "--task-tree-sticky-row-height",
+          `${branchRow.getBoundingClientRect().height}px`,
+        );
+      }
+      const shortStack =
+        window.innerHeight <= 620 ||
+        window.matchMedia("(max-width: 390px)").matches;
+      const limit = shortStack ? 2 : 3;
+      const threshold = window.scrollY + headerHeight;
+      const candidates = [
+        ...root.querySelectorAll<HTMLElement>(".task-tree-branch-row"),
+      ]
+        .flatMap((row) => {
+          const node = row.parentElement;
+          const toggle = row.querySelector<HTMLElement>("[aria-expanded]");
+          const key = row.dataset.treeBranchKey;
+          if (!node || !key || toggle?.getAttribute("aria-expanded") !== "true")
+            return [];
+          const top = documentOffsetTop(row);
+          const bottom = node.getBoundingClientRect().bottom + window.scrollY;
+          return top <= threshold + 1 && bottom > threshold + 1
+            ? [{ key, top }]
+            : [];
+        })
+        .sort((left, right) => left.top - right.top)
+        .slice(-limit);
+      const next = Object.fromEntries(
+        candidates.map(({ key }, index) => [key, index]),
+      );
+      setStickyRanks((current) => {
+        const currentKeys = Object.keys(current);
+        const nextKeys = Object.keys(next);
+        if (
+          currentKeys.length === nextKeys.length &&
+          nextKeys.every((key) => current[key] === next[key])
+        )
+          return current;
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        return next;
+      });
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(updateStickyAncestors);
+    };
+    schedule();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [expandedOpen, nodes]);
 
   useEffect(() => {
     if (focusPosition.current === null) return;
@@ -901,7 +983,11 @@ export function TaskTree({
           }}
         />
       )}
-      <section className="task-tree" aria-label="Tasks hierarchy">
+      <section
+        ref={stickyRoot}
+        className="task-tree"
+        aria-label="Tasks hierarchy"
+      >
         {created && (
           <div className="task-tree-notice" role="status">
             <span>Created “{created.title}”.</span>
@@ -943,8 +1029,10 @@ export function TaskTree({
               <TreeNode
                 key={`${node.kind}:${node.id}`}
                 node={node}
+                depth={0}
                 open={expandedOpen}
                 details={details}
+                stickyRanks={stickyRanks}
                 toggle={toggle}
                 setDetails={setDetails}
                 onArchive={archive}
@@ -1073,7 +1161,9 @@ export function TaskTree({
 
 function TreeNode({
   node,
+  depth,
   open,
+  stickyRanks,
   details,
   toggle,
   setDetails,
@@ -1087,7 +1177,9 @@ function TreeNode({
   onSelectTask,
 }: {
   node: TaskTreeNode;
+  depth: number;
   open: Record<string, boolean>;
+  stickyRanks: Record<string, number>;
   details: Record<string, boolean>;
   toggle: (node: Branch) => void;
   setDetails: Dispatch<SetStateAction<Record<string, boolean>>>;
@@ -1124,6 +1216,7 @@ function TreeNode({
             className="task-tree-toggle task-tree-task-toggle"
             data-tree-focusable
             data-task-row={task.id}
+            title={task.title}
             aria-expanded={expanded}
             aria-controls={`task-details-${task.id}`}
             onClick={() =>
@@ -1221,6 +1314,8 @@ function TreeNode({
   }
   const key = branchKey(node);
   const expanded = isExpanded(node, open);
+  const stickyRank = stickyRanks[key];
+  const childIndent = `${Math.max(8, 18 - depth * 2)}px`;
   const { title } = node;
   const total = countTasks(node);
   const Icon =
@@ -1228,8 +1323,14 @@ function TreeNode({
   return (
     <div
       className={`task-tree-node task-tree-${node.kind}${node.isSubproject ? " task-tree-subproject" : ""}`}
+      data-tree-depth={depth}
+      style={{ "--task-tree-child-indent": childIndent } as CSSProperties}
     >
-      <div className="task-tree-row">
+      <div
+        className="task-tree-row task-tree-branch-row"
+        data-tree-branch-key={key}
+        data-sticky-rank={stickyRank}
+      >
         {node.kind === "group" || node.id === "none" ? (
           <button
             type="button"
@@ -1257,7 +1358,7 @@ function TreeNode({
               <ChevronRight size={18} aria-hidden="true" />
             )}
             <Icon size={17} aria-hidden="true" />
-            <span>{title}</span>
+            <span title={title}>{title}</span>
             <span className="task-tree-count">
               {total} {total === 1 ? "task" : "tasks"}
             </span>
@@ -1291,7 +1392,11 @@ function TreeNode({
               )}
             </button>
             <Icon size={17} aria-hidden="true" />
-            <Link className="task-tree-title-link" href={node.href!}>
+            <Link
+              className="task-tree-title-link"
+              href={node.href!}
+              title={title}
+            >
               {title}
             </Link>
             <span className="task-tree-count">
@@ -1398,7 +1503,9 @@ function TreeNode({
               <TreeNode
                 key={`${child.kind}:${child.id}`}
                 node={child}
+                depth={depth + 1}
                 open={open}
+                stickyRanks={stickyRanks}
                 details={details}
                 toggle={toggle}
                 setDetails={setDetails}

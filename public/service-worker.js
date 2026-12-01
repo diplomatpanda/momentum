@@ -123,6 +123,9 @@ function wireWorkspaceOperation(entry) {
     changes:
       entry.changes && typeof entry.changes === "object" ? entry.changes : {},
     ...(entry.dependencies?.length ? { dependencies: entry.dependencies } : {}),
+    ...(typeof entry.restoreGeneration === "string" && entry.restoreGeneration
+      ? { restoreGeneration: entry.restoreGeneration }
+      : {}),
   };
 }
 
@@ -167,10 +170,39 @@ async function replayWorkspaceOutbox() {
           operations: batch.map(wireWorkspaceOperation),
         }),
       });
-      if (!response.ok)
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        if (error?.restoreRequired === true) {
+          await new Promise((resolve, reject) => {
+            const tx = database.transaction(["outbox", "pending"], "readwrite");
+            const outbox = tx.objectStore("outbox");
+            const pending = tx.objectStore("pending");
+            for (const entry of batch) {
+              const read = outbox.get(entry.requestId);
+              read.onsuccess = () => {
+                const current = read.result;
+                if (!current) return;
+                const blocked = {
+                  ...current,
+                  status: "blocked",
+                  attempts: (current.attempts || 0) + 1,
+                  lastError:
+                    "The workspace was restored. Review this queued change before retrying it.",
+                };
+                outbox.put(blocked);
+                pending.put({ ...blocked, key: current.requestId });
+              };
+            }
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error);
+          });
+          return;
+        }
         throw new Error(
           `workspace mutation replay failed (${response.status})`,
         );
+      }
       const body = await response.json();
       for (const result of body.results || [])
         if (result.status === "applied") applied.add(result.requestId);

@@ -33,7 +33,7 @@ import {
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { QuestGroupForm, QuestGroupList } from "./quest-groups";
-import { requestId, useCamp } from "./camp";
+import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 import { WeeklyAddButton } from "./weekly-add-button";
@@ -971,7 +971,6 @@ export function ProjectPage({
   const closeProject = useCallback(() => setEdit(null), []);
   const closeQuest = useCallback(() => setQuest(null), []);
   const mutation = useWorkspaceWrite();
-  const { openSearch } = useCamp();
   return (
     <div className="workspace-shell">
       <Link href="/tasks">{workspaceLabels.tasks}</Link>
@@ -1018,15 +1017,12 @@ export function ProjectPage({
               Edit project
             </button>
           )}
-          <button
-            type="button"
+          <Link
             className="secondary-button"
-            onClick={() =>
-              openSearch({ projectId: project.id, projectName: project.name })
-            }
+            href={`/tasks?project=${encodeURIComponent(project.id)}`}
           >
             Search within this project
-          </button>
+          </Link>
           <button
             type="button"
             className="secondary-button"

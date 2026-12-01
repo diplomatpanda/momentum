@@ -56,8 +56,8 @@ export function ScratchItems({
   const [pageHasMore, setPageHasMore] = useState(hasMore);
   const [cursor, setCursor] = useState<string | null>(nextCursor);
   const [loadingPage, setLoadingPage] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [bulkSummary, setBulkSummary] = useState<string[]>([]);
+  const undoBusy = useRef(false);
+  const [undoError, setUndoError] = useState("");
   const link = useRef<HTMLAnchorElement>(null);
   const removedFocus = useRef<HTMLElement | null>(null);
 
@@ -118,7 +118,7 @@ export function ScratchItems({
     action: Action,
     control?: HTMLButtonElement,
   ) {
-    if (busy.current.has(item.id)) return false;
+    if (busy.current.has(item.id)) return;
     busy.current.add(item.id);
     setPending((current) => ({ ...current, [item.id]: true }));
     setErrors((current) => ({ ...current, [item.id]: "" }));
@@ -154,6 +154,7 @@ export function ScratchItems({
         [item.id]: archivedVersion ?? item.version,
       }));
       setPageTotal((current) => Math.max(0, current - 1));
+      setUndoError("");
       setLatest({
         action,
         id,
@@ -162,7 +163,6 @@ export function ScratchItems({
         conversionVersion,
       });
       notifyLibraryCardsChanged();
-      return true;
     } catch (failure) {
       setErrors((current) => ({
         ...current,
@@ -171,7 +171,6 @@ export function ScratchItems({
             ? failure.message
             : "Could not update this Scratch item. Try again.",
       }));
-      return false;
     } finally {
       busy.current.delete(item.id);
       setPending((current) => {
@@ -182,24 +181,16 @@ export function ScratchItems({
     }
   }
 
-  async function convertSelected(action: Exclude<Action, "delete">) {
-    const batch = currentItems.filter((item) => selected.has(item.id));
-    if (!batch.length) return;
-    const results: string[] = [];
-    for (const item of batch) {
-      const ok = await update(item, action);
-      results.push(`${item.title}: ${ok ? "converted" : "failed"}`);
-    }
-    setSelected(new Set());
-    setBulkSummary(results);
-  }
-
-  async function undoDelete() {
-    if (!latest) return;
+  async function undo() {
+    if (!latest || undoBusy.current) return;
+    const isArchive = latest.action === "delete";
+    const version = isArchive
+      ? latest.archivedVersion
+      : latest.conversionVersion;
+    if (version === undefined) return;
+    undoBusy.current = true;
+    setUndoError("");
     try {
-      const isArchive = latest.action === "delete";
-      if (isArchive && latest.archivedVersion === undefined) return;
-      if (!isArchive && latest.conversionVersion === undefined) return;
       const response = await fetch(
         isArchive
           ? `/api/library/${latest.sourceId}`
@@ -208,9 +199,7 @@ export function ScratchItems({
           method: isArchive ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            version: isArchive
-              ? latest.archivedVersion
-              : latest.conversionVersion,
+            version,
             ...(isArchive ? { status: "active" } : {}),
           }),
         },
@@ -231,16 +220,16 @@ export function ScratchItems({
         return next;
       });
       setPageTotal((current) => current + 1);
-      setLatest(null);
+      setLatest((current) => (current === latest ? null : current));
       notifyLibraryCardsChanged();
     } catch (failure) {
-      setErrors((current) => ({
-        ...current,
-        [latest.id]:
-          failure instanceof Error
-            ? failure.message
-            : "Could not restore this Scratch item. Try again.",
-      }));
+      setUndoError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not restore this Scratch item. Try again.",
+      );
+    } finally {
+      undoBusy.current = false;
     }
   }
 
@@ -249,54 +238,6 @@ export function ScratchItems({
       <p className={styles.count} aria-live="polite">
         {pageTotal} {pageTotal === 1 ? "item" : "items"}
       </p>
-      {selected.size > 0 && (
-        <div
-          className={styles.bulk}
-          role="toolbar"
-          aria-label="Bulk Scratch actions"
-        >
-          <strong>{selected.size} selected</strong>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void convertSelected("task")}
-          >
-            Task
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void convertSelected("note")}
-          >
-            Note
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void convertSelected("review")}
-          >
-            Review
-          </button>
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => setSelected(new Set())}
-          >
-            Clear selection
-          </button>
-        </div>
-      )}
-      {bulkSummary.length > 0 && (
-        <ul
-          className={styles.bulkSummary}
-          role="status"
-          aria-label="Bulk conversion results"
-        >
-          {bulkSummary.map((result) => (
-            <li key={result}>{result}</li>
-          ))}
-        </ul>
-      )}
       <div role="status" className={latest ? styles.receipt : undefined}>
         {latest && (
           <>
@@ -309,12 +250,12 @@ export function ScratchItems({
               Open{" "}
               {latest.action === "delete" ? "archived item" : latest.action}
             </Link>
-            {latest.action !== "delete" ||
-            latest.archivedVersion !== undefined ? (
+            {latest.archivedVersion !== undefined ||
+            latest.conversionVersion !== undefined ? (
               <button
                 type="button"
                 className="toast-undo"
-                onClick={() => void undoDelete()}
+                onClick={() => void undo()}
               >
                 Undo
               </button>
@@ -322,27 +263,12 @@ export function ScratchItems({
           </>
         )}
       </div>
+      {undoError && <p role="alert">{undoError}</p>}
       {errors._page && <p role="alert">{errors._page}</p>}
       {visible.length ? (
         <ul className={styles.list} role="list">
           {visible.map((item) => (
             <li key={item.id} id={`scratch-${item.id}`} className={styles.item}>
-              <label className={styles.selectItem}>
-                <input
-                  type="checkbox"
-                  checked={selected.has(item.id)}
-                  onChange={(event) => {
-                    const checked = event.currentTarget.checked;
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      if (checked) next.add(item.id);
-                      else next.delete(item.id);
-                      return next;
-                    });
-                  }}
-                />
-                <span className="sr-only">Select {item.title}</span>
-              </label>
               <Link
                 id={`scratch-title-${item.id}`}
                 href={`/library/${item.id}`}

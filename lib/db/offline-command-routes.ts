@@ -250,7 +250,12 @@ export async function dispatchOfflineCommand(
     "http://localhost/api/sync/domain" + (target.query ?? ""),
     {
       method: target.method,
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(op.restoreGeneration
+          ? { "X-Momentum-Restore-Generation": op.restoreGeneration }
+          : {}),
+      },
       body: JSON.stringify(target.fields),
     },
   );

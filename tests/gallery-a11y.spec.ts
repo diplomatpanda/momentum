@@ -53,12 +53,6 @@ test("gallery keyboard flow restores focus, supports Escape, and honors reduced 
   await page.keyboard.press("Escape");
   await expect(capture).toBeFocused();
 
-  await page.keyboard.press("Control+k");
-  const search = page.getByRole("dialog", { name: /search/i });
-  await expect(search.getByRole("textbox")).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(capture).toBeFocused();
-
   await page.goto("/fixtures/offline-capture");
   await page
     .getByRole("button", { name: "Capture", exact: true })

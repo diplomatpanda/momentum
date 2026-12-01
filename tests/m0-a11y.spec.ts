@@ -29,9 +29,9 @@ test("pages and open dialogs pass automated accessibility checks", async ({
     await page.goto(route);
     await checkAccessibility(page);
   }
-  const controls = [/^Capture$/, /^Search$/, /^Workshop/];
+  const controls = [/^Capture$/, /^Workshop/];
   for (const control of controls) {
-    if (control.test("Search") || control.test("Workshop")) {
+    if (control.test("Workshop")) {
       const panel = await openMore(page);
       await panel.getByRole("button", { name: control }).click();
     } else {
@@ -63,10 +63,4 @@ test("keyboard users can operate and leave dialogs", async ({ page }) => {
   await expect(close).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
-  for (const shortcut of ["Control+k", "Meta+k"]) {
-    await page.keyboard.press(shortcut);
-    await expect(dialog.locator("#search-input")).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(opener).toBeFocused();
-  }
 });

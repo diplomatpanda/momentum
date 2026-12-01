@@ -87,7 +87,7 @@ test(
           (file) =>
             file.endsWith(".sql") &&
             file > "0064_m17_live_scope_compatibility.sql" &&
-            file <= "0070_m17_scope_restore_qualification.sql",
+            file <= "0072_scratch_task_receipt_provenance.sql",
         )
         .sort();
       for (const file of laterFiles) {
