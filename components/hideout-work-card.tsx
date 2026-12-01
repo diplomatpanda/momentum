@@ -183,7 +183,7 @@ export function HideoutAgentCard({
     <Card
       kind="agent"
       title={agent.agentName}
-      meta={`${status} · ${agent.taskTitle}`}
+      meta={`${status} · ${agent.taskTitle} · Updated ${new Date(agent.updatedAt).toLocaleTimeString()}`}
     >
       {agent.action === "approve" || agent.action === "review" ? (
         <SimulationRun runId={agent.runId} onReviewed={onChange} />

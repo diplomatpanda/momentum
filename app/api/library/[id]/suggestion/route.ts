@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../../lib/db/http";
 import { createHash } from "node:crypto";
 import { OPENCODE_GO_MODEL } from "../../../../../lib/harness";
 import {
@@ -15,6 +16,8 @@ import {
   SUGGESTION_NOTE_LIMIT,
 } from "../../../../../lib/library-suggestion";
 import { WorkspaceError } from "../../../../../lib/workspace";
+import { getWorkflowPrompt } from "../../../../../lib/db/prompts";
+import { workflowPromptKeyForRun } from "../../../../../lib/prompt-template";
 
 type Context = { params: Promise<{ id: string }> };
 export const dynamic = "force-dynamic";
@@ -31,7 +34,7 @@ export async function GET(_: Request, context: Context) {
   try {
     const { sql } = getDb();
     const [item] = await sql`
-      SELECT id,title,body,user_comment,version,status,kind,original_url FROM content_items
+      SELECT id,title,body,tags,user_comment,version,status,kind,original_url FROM content_items
       WHERE id=${id} AND owner_key='local' AND kind <> 'Review'
     `;
     if (!item)
@@ -39,6 +42,10 @@ export async function GET(_: Request, context: Context) {
         { error: "Library item not found." },
         { status: 404 },
       );
+    const rejected =
+      await sql`SELECT DISTINCT e.payload->>'optionKey' AS key FROM run_events e
+      JOIN library_suggestions s ON s.run_id=e.run_id WHERE s.owner_key='local' AND s.content_item_id=${id}
+      AND s.item_version=${Number(item.version)} AND e.type='suggestion_option_rejected'`;
     const [preview] = await sql`
       SELECT item_id,source_url,final_url,title,excerpt,status,content_sha256,fetched_at
       FROM library_item_previews WHERE item_id=${id}
@@ -71,7 +78,9 @@ export async function GET(_: Request, context: Context) {
     `;
     return Response.json(
       {
+        rejected: rejected.map((row) => row.key),
         item: {
+          tags: item.tags,
           id: String(item.id),
           title: String(item.title),
           body: String(item.body).slice(0, SUGGESTION_BODY_LIMIT),
@@ -184,10 +193,9 @@ export async function POST(request: Request, context: Context) {
   const { id } = await context.params;
   if (!uuid(id))
     return Response.json({ error: "Library item not found." }, { status: 404 });
-  const payload = (await request.json().catch(() => null)) as Record<
-    string,
-    unknown
-  > | null;
+  const json = await readJsonBody(request);
+  if (json instanceof Response) return json;
+  const payload = json as Record<string, unknown> | null;
   if (
     !payload ||
     !uuid(payload.requestId) ||
@@ -358,6 +366,11 @@ export async function POST(request: Request, context: Context) {
           );
       }
       const runId = crypto.randomUUID();
+      const workflowPrompt = await getWorkflowPrompt(
+        workflowPromptKeyForRun({ kind: "library_enrichment" }),
+        agentId,
+        tx,
+      );
       const scope = {
         kind: "library_enrichment",
         confirmation,
@@ -388,6 +401,7 @@ export async function POST(request: Request, context: Context) {
           instructions: String(agent.instructions),
           specialties: agent.specialties as string[],
         },
+        workflowPrompt,
         ...(selectedPreviews.length
           ? {
               sourcePreviewIds: selectedPreviews.map((preview) => preview.id),

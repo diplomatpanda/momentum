@@ -2,13 +2,26 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   getNoteRelationContext,
-  listUnresolvedNoteRelations,
+  relationRepairContext,
 } from "../../../../lib/db/note-relations";
 import { isItemId } from "../../../../lib/db/http";
 import { NoteRelationActions } from "../../../../components/note-relation-actions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Note relation" };
+
+function sourceExcerpt(context: string[], needle: string) {
+  const text = context.join("\n");
+  const index = text.toLocaleLowerCase().indexOf(needle.toLocaleLowerCase());
+  if (index < 0) return text;
+  return (
+    <>
+      {text.slice(0, index)}
+      <mark>{text.slice(index, index + needle.length)}</mark>
+      {text.slice(index + needle.length)}
+    </>
+  );
+}
 
 export default async function NoteRelationContextPage({
   params,
@@ -29,20 +42,11 @@ export default async function NoteRelationContextPage({
     targetContext,
   } = result;
   const resolved = relation.targetStatus === "resolved" && target;
-  const unresolved = !resolved
-    ? await listUnresolvedNoteRelations({ limit: 200 }).catch(() => null)
-    : null;
-  const unresolvedIndex = unresolved?.links.findIndex(
-    (link) => link.id === relation.id,
-  );
-  const currentListing =
-    unresolvedIndex !== undefined && unresolvedIndex >= 0
-      ? unresolved?.links[unresolvedIndex]
-      : null;
-  const nextUnresolved =
-    unresolved && unresolved.links.length > 1 && unresolvedIndex !== undefined
-      ? unresolved.links[(unresolvedIndex + 1) % unresolved.links.length]
-      : null;
+  const repair = await relationRepairContext(relation);
+  const evidence = candidates.map((candidate) => ({
+    ...candidate,
+    ...repair.candidates.find((row) => row.id === candidate.id),
+  }));
   return (
     <main className="library-detail note-context-page">
       <Link className="back-link" href={`/library/${source.id}`}>
@@ -70,7 +74,10 @@ export default async function NoteRelationContextPage({
               : " · occurrence not found"}
           </p>
           <pre aria-label="Original source context">
-            {sourceContext.context.join("\n")}
+            {sourceExcerpt(
+              sourceContext.context,
+              relation.rawLabel || relation.rawTarget,
+            )}
           </pre>
         </details>
         {!resolved && (
@@ -80,47 +87,16 @@ export default async function NoteRelationContextPage({
                 ? "This reference has multiple canonical candidates."
                 : "This reference is not resolved to a canonical target."}
             </p>
-            {candidates.length > 0 && (
-              <ul className="note-context-candidates">
-                {candidates.map((candidate) => (
-                  <li key={candidate.id}>
-                    <Link href={`/library/${candidate.id}`}>
-                      {candidate.title}
-                    </Link>
-                    {candidate.status === "archived" && " · Archived"}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {currentListing?.candidates.length ? (
-              <ul className="note-context-candidate-evidence">
-                {currentListing.candidates.map((candidate) => (
-                  <li key={candidate.id}>
-                    <Link href={`/library/${candidate.id}`}>
-                      {candidate.title}
-                    </Link>
-                    {candidate.status !== "active" && " · Inactive"}
-                    <span>{candidate.excerpt}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
             <NoteRelationActions
               relationId={relation.id}
               version={relation.version}
               status={
                 relation.targetStatus as "resolved" | "ambiguous" | "unresolved"
               }
-              candidates={candidates}
+              candidates={evidence}
+              nextId={repair.nextId}
+              sourceExcerpt={sourceContext.context.join("\n")}
             />
-            {nextUnresolved && (
-              <Link
-                className="note-context-next"
-                href={`/library/relations/${nextUnresolved.id}`}
-              >
-                Next unresolved link →
-              </Link>
-            )}
           </>
         )}
         {resolved && (
@@ -130,7 +106,9 @@ export default async function NoteRelationContextPage({
             status={
               relation.targetStatus as "resolved" | "ambiguous" | "unresolved"
             }
-            candidates={candidates}
+            candidates={evidence}
+            nextId={repair.nextId}
+            sourceExcerpt={sourceContext.context.join("\n")}
           />
         )}
         {resolved && targetContext && (

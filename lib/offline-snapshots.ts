@@ -96,6 +96,7 @@ function transaction<T>(
 async function readRecord(
   kind: OfflineSnapshotKind,
   id: string,
+  observedVersion?: number,
 ): Promise<StoredOfflineSnapshot | null> {
   const database = await openDatabase();
   try {
@@ -105,8 +106,24 @@ async function readRecord(
       (store) => {
         const request = store.get(key(kind, id));
         request.addEventListener("success", () => {
-          if (request.result && !isStoredOfflineSnapshot(request.result))
+          const pinned = request.result;
+          if (!pinned) return;
+          if (!isStoredOfflineSnapshot(pinned)) {
             store.delete(key(kind, id));
+            return;
+          }
+          const saved =
+            kind === "quest"
+              ? pinned.selectedQuest?.version
+              : pinned.project?.version;
+          if (
+            observedVersion !== undefined &&
+            saved !== undefined &&
+            observedVersion > Math.max(saved, pinned.knownSourceVersion ?? 0)
+          ) {
+            pinned.knownSourceVersion = observedVersion;
+            store.put({ ...pinned, key: key(kind, id) });
+          }
         });
         return request;
       },
@@ -120,8 +137,9 @@ async function readRecord(
 export async function getOfflineSnapshot(
   kind: OfflineSnapshotKind,
   id: string,
+  observedVersion?: number,
 ) {
-  return readRecord(kind, id);
+  return readRecord(kind, id, observedVersion);
 }
 
 export async function listOfflineSnapshots() {
@@ -360,10 +378,30 @@ export async function removeOfflineSnapshot(
   }
 }
 
-export async function clearOfflineSnapshots() {
+export async function removeSelectedOfflineSnapshots(
+  records: StoredOfflineSnapshot[],
+) {
   const database = await openDatabase();
+  let removed = 0;
   try {
-    await transaction(database, "readwrite", (store) => store.clear());
+    await transaction(database, "readwrite", (store) => {
+      for (const record of records) {
+        const id = key(record.kind, record.id);
+        nextOperation(id);
+        const read = store.get(id);
+        read.onsuccess = () => {
+          if (
+            isStoredOfflineSnapshot(read.result) &&
+            read.result.localRevision === record.localRevision
+          ) {
+            store.delete(id);
+            removed++;
+          }
+        };
+      }
+      return undefined;
+    });
+    return removed;
   } finally {
     database.close();
   }

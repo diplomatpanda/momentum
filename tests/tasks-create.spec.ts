@@ -175,10 +175,10 @@ test("creates each item type from the rail and hides only branches without task 
       .getByRole("textbox", { name: fieldLabel, exact: true })
       .fill(title);
     const parentControl = dialog.getByRole("combobox", {
-      name: /Parent/,
+      name: /Find or select a parent/,
     });
     if (type === "area") await expect(parentControl).toHaveCount(0);
-    if (parent) await parentControl.selectOption(parent);
+    if (parent) await parentControl.fill(parent);
     const endpoint = type === "quest" ? "/api/quest-groups" : `/api/${type}s`;
     const response = page.waitForResponse(
       (reply) =>
@@ -190,17 +190,27 @@ test("creates each item type from the rail and hides only branches without task 
       .click();
     const saved = await response;
     expect(saved.status()).toBe(201);
+    const body = await saved.json();
     await expect(dialog).toBeHidden();
     await expect(add).toBeFocused();
-    return (await saved.json())[type];
+    if (type !== "task") await page.reload();
+    return body[type];
   }
 
   const area = await create("area", areaName);
-  const project = await create("project", projectName, `area:${area.id}`);
+  const project = await create("project", projectName, areaName);
   expect(project.directAreaId).toBe(area.id);
-  const child = await create("project", childName, `project:${project.id}`);
+  const child = await create(
+    "project",
+    childName,
+    `${areaName} / ${projectName}`,
+  );
   expect(child.parentProjectId).toBe(project.id);
-  const quest = await create("quest", questTitle, `project:${child.id}`);
+  const quest = await create(
+    "quest",
+    questTitle,
+    `${areaName} / ${projectName} / ${childName}`,
+  );
   await expect(
     tree.getByRole("button", { name: `${questTitle} 0 tasks`, exact: true }),
   ).toBeVisible();
@@ -210,7 +220,11 @@ test("creates each item type from the rail and hides only branches without task 
     tree.getByRole("button", { name: `${areaName} 0 tasks`, exact: true }),
   ).toHaveCount(0);
 
-  const task = await create("task", taskTitle, `group:${quest.id}`);
+  const task = await create(
+    "task",
+    taskTitle,
+    `${areaName} / ${projectName} / ${childName} / ${questTitle}`,
+  );
   expect(task).toMatchObject({ projectId: child.id, questGroupId: quest.id });
   const taskRow = tree.getByRole("button", { name: taskTitle, exact: true });
   await expect(taskRow).toBeVisible();
@@ -220,9 +234,12 @@ test("creates each item type from the rail and hides only branches without task 
   await expect(hide).toHaveAttribute("aria-pressed", "true");
   const search = page.getByRole("searchbox", { name: "Search tasks" });
   await search.fill(taskTitle);
+  const searchedTask = tree.locator(`[data-task-row="${task.id}"]`);
+  await expect(searchedTask).toBeVisible();
   await expect(
-    tree.getByRole("button", { name: taskTitle, exact: true }),
+    searchedTask.getByText(taskTitle, { exact: true }),
   ).toBeVisible();
+  await expect(searchedTask.locator(".task-tree-task-path")).toBeVisible();
   await search.fill("");
 
   const preserved = await request.get(`/api/tasks/${task.id}`);

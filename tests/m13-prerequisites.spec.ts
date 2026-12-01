@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
 
-type Project = { id: string; version: number; state: string };
+type Project = { id: string; name: string; version: number; state: string };
 type Quest = {
   id: string;
   title: string;
@@ -285,7 +285,7 @@ test("prerequisites gate readiness without changing status and allow cross-proje
     await page.goto("/tasks");
     await page
       .getByRole("combobox", { name: "Project filter" })
-      .selectOption(project.id);
+      .fill(project.name);
     const reviewDetail = await request.get(`/api/quests/${reviewQuest.id}`);
     expect((await reviewDetail.json()).quest).toMatchObject({
       status: "review",

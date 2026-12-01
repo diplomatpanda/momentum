@@ -97,6 +97,7 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   await card.getByLabel("Occurred at").fill("2026-11-23T15:00");
   await card.getByLabel("Channel").fill("email");
   await card.getByLabel("Summary").fill("First synthetic interaction");
+  await card.getByLabel("Follow-up date (optional)").fill("2026-12-01");
   await card.getByLabel("Source note (optional)").selectOption(source.id);
   let firstCreate = true;
   await page.route("**/api/people/*/interactions", async (route) => {
@@ -123,7 +124,11 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   ).toBeEnabled();
   await card.getByRole("button", { name: "Save interaction" }).click();
   await page.unroute("**/api/people/*/interactions");
-  await expect(card.getByText("First synthetic interaction")).toBeVisible();
+  await expect(
+    card
+      .getByRole("paragraph")
+      .filter({ hasText: /^First synthetic interaction$/ }),
+  ).toBeVisible();
   await expect(
     card.getByRole("link", { name: /Source note: M25 UI source/ }),
   ).toBeVisible();
@@ -142,6 +147,18 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
       ({ summary }) => summary === "First synthetic interaction",
     ),
   ).toHaveLength(1);
+  await card.getByRole("button", { name: "Add interaction" }).click();
+  await card.getByLabel("Occurred at").fill("2026-11-24T15:00");
+  await card.getByLabel("Channel").fill("email");
+  await card.getByLabel("Summary").fill("First synthetic interaction");
+  await card.getByLabel("Follow-up date (optional)").fill("2026-12-02");
+  await expect(card.getByRole("alert")).toContainText(
+    "same topic. Review it before creating another",
+  );
+  await card
+    .getByRole("button", { name: "Create another follow-up anyway" })
+    .click();
+  await card.getByRole("button", { name: "Cancel", exact: true }).click();
   const interaction = interactions[0];
   await card.getByRole("button", { name: "Edit interaction" }).click();
   await card.getByLabel("Summary").fill("My preserved draft");
@@ -156,7 +173,9 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   await expect(card.getByLabel("Summary")).toHaveValue("My preserved draft");
   await card.getByRole("button", { name: "Retry my draft" }).click();
   await card.getByRole("button", { name: "Save changes" }).click();
-  await expect(card.getByText("My preserved draft")).toBeVisible();
+  await expect(
+    card.getByRole("paragraph").filter({ hasText: /^My preserved draft$/ }),
+  ).toBeVisible();
   await card.getByRole("button", { name: "Edit interaction" }).click();
   await page.keyboard.press("Escape");
   await expect(card.getByRole("button", { name: "Save changes" })).toHaveCount(
@@ -194,7 +213,12 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   ).toBeFocused();
 
   await card.getByLabel("Link type").selectOption("project");
-  await card.getByLabel("Canonical target").selectOption(project.id);
+  await card
+    .getByRole("searchbox", { name: "Search canonical targets" })
+    .fill(`M25 UI project ${suffix}`);
+  await card
+    .getByRole("combobox", { name: "Canonical target", exact: true })
+    .selectOption(project.id);
   let lostLinkResponse = true;
   const linkRequestIds: string[] = [];
   await page.route("**/api/people/*/relationships", async (route) => {
@@ -226,7 +250,9 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   expect(linkRequestIds).toHaveLength(2);
   expect(linkRequestIds[1]).toBe(linkRequestIds[0]);
   await expect(
-    card.getByRole("link", { name: `M25 UI project ${suffix}` }),
+    card
+      .locator(".relationship-group")
+      .getByRole("link", { name: `M25 UI project ${suffix}`, exact: true }),
   ).toBeVisible();
   let lostRemoveResponse = true;
   const removeRequestIds: string[] = [];
@@ -266,7 +292,9 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   );
   await expect(card.getByRole("status")).toBeFocused();
   await expect(
-    card.getByRole("link", { name: `M25 UI project ${suffix}` }),
+    card
+      .locator(".relationship-group")
+      .getByRole("link", { name: `M25 UI project ${suffix}`, exact: true }),
   ).toHaveCount(0);
 
   await expect(
@@ -297,7 +325,9 @@ test("recovers a failed canonical target picker", async ({ page, request }) => {
     .locator(".people-card")
     .filter({ hasText: `M25 picker person ${suffix}` });
   await expect(card).toBeVisible();
-  await page.route("**/api/projects", (route) => route.abort("failed"));
+  await page.route("**/api/people/targets?**", (route) =>
+    route.abort("failed"),
+  );
   await card
     .getByRole("button", { name: "Interactions and related work" })
     .click();
@@ -306,7 +336,7 @@ test("recovers a failed canonical target picker", async ({ page, request }) => {
       .getByRole("alert")
       .filter({ hasText: "Canonical targets could not be loaded." }),
   ).toBeVisible();
-  await page.unroute("**/api/projects");
+  await page.unroute("**/api/people/targets?**");
   await card.getByRole("button", { name: "Retry target list" }).click();
   await expect(
     card.getByRole("button", { name: "Retry target list" }),

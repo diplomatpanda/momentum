@@ -1,4 +1,6 @@
+import { parseCivilDate } from "../../lib/weekly-shortlist";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ScreenHeading } from "../../components/screens";
 import { RunsHistory } from "../../components/runs-history";
 import { RunsRefresh } from "../../components/runs-refresh";
@@ -39,6 +41,9 @@ export default async function RunsPage({
   try {
     data = await getRunHistory({
       lane,
+      query: value("q")?.trim(),
+      from: parseCivilDate(value("from")) ?? undefined,
+      to: parseCivilDate(value("to")) ?? undefined,
       agentId: value("agentId"),
       harnessId: value("harnessId"),
       status:
@@ -57,6 +62,33 @@ export default async function RunsPage({
         <p>Reload when the local workspace database is ready.</p>
       </section>
     );
+  }
+  if (lane === "review" && value("next") === "1") {
+    const queue = new URLSearchParams({ lane: "review" });
+    for (const key of [
+      "agentId",
+      "harnessId",
+      "from",
+      "to",
+      "q",
+      "page",
+      "status",
+    ]) {
+      const filter = value(key);
+      if (filter) queue.set(key, filter);
+    }
+    if (data.records[0])
+      redirect(
+        "/runs/" +
+          data.records[0].id +
+          "?" +
+          new URLSearchParams({ list: queue.toString() }),
+      );
+    if (data.total > 0 && data.page > 1) {
+      queue.set("page", "1");
+      queue.set("next", "1");
+      redirect("/runs?" + queue);
+    }
   }
   return (
     <section className="runs-page" aria-labelledby="runs-title">

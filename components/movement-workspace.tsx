@@ -27,6 +27,7 @@ type Source = {
   body: string;
   checksum: string;
   href?: string;
+  updatedAt?: string | null;
 };
 
 type SourceOption = Pick<Source, "kind" | "id" | "title" | "href">;
@@ -35,6 +36,7 @@ type Preflight = {
   fingerprint: string;
   requestId: string;
   question: string;
+  dateRange?: { from: string | null; to: string | null };
   destination: {
     id?: string;
     name: string;
@@ -118,6 +120,7 @@ type CoordinatorReview = {
     }[];
   };
   artifact: { body: string; checksum: string };
+  targetLabels?: Record<string, string>;
   proposal?: {
     proposal: Proposal;
     proposalVersion: number;
@@ -176,6 +179,9 @@ type MovementDraft = {
   projectId: string;
   revisionNote: string;
   legacyGuide: boolean;
+  briefingDetail: "brief" | "detailed";
+  dateRangeFrom: string;
+  dateRangeTo: string;
 };
 
 const modeCopy: Record<
@@ -229,10 +235,28 @@ function safeProposal(body: string): Proposal | null {
   }
 }
 
-function editLabel(edit: ProposalEdit) {
+function editLabel(
+  edit: ProposalEdit,
+  targetLabels: Record<string, string> = {},
+) {
   const payload = edit.payload;
   const title = payload.title ?? payload.name ?? payload.action;
-  return `${edit.kind} · ${typeof title === "string" ? title : edit.itemId}`;
+  const existing = edit.targetId ? targetLabels[edit.targetId] : undefined;
+  return `${edit.kind} · ${typeof title === "string" ? title : (existing ?? edit.itemId)}`;
+}
+
+function editGroup(
+  edit: ProposalEdit,
+  targetLabels: Record<string, string> = {},
+) {
+  const payload = edit.payload;
+  if (edit.kind === "project")
+    return `Project · ${targetLabels[edit.targetId ?? ""] ?? edit.targetId ?? "new"}`;
+  if (edit.kind === "prerequisite")
+    return `Quest · ${targetLabels[String(payload.questId)] ?? String(payload.questId ?? "unresolved")}`;
+  return payload.projectId
+    ? `Project · ${targetLabels[String(payload.projectId)] ?? String(payload.projectId)}`
+    : "Standalone quests";
 }
 
 function sourceHref(kind: string, id: string) {
@@ -283,6 +307,12 @@ export function MovementWorkspace({
     new Set(),
   );
   const [sourceOptions, setSourceOptions] = useState<SourceOption[]>([]);
+  const [briefingScope, setBriefingScope] = useState<{
+    available: boolean;
+    lastBriefingAt: string | null;
+    changedSourceKeys: string[];
+  } | null>(null);
+  const [sinceLastBriefing, setSinceLastBriefing] = useState(false);
   const [sourceQuery, setSourceQuery] = useState("");
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
@@ -304,6 +334,11 @@ export function MovementWorkspace({
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
   const [legacyGuide, setLegacyGuide] = useState(false);
+  const [briefingDetail, setBriefingDetail] = useState<"brief" | "detailed">(
+    "brief",
+  );
+  const [dateRangeFrom, setDateRangeFrom] = useState("");
+  const [dateRangeTo, setDateRangeTo] = useState("");
   const [coordinatorRunId, setCoordinatorRunId] = useState<string | null>(
     initialMode === "coordinator" ? (previousRunId ?? null) : null,
   );
@@ -357,6 +392,9 @@ export function MovementWorkspace({
         targetKind,
         projectId,
         revisionNote,
+        briefingDetail,
+        dateRangeFrom,
+        dateRangeTo,
       }),
     [
       mode,
@@ -369,6 +407,9 @@ export function MovementWorkspace({
       targetKind,
       projectId,
       revisionNote,
+      briefingDetail,
+      dateRangeFrom,
+      dateRangeTo,
     ],
   );
   const draftFingerprintRef = useRef(draftFingerprint);
@@ -412,12 +453,19 @@ export function MovementWorkspace({
         return (await response.json()) as {
           sources?: SourceOption[];
           projects?: { id: string; name: string }[];
+          briefingScope?: {
+            available: boolean;
+            lastBriefingAt: string | null;
+            changedSourceKeys: string[];
+          };
         };
       })
       .then((body) => {
         if (!active) return;
         setSourceOptions(body.sources ?? []);
         setProjects(body.projects ?? []);
+        setBriefingScope(body.briefingScope ?? null);
+        setSinceLastBriefing(false);
       })
       .catch(() => {
         if (active) setSourceOptions([]);
@@ -467,6 +515,61 @@ export function MovementWorkspace({
       active = false;
     };
   }, [mode, refreshHistory]);
+
+  useEffect(() => {
+    if (!previousRunId) return;
+    let active = true;
+    void fetch(`/api/runs/${encodeURIComponent(previousRunId)}`, {
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (!response.ok)
+          throw new Error("Earlier Movement draft unavailable.");
+        return (await response.json()) as {
+          request?: {
+            question?: string;
+            sources?: { kind: string; id: string }[];
+          };
+          run?: {
+            scope?: {
+              outputDetail?: "brief" | "detailed";
+              dateRange?: { from: string | null; to: string | null };
+            };
+          };
+        };
+      })
+      .then((body) => {
+        if (!active) return;
+        if (typeof body.request?.question === "string")
+          setQuestion(body.request.question);
+        if (body.request?.sources)
+          setSelectedKeys(
+            new Set(
+              body.request.sources.map(
+                (source) => `${source.kind}:${source.id}`,
+              ),
+            ),
+          );
+        const scope = body.run?.scope;
+        if (scope?.outputDetail) setBriefingDetail(scope.outputDetail);
+        if (scope?.dateRange) {
+          setDateRangeFrom(scope.dateRange.from ?? "");
+          setDateRangeTo(scope.dateRange.to ?? "");
+        }
+        setNotice(
+          "Earlier question reopened as an editable draft; review its source versions before sending.",
+        );
+      })
+      .catch(() => {
+        if (active)
+          setNotice(
+            "Earlier Movement draft could not be reopened. Start a fresh draft.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [previousRunId]);
 
   useEffect(() => {
     if (mode !== "guide" || !selectedPersonId) return;
@@ -580,6 +683,9 @@ export function MovementWorkspace({
       projectId,
       revisionNote,
       legacyGuide,
+      briefingDetail,
+      dateRangeFrom,
+      dateRangeTo,
     };
     const draft = modeDrafts.current[next] ?? {
       question: defaultQuestion(next),
@@ -592,6 +698,9 @@ export function MovementWorkspace({
       projectId: "",
       revisionNote: "",
       legacyGuide: false,
+      briefingDetail: "brief",
+      dateRangeFrom: "",
+      dateRangeTo: "",
     };
     currentModeRef.current = next;
     setMode(next);
@@ -620,6 +729,9 @@ export function MovementWorkspace({
     setProjectId(draft.projectId);
     setPeopleInteractions([]);
     setLegacyGuide(draft.legacyGuide);
+    setBriefingDetail(draft.briefingDetail);
+    setDateRangeFrom(draft.dateRangeFrom);
+    setDateRangeTo(draft.dateRangeTo);
     router.replace(`/movement?mode=${next}`);
   }
 
@@ -740,6 +852,15 @@ export function MovementWorkspace({
             }
           : {}),
         ...(activePreviousRunId ? { previousRunId: activePreviousRunId } : {}),
+        ...(mode === "briefing" ? { outputDetail: briefingDetail } : {}),
+        ...(mode === "briefing"
+          ? {
+              dateRange: {
+                from: dateRangeFrom || null,
+                to: dateRangeTo || null,
+              },
+            }
+          : {}),
         ...(revisionNote.trim() ? { revisionNote: revisionNote.trim() } : {}),
       };
       const post = (payload: Record<string, unknown>) =>
@@ -823,6 +944,15 @@ export function MovementWorkspace({
             }
           : {}),
         ...(activePreviousRunId ? { previousRunId: activePreviousRunId } : {}),
+        ...(mode === "briefing" ? { outputDetail: briefingDetail } : {}),
+        ...(mode === "briefing"
+          ? {
+              dateRange: {
+                from: dateRangeFrom || null,
+                to: dateRangeTo || null,
+              },
+            }
+          : {}),
         ...(revisionNote.trim() ? { revisionNote: revisionNote.trim() } : {}),
       };
       const submitPayload = legacyGuide
@@ -960,6 +1090,73 @@ export function MovementWorkspace({
               }
               maxLength={2000}
             />
+            {mode === "briefing" && (
+              <>
+                <label htmlFor="movement-output-detail">
+                  Briefing detail
+                  <select
+                    id="movement-output-detail"
+                    value={briefingDetail}
+                    onChange={(event) =>
+                      setBriefingDetail(
+                        event.target.value === "detailed"
+                          ? "detailed"
+                          : "brief",
+                      )
+                    }
+                  >
+                    <option value="brief">
+                      Brief · key points and actions
+                    </option>
+                    <option value="detailed">Detailed · fuller context</option>
+                  </select>
+                </label>
+                <fieldset className="movement-date-range">
+                  <legend>Briefing date range (optional)</legend>
+                  <label htmlFor="movement-date-from">From</label>
+                  <input
+                    id="movement-date-from"
+                    type="date"
+                    value={dateRangeFrom}
+                    onChange={(event) => setDateRangeFrom(event.target.value)}
+                  />
+                  <label htmlFor="movement-date-to">To</label>
+                  <input
+                    id="movement-date-to"
+                    type="date"
+                    value={dateRangeTo}
+                    onChange={(event) => setDateRangeTo(event.target.value)}
+                  />
+                </fieldset>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={sinceLastBriefing}
+                    disabled={!briefingScope?.available || busy}
+                    onChange={(event) => {
+                      const enabled = event.target.checked;
+                      setSinceLastBriefing(enabled);
+                      if (enabled) {
+                        setQuestion("What changed since my last briefing?");
+                        setSelectedKeys(
+                          new Set(briefingScope?.changedSourceKeys ?? []),
+                        );
+                        if (!briefingScope?.changedSourceKeys.length)
+                          setNotice(
+                            "No selected source changed since the last accepted briefing.",
+                          );
+                      }
+                    }}
+                  />
+                  What changed since my last briefing?
+                </label>
+                <p className="form-note" role="status">
+                  {briefingScope?.available
+                    ? `Compared with the last accepted briefing on ${new Date(briefingScope.lastBriefingAt!).toLocaleString()}; ${briefingScope.changedSourceKeys.length} changed source${briefingScope.changedSourceKeys.length === 1 ? "" : "s"}.`
+                    : "Save an accepted briefing first to establish a change checkpoint."}
+                </p>
+              </>
+            )}
             {mode === "coordinator" && (
               <>
                 <label htmlFor="movement-target">Proposal destination</label>
@@ -1173,6 +1370,20 @@ export function MovementWorkspace({
                     .join(" · ")}
                   {selectedSources.length > 3 ? " …" : ""}
                 </span>
+                {mode === "guide" && (
+                  <span className="form-note">
+                    Starter question:{" "}
+                    {selectedSources.some(
+                      (source) => source.kind === "project_checkpoint",
+                    )
+                      ? "What changed since this checkpoint, and what is the next action?"
+                      : selectedSources.some(
+                            (source) => source.kind === "quest",
+                          )
+                        ? "What is blocking this task, and what would make it ready?"
+                        : "What is the most useful next step supported by these notes?"}
+                  </span>
+                )}
               </section>
             )}
             {mode !== "briefing" && (
@@ -1243,6 +1454,14 @@ export function MovementWorkspace({
                       {entry.question || "Workspace briefing"}
                     </Link>
                     <span>{entry.status ?? "Saved"}</span>
+                    {entry.runId && (
+                      <Link
+                        className="tiny-note"
+                        href={`/movement?mode=${entry.mode ?? mode}&previousRunId=${entry.runId}`}
+                      >
+                        Reopen as editable draft
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -1571,6 +1790,16 @@ function ScopePreview({
         {preflight.unresolved.length} unresolved ·{" "}
         {preflight.limits.estimatedBytes}/{preflight.limits.maxBytes} bytes
       </p>
+      {preflight.dateRange && (
+        <p>
+          <strong>Date range:</strong> {preflight.dateRange.from ?? "Any start"}{" "}
+          → {preflight.dateRange.to ?? "Today"}
+        </p>
+      )}
+      <p className="form-note">
+        The cards below are the exact bounded snapshots that will be sent. Each
+        version and checksum stays pinned to this request.
+      </p>
       {preflight.unresolved.length > 0 && (
         <p className="empty-note" role="alert">
           Some selected records are missing or stale. Resolve them before
@@ -1584,8 +1813,13 @@ function ScopePreview({
             key={`${source.kind}:${source.id}`}
           >
             <strong>
-              {source.title} · v{source.version}
+              {source.title} · execution snapshot v{source.version}
             </strong>
+            <small>
+              {source.updatedAt
+                ? `Source updated ${new Date(source.updatedAt).toLocaleString()}`
+                : "Source freshness unavailable"}
+            </small>
             <span>{source.body}</span>
             {source.href && <Link href={source.href}>Open source</Link>}
           </article>
@@ -1755,6 +1989,34 @@ function CoordinatorReviewPanel({
       </section>
     );
   const accepted = review.run.reviewState === "accepted";
+  const targetLabels = review.targetLabels ?? {};
+  const groupedEdits = [
+    ...new Map(
+      edits.map((edit) => [
+        editGroup(edit, targetLabels),
+        [] as ProposalEdit[],
+      ]),
+    ).entries(),
+  ];
+  for (const edit of edits) {
+    const group = groupedEdits.find(
+      ([label]) => label === editGroup(edit, targetLabels),
+    );
+    group?.[1].push(edit);
+  }
+  const scope = review.request.scope as Record<string, unknown>;
+  const movementTarget =
+    scope.movement && typeof scope.movement === "object"
+      ? (scope.movement as Record<string, unknown>).target
+      : null;
+  const destinationLabel =
+    movementTarget && typeof movementTarget === "object"
+      ? String(
+          (movementTarget as Record<string, unknown>).title ??
+            (movementTarget as Record<string, unknown>).kind ??
+            "workspace",
+        )
+      : "workspace";
   return (
     <section
       className="movement-coordinator-review"
@@ -1769,60 +2031,138 @@ function CoordinatorReviewPanel({
           Choose the exact edits to include. Accepting the selection is separate
           from applying workspace changes.
         </p>
+        <div className="coordinator-review-summary" role="status">
+          <strong>
+            {edits.length} proposed change{edits.length === 1 ? "" : "s"}
+          </strong>
+          <span>
+            {new Set(edits.map((edit) => edit.targetId ?? "new")).size}{" "}
+            destination record
+            {new Set(edits.map((edit) => edit.targetId ?? "new")).size === 1
+              ? ""
+              : "s"}
+          </span>
+          <span>Destination: {destinationLabel}</span>
+        </div>
+        {edits.some((edit) => edit.targetId) && (
+          <p className="form-note">
+            Existing destinations are marked as possible duplicates; open the
+            linked record before including a change.
+          </p>
+        )}
         <div className="coordinator-edit-list" aria-label="Proposed edits">
           {edits.length ? (
-            edits.map((edit) => (
-              <label className="coordinator-edit" key={edit.itemId}>
-                <input
-                  type="checkbox"
-                  checked={selectedItemIds.has(edit.itemId)}
-                  disabled={accepted || applied}
-                  onChange={() => {
-                    const next = new Set(selectedItemIds);
-                    if (next.has(edit.itemId)) next.delete(edit.itemId);
-                    else next.add(edit.itemId);
-                    onSelectionChanged(next);
-                  }}
-                />
-                <span>
-                  <strong>{editLabel(edit)}</strong>
-                  {edit.targetId &&
-                    (edit.kind === "project" || edit.kind === "quest") && (
-                      <Link
-                        href={
-                          edit.kind === "project"
-                            ? `/quests/projects/${encodeURIComponent(edit.targetId)}`
-                            : `/tasks/${encodeURIComponent(edit.targetId)}`
-                        }
-                      >
-                        Open linked {edit.kind}
-                      </Link>
-                    )}
-                  <small>
-                    {edit.targetId ? "Linked record" : "New record"}
-                  </small>
-                  {edit.targetId && (
-                    <details>
-                      <summary>Evidence details</summary>
-                      <small>Target ID · {edit.targetId}</small>
-                    </details>
-                  )}
-                  {!accepted &&
-                    !applied &&
-                    (edit.kind === "project" || edit.kind === "quest") && (
-                      <input
-                        aria-label={`Edit ${edit.kind} title`}
-                        value={editDrafts[edit.itemId] ?? ""}
-                        onChange={(event) =>
-                          setEditDrafts({
-                            ...editDrafts,
-                            [edit.itemId]: event.target.value,
-                          })
-                        }
-                      />
-                    )}
-                </span>
-              </label>
+            groupedEdits.map(([groupLabel, groupEdits]) => (
+              <section key={groupLabel} aria-label={groupLabel}>
+                <h3>{groupLabel}</h3>
+                {groupEdits.map((edit) => (
+                  <label className="coordinator-edit" key={edit.itemId}>
+                    <input
+                      type="checkbox"
+                      checked={selectedItemIds.has(edit.itemId)}
+                      disabled={accepted || applied}
+                      onChange={() => {
+                        const next = new Set(selectedItemIds);
+                        if (next.has(edit.itemId)) next.delete(edit.itemId);
+                        else next.add(edit.itemId);
+                        onSelectionChanged(next);
+                      }}
+                    />
+                    <span>
+                      <strong>{editLabel(edit, targetLabels)}</strong>
+                      {edit.targetId &&
+                        (edit.kind === "project" || edit.kind === "quest") && (
+                          <Link
+                            href={
+                              edit.kind === "project"
+                                ? `/quests/projects/${encodeURIComponent(edit.targetId)}`
+                                : `/tasks/${encodeURIComponent(edit.targetId)}`
+                            }
+                          >
+                            Compare existing {edit.kind}
+                          </Link>
+                        )}
+                      {edit.targetId &&
+                        (edit.kind === "project" || edit.kind === "quest") && (
+                          <small>
+                            Before → after · Proposed{" "}
+                            {String(
+                              edit.payload.name ??
+                                edit.payload.title ??
+                                "update",
+                            )}{" "}
+                            · existing{" "}
+                            {targetLabels[edit.targetId] ?? edit.targetId}
+                          </small>
+                        )}
+                      <small>
+                        {edit.targetId ? "Linked record" : "New record"}
+                      </small>
+                      {edit.kind === "prerequisite" && (
+                        <span className="coordinator-prerequisite-pair">
+                          <small>
+                            {String(edit.payload.action ?? "change")}{" "}
+                            prerequisite:{" "}
+                            {targetLabels[
+                              String(edit.payload.prerequisiteQuestId)
+                            ] ??
+                              String(
+                                edit.payload.prerequisiteQuestId ??
+                                  "unresolved",
+                              )}{" "}
+                            →{" "}
+                            {targetLabels[String(edit.payload.questId)] ??
+                              String(edit.payload.questId ?? "unresolved")}
+                          </small>
+                          {typeof edit.payload.prerequisiteQuestId ===
+                            "string" && (
+                            <Link
+                              href={
+                                "/tasks/" +
+                                encodeURIComponent(
+                                  edit.payload.prerequisiteQuestId,
+                                )
+                              }
+                            >
+                              Open prerequisite task
+                            </Link>
+                          )}
+                          {typeof edit.payload.questId === "string" && (
+                            <Link
+                              href={
+                                "/tasks/" +
+                                encodeURIComponent(edit.payload.questId)
+                              }
+                            >
+                              Open dependent task
+                            </Link>
+                          )}
+                        </span>
+                      )}
+                      {edit.targetId && (
+                        <details>
+                          <summary>Evidence details</summary>
+                          <small>Target ID · {edit.targetId}</small>
+                        </details>
+                      )}
+                      {!accepted &&
+                        !applied &&
+                        (edit.kind === "project" || edit.kind === "quest") && (
+                          <input
+                            aria-label={`Edit ${edit.kind} title`}
+                            value={editDrafts[edit.itemId] ?? ""}
+                            onChange={(event) =>
+                              setEditDrafts({
+                                ...editDrafts,
+                                [edit.itemId]: event.target.value,
+                              })
+                            }
+                          />
+                        )}
+                    </span>
+                  </label>
+                ))}
+              </section>
             ))
           ) : (
             <p className="empty-note">No editable changes were proposed.</p>
@@ -1890,7 +2230,12 @@ function CoordinatorReviewPanel({
             </button>
           )}
           {applied && (
-            <span className="status-pill status-green">Applied once</span>
+            <>
+              <span className="status-pill status-green">Applied once</span>
+              <Link className="secondary-button" href="/tasks?focus=new">
+                Open Tasks filtered to new work
+              </Link>
+            </>
           )}
           {!applied && (
             <button

@@ -22,6 +22,8 @@ export type LiveMovementInput = {
   /** Set only by the dedicated Review assistant route. */
   reviewItemId?: string;
   reviewReaderPreview?: { contentSha256: string };
+  outputDetail?: "brief" | "detailed";
+  dateRange?: { from: string | null; to: string | null };
 };
 
 const hash = /^[a-f0-9]{64}$/;
@@ -72,6 +74,8 @@ export function readLiveMovementInput(
     "people",
     ...(options.allowReviewItem ? ["reviewItemId"] : []),
     ...(options.allowReviewItem ? ["reviewReaderPreview"] : []),
+    "outputDetail",
+    "dateRange",
   ]);
   if (input.destination !== "opencode" || !isItemId(input.requestId))
     return invalid("Provide the reviewed OpenCode destination and request ID.");
@@ -122,6 +126,25 @@ export function readLiveMovementInput(
     mode === "guide" ? readGuidePeopleSelection(input.people) : null;
   if (mode !== "guide" && input.people !== undefined && input.people !== null)
     return invalid("People context is available only to Movement Guide.");
+  const outputDetail =
+    input.outputDetail === undefined
+      ? "brief"
+      : input.outputDetail === "brief" || input.outputDetail === "detailed"
+        ? input.outputDetail
+        : invalid("Choose a supported briefing detail.");
+  let dateRange: { from: string | null; to: string | null } | undefined;
+  if (input.dateRange !== undefined) {
+    const range = record(input.dateRange, ["from", "to"]);
+    const from = range.from == null ? null : String(range.from);
+    const to = range.to == null ? null : String(range.to);
+    if (
+      (from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) ||
+      (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) ||
+      (from && to && from > to)
+    )
+      return invalid("Choose a valid briefing date range.");
+    dateRange = { from, to };
+  }
   if (input.previousRunId != null && !isItemId(input.previousRunId))
     return invalid("The earlier Movement run is invalid.");
   if (
@@ -156,6 +179,8 @@ export function readLiveMovementInput(
     question:
       question ||
       "Summarize the selected workspace facts for a short briefing.",
+    outputDetail,
+    ...(dateRange ? { dateRange } : {}),
     sources,
     target: targetFrom(mode, input.target),
     previousRunId: isItemId(input.previousRunId)

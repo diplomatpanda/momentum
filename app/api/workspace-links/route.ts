@@ -1,6 +1,8 @@
+import { readJsonBody } from "../../../lib/db/http";
 import {
   getLibraryDestinations,
   getWorkspaceLibrary,
+  recentProjectSources,
   setWorkspaceLink,
 } from "../../../lib/db/workspace-library";
 import {
@@ -35,6 +37,11 @@ export async function GET(request: Request) {
   const destinationId = params.get("destinationId");
   if (validKind(kind) && isItemId(destinationId)) {
     try {
+      if (params.get("recent") === "true")
+        return Response.json(
+          { items: await recentProjectSources(kind, destinationId) },
+          { headers: { "Cache-Control": "no-store" } },
+        );
       const view = await getWorkspaceLibrary(kind, destinationId);
       return view
         ? Response.json(view, { headers: { "Cache-Control": "no-store" } })
@@ -62,7 +69,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const payload = parse(await request.json().catch(() => null));
+  const json = await readJsonBody(request);
+  if (json instanceof Response) return json;
+  const payload = parse(json);
   if (!payload)
     return Response.json(
       { error: "Provide a valid link payload." },
@@ -78,7 +87,9 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const payload = parse(await request.json().catch(() => null));
+  const json = await readJsonBody(request);
+  if (json instanceof Response) return json;
+  const payload = parse(json);
   if (!payload)
     return Response.json(
       { error: "Provide a valid link payload." },

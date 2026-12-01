@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../lib/db/http";
 import {
   crewMutationError,
   getAgent,
@@ -37,7 +38,8 @@ export async function PATCH(
   const { id } = await params;
   if (!isItemId(id))
     return Response.json({ error: "Agent not found." }, { status: 404 });
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   const instructions =
     typeof payload?.instructions === "string"
       ? payload.instructions.trim()

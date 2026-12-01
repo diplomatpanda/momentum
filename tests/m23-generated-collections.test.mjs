@@ -149,6 +149,7 @@ test(
             createReviewCollection,
             mutateReviewCollection,
             getReviewCollection,
+            listReviewCollections,
           } = await jiti.import("../lib/db/review-collections.ts");
           const { previewGeneratedCollection } = await jiti.import(
             "../lib/db/generated-collection-preview.ts",
@@ -208,6 +209,10 @@ test(
             first.preview.candidates.items.map((r) => r.itemId),
             [B, A, D],
           );
+          assert.match(
+            first.preview.candidates.items[0].explanation,
+            /Review stage equals.*ready/i,
+          );
           assert.equal(first.preview.limited, false);
           assert.deepEqual(order(await getReviewCollection(collectionId)), [
             pin,
@@ -221,6 +226,12 @@ test(
             reviewed(collectionId, await preview()),
           );
           collection = saved.collection;
+          assert.equal(
+            (await listReviewCollections()).find(
+              ({ id }) => id === collectionId,
+            )?.kind,
+            "generated",
+          );
           assert.deepEqual(order(collection), [pin, B, A, D]);
           assert.equal(
             collection.generated.sourceEvidence.sourceItemId,

@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../../lib/db/http";
 import {
   AgentGrantConflictError,
   AgentGrantInputError,
@@ -53,7 +54,8 @@ export async function PATCH(
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { id } = await context.params;
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (
     !isItemId(id) ||
     !payload ||

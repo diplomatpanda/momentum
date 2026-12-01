@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../lib/db/http";
 import {
   createProject,
   getWorkspace,
@@ -29,7 +30,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (
     !payload ||
     !isItemId(payload.requestId) ||

@@ -1,4 +1,7 @@
 import {
+  getWorkflowPrompt,
+  restoreWorkflowPrompt,
+  updateWorkflowPrompt,
   getQuestAssignmentPrompt,
   resetQuestAssignmentPrompt,
   updateQuestAssignmentPrompt,
@@ -13,10 +16,19 @@ const PROMPT_REQUEST_MAX_BYTES = 16_384;
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const rawCompanionId = new URL(request.url).searchParams.get("companionId");
+    const companionId =
+      rawCompanionId && /^[0-9a-f-]{36}$/i.test(rawCompanionId)
+        ? rawCompanionId
+        : null;
     return Response.json(
-      { prompt: await getQuestAssignmentPrompt() },
+      {
+        prompt: companionId
+          ? await getWorkflowPrompt("quest-assignment", companionId)
+          : await getQuestAssignmentPrompt(),
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {
@@ -48,6 +60,19 @@ export async function PATCH(request: Request) {
       { status: 400 },
     );
   try {
+    const companionId =
+      typeof body.companionId === "string" ? body.companionId : null;
+    if (companionId) {
+      const prompt =
+        body.reset === true
+          ? await resetWorkflowPromptCompat(companionId, body.version)
+          : await updateWorkflowPromptCompat(
+              companionId,
+              body.body as string,
+              body.version,
+            );
+      return Response.json({ prompt });
+    }
     const prompt =
       body.reset === true
         ? await resetQuestAssignmentPrompt({ version: body.version })
@@ -59,4 +84,26 @@ export async function PATCH(request: Request) {
   } catch (error) {
     return workspaceMutationError(error);
   }
+}
+
+async function updateWorkflowPromptCompat(
+  companionId: string,
+  body: string,
+  version: number,
+) {
+  return updateWorkflowPrompt({
+    key: "quest-assignment",
+    body,
+    version,
+    companionId,
+  });
+}
+
+async function resetWorkflowPromptCompat(companionId: string, version: number) {
+  return restoreWorkflowPrompt({
+    key: "quest-assignment",
+    version,
+    companionId,
+    historyVersion: 0,
+  });
 }

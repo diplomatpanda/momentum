@@ -58,10 +58,42 @@ async function removeTaskPlanningSchema(sql) {
   )`;
 }
 
+// Historical restore fixtures intentionally downgrade the current disposable
+// database. Remove the additive offline/media/upload migrations as a unit so
+// their triggers, foreign keys and representation columns cannot leak into an
+// older exact-schema simulation.
+async function removeOfflineSchema(sql) {
+  await sql`DROP FUNCTION IF EXISTS momentum_offline_sync_capture() CASCADE`;
+  await sql`DROP TABLE IF EXISTS offline_operation_receipts CASCADE`;
+  await sql`DROP TABLE IF EXISTS attachment_upload_sessions CASCADE`;
+  await sql`DROP TABLE IF EXISTS offline_sync_bootstrap_records CASCADE`;
+  await sql`DROP TABLE IF EXISTS offline_sync_bootstraps CASCADE`;
+  await sql`DROP TABLE IF EXISTS offline_sync_changes CASCADE`;
+  await sql`DROP TABLE IF EXISTS offline_sync_state CASCADE`;
+  await sql`DROP INDEX IF EXISTS content_asset_blobs_storage_format_idx`;
+  await sql`ALTER TABLE content_asset_blobs
+    DROP CONSTRAINT IF EXISTS content_asset_blobs_stored_checksum_check,
+    DROP CONSTRAINT IF EXISTS content_asset_blobs_stored_size_check,
+    DROP CONSTRAINT IF EXISTS content_asset_blobs_original_media_type_check,
+    DROP COLUMN IF EXISTS storage_format,
+    DROP COLUMN IF EXISTS stored_checksum_sha256,
+    DROP COLUMN IF EXISTS stored_byte_size,
+    DROP COLUMN IF EXISTS original_media_type`;
+  await sql`DELETE FROM schema_migrations WHERE id IN (
+    '0065_offline_sync', '0066_image_storage_representations',
+    '0067_attachment_upload_sessions', '0068_offline_operation_receipts',
+    '0069_attachment_upload_wire_identity'
+  )`;
+}
+
 // The disposable destination is built from the current schema. Historical
 // restore fixtures must remove the later HQ suffix before asserting an exact
 // pre-HQ migration set; otherwise a 0019/0025 target is really a mixed schema.
 async function removeHqSchema(sql) {
+  await removeOfflineSchema(sql);
+  await sql`DROP TABLE IF EXISTS product_activity_events,product_workflows,verified_backup_receipts,scratch_conversions,native_source_provenance,agent_prompt_history`;
+  await sql`ALTER TABLE movement_review_sources DROP COLUMN IF EXISTS native_source_item_id`;
+  await sql`DELETE FROM schema_migrations WHERE id IN ('0059_workflow_prompt_catalog','0060_native_source_provenance','0061_scratch_conversion_undo','0062_product_workflows','0063_workflow_prompt_extensions','0064_m17_live_scope_compatibility')`;
   await sql`DROP TABLE IF EXISTS note_relation_resolutions`;
   await sql`DELETE FROM schema_migrations WHERE id = '0058_note_relation_resolutions'`;
   await sql`DROP TABLE IF EXISTS agent_prompts`;

@@ -20,7 +20,7 @@ test("owner-export image keeps the web image default and packages the bounded CL
   const dockerfile = await readFile(join(repositoryRoot, "Dockerfile"), "utf8");
   const ownerTarget = dockerfile
     .split(/FROM .* AS owner-export\r?\n/)[1]
-    .split(/FROM .* AS runtime\r?\n/)[0];
+    .split(/\r?\nFROM /)[0];
 
   assert.match(dockerfile, /FROM node:22-bookworm-slim@[^\n]+ AS dependencies/);
   assert.match(dockerfile, /FROM dependencies AS build/);

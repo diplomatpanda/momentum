@@ -1,8 +1,8 @@
-import { VaultLibrary } from "../../../components/vault-library";
+import { permanentRedirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Momentum · Obsidian originals" };
+export const metadata = { title: "Momentum · Library" };
 
 export default function VaultLibraryPage() {
-  return <VaultLibrary />;
+  permanentRedirect("/library");
 }

@@ -71,7 +71,9 @@ test("recaps recorded work and remembers muted companion language", async ({
 
     await page.reload();
     await expect(greeting).toBeVisible();
-    await expect(resume.getByText("Compare the samples.")).toBeVisible();
+    await expect(
+      resume.getByText("Compare the samples.", { exact: true }),
+    ).toBeVisible();
     await expect(resume.getByText("Saved a checkpoint.")).toBeVisible();
     await expect(
       resume.getByRole("link", { name: quest.title }),
@@ -96,7 +98,7 @@ test("recaps recorded work and remembers muted companion language", async ({
     await expect(unmute).toBeVisible();
     await expect(greeting).toHaveCount(0);
     await expect(
-      resume.getByText("Keep the recorded measurements."),
+      resume.getByText("Keep the recorded measurements.", { exact: true }),
     ).toBeVisible();
     const archived = await request.patch(`/api/library/${source.id}`, {
       data: { version: source.version, status: "archived" },

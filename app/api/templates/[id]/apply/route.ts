@@ -16,6 +16,7 @@ export async function POST(
   if (denied) return denied;
   const { id } = await context.params;
   const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (
     !isItemId(id) ||
     !payload ||

@@ -21,6 +21,37 @@ test.describe("M27 mutation HTTP seams", () => {
     expect(parsed).toBeNull();
   });
 
+  test("bounds declared and streamed JSON at the byte limit", async () => {
+    const source = "http://momentum.test/api/projects";
+    const body = '{"title":"é"}';
+    const bytes = new TextEncoder().encode(body);
+    const split = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 5));
+        controller.enqueue(bytes.slice(5));
+        controller.close();
+      },
+    });
+    const chunked = new Request(source, {
+      method: "POST",
+      body: split,
+      duplex: "half",
+    } as RequestInit);
+    expect((await readJsonBody(chunked, bytes.length - 1)).status).toBe(413);
+    expect(
+      await readJsonBody(
+        new Request(source, { method: "POST", body }),
+        bytes.length,
+      ),
+    ).toEqual({ title: "é" });
+    const declared = new Request(source, {
+      method: "POST",
+      headers: { "content-length": "999" },
+      body: "{}",
+    });
+    expect((await readJsonBody(declared, 10)).status).toBe(413);
+  });
+
   test("shares success, conflict, and not-found response envelopes", async () => {
     const success = mutationEntityResponse({
       key: "project",

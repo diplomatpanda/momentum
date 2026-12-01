@@ -71,6 +71,7 @@ export type StoredOfflineSnapshot = OfflineSnapshotPayload & {
   localRevision: number;
   /** Set after a failed online validation while retaining the last good body. */
   lastRefreshFailedAt?: number;
+  knownSourceVersion?: number;
 };
 
 export function isOfflineSnapshotKind(
@@ -168,6 +169,8 @@ export function isStoredOfflineSnapshot(
   if (!isOfflineSnapshotPayload(value)) return false;
   const snapshot = value as StoredOfflineSnapshot;
   return (
+    (snapshot.knownSourceVersion === undefined ||
+      isVersion(snapshot.knownSourceVersion)) &&
     Number.isFinite(snapshot.capturedAt) &&
     Number.isFinite(snapshot.localRevision) &&
     (snapshot.lastRefreshFailedAt === undefined ||

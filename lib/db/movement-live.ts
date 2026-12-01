@@ -32,6 +32,8 @@ import {
 } from "./people-agent-context";
 import { requireRunQueueSlot } from "./run-admission";
 import { readRunOutput } from "./run-output";
+import { getWorkflowPrompt } from "./prompts";
+import { workflowPromptKeyForRun } from "../prompt-template";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 const capabilities = ["read_library", "write_draft"] as const;
@@ -66,7 +68,16 @@ type LiveScope = {
     destination: "opencode";
     target: ReviewedMovementTarget | null;
   };
+  workflowPrompt?: {
+    key: string;
+    body: string;
+    version: number;
+    source: "owner" | "companion";
+    companionId?: string | null;
+  };
   revisionNote?: string;
+  outputDetail?: "brief" | "detailed";
+  dateRange?: { from: string | null; to: string | null };
 };
 
 type ReviewItemBinding = {
@@ -316,6 +327,17 @@ async function preflightTx(
     ? await tx`SELECT capability_id FROM agent_grants
     WHERE agent_id=${agent.id} AND enabled`
     : [];
+  const workflowPrompt = agent
+    ? await getWorkflowPrompt(
+        workflowPromptKeyForRun({
+          kind: MOVEMENT_KINDS[mode],
+          followUp: Boolean(previousReviewContext),
+          review: Boolean(review),
+        }),
+        String(agent.id),
+        tx,
+      )
+    : null;
   const granted = new Set(grants.map(({ capability_id }) => capability_id));
   const liveCapabilities: (
     (typeof capabilities)[number] | "read_people" | "web_research"
@@ -438,6 +460,13 @@ async function preflightTx(
         version: runner?.version ?? null,
       },
       capabilities: liveCapabilities,
+      workflowPrompt: workflowPrompt
+        ? {
+            key: workflowPrompt.key,
+            version: workflowPrompt.version,
+            body: workflowPrompt.body,
+          }
+        : null,
       ...(peopleRead.context ? { peopleContext: peopleRead.context } : {}),
     }),
   );
@@ -456,6 +485,9 @@ async function preflightTx(
             ].join("\n")
           : null,
         readerPreview ? reviewReaderPreviewNotes(readerPreview) : null,
+        input.dateRange
+          ? `Requested date range: ${input.dateRange.from ?? "start"} through ${input.dateRange.to ?? "today"}.`
+          : null,
       ]
         .filter((value): value is string => Boolean(value))
         .join("\n\n") || null,
@@ -471,11 +503,15 @@ async function preflightTx(
       target,
     },
     ...(input.revisionNote ? { revisionNote: input.revisionNote } : {}),
+    ...(input.outputDetail ? { outputDetail: input.outputDetail } : {}),
+    ...(input.dateRange ? { dateRange: input.dateRange } : {}),
+    ...(workflowPrompt ? { workflowPrompt } : {}),
   };
   const preflight = {
     fingerprint,
     requestId: input.requestId,
     question: input.question,
+    ...(input.dateRange ? { dateRange: input.dateRange } : {}),
     destination: {
       id: "opencode" as const,
       name: external ? "OpenCode Go" : "OpenCode",

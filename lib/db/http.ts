@@ -35,8 +35,17 @@ export function rejectCrossOriginWrite(request: Request) {
 type MutationDomain = "library" | "workspace";
 
 /** Read a JSON request body without allowing parser failures to escape a route. */
-export function readJsonBody(request: Request) {
-  return request.json().catch(() => null);
+export async function readJsonBody(request: Request, maxBytes = 1024 * 1024) {
+  const { payload, tooLarge } = await readBoundedJson(request, maxBytes);
+  if (tooLarge)
+    return Response.json(
+      { error: "Request body exceeds the supported size." },
+      { status: 413 },
+    );
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return null;
+  // Route-specific validators narrow the same JSON value that Request.json() returns.
+  return payload as Awaited<ReturnType<Request["json"]>>;
 }
 
 type BodyResult = { payload: unknown; tooLarge: boolean };

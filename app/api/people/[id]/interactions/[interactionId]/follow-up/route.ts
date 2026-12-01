@@ -77,6 +77,7 @@ export async function PATCH(
       action: payload.action,
       until: payload.until,
       followUpOn: payload.followUpOn,
+      resultingInteraction: payload.resultingInteraction,
     });
     if (!result)
       return noStore(

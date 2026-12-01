@@ -14,6 +14,9 @@ function formatDate(value: string) {
 function laneHref(data: RunHistoryResult, lane: "review" | "history") {
   const params = new URLSearchParams();
   params.set("lane", lane);
+  if (data.filters.query) params.set("q", data.filters.query);
+  if (data.filters.from) params.set("from", data.filters.from);
+  if (data.filters.to) params.set("to", data.filters.to);
   if (data.filters.agentId) params.set("agentId", data.filters.agentId);
   if (data.filters.harnessId) params.set("harnessId", data.filters.harnessId);
   if (data.filters.status && lane === "history")
@@ -75,6 +78,18 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
         </summary>
         <form className="runs-filters" method="get">
           <input type="hidden" name="lane" value={data.lane} />
+          <label>
+            Title or goal
+            <input type="search" name="q" defaultValue={data.filters.query} />
+          </label>
+          <label>
+            From (UTC)
+            <input type="date" name="from" defaultValue={data.filters.from} />
+          </label>
+          <label>
+            Through (UTC)
+            <input type="date" name="to" defaultValue={data.filters.to} />
+          </label>
           <label>
             Companion
             <select name="agentId" defaultValue={data.filters.agentId ?? ""}>
@@ -182,9 +197,14 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
           </span>
         </div>
       ) : (
-        <RunRecords records={data.records} lane={data.lane} />
+        <RunRecords
+          observedAt={data.observedAt}
+          records={data.records}
+          lane={data.lane}
+          returnQuery={pageHref(data, data.page).split("?")[1]}
+        />
       )}
-      {data.page * data.pageSize < data.total && (
+      {data.hasOlder && (
         <Link
           className="secondary-button runs-next"
           href={pageHref(data, data.page + 1)}
@@ -199,7 +219,11 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
 function RunRecords({
   records,
   lane,
+  returnQuery,
+  observedAt,
 }: {
+  observedAt: number;
+  returnQuery: string;
   records: RunHistoryRecord[];
   lane: RunHistoryResult["lane"];
 }) {
@@ -211,53 +235,95 @@ function RunRecords({
       </div>
     );
   }
+  const groups = Map.groupBy(records, (run) => run.rootId);
+  const row = (run: RunHistoryRecord) => (
+    <>
+      <div className="runs-record-main">
+        <span className="eyebrow">
+          {run.runKind === "quest"
+            ? "Quest run"
+            : run.runKind === "library_enrichment"
+              ? "Library enrichment"
+              : "Movement guide"}
+        </span>
+        <h2>
+          <Link href={run.targetHref}>{run.targetTitle}</Link>
+        </h2>
+        <p>{run.goal}</p>
+        <div className="runs-record-meta">
+          <span>{run.agentName}</span>
+          <span>
+            {run.harnessName}
+            {run.model ? ` · ${run.model}` : ""}
+          </span>
+          {run.finishedAt && run.startedAt && (
+            <span>
+              Execution{" "}
+              {Math.max(
+                0,
+                Math.round(
+                  (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) /
+                    1000,
+                ),
+              )}
+              s
+            </span>
+          )}
+          {run.finishedAt && run.reviewState === "pending" && (
+            <span>
+              Waiting for review{" "}
+              {Math.max(
+                0,
+                Math.floor((observedAt - Date.parse(run.finishedAt)) / 60000),
+              )}{" "}
+              min
+            </span>
+          )}
+          <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
+        </div>
+      </div>
+      <div className="runs-record-state">
+        <span
+          className={`status-pill status-${run.status === "failed" || run.status === "blocked" ? "red" : run.reviewState === "accepted" ? "green" : "purple"}`}
+        >
+          {runStatusLabel(run.status, run.reviewState)}
+        </span>
+        <Link
+          className="secondary-button"
+          href={`/runs/${run.id}?list=${encodeURIComponent(returnQuery)}`}
+        >
+          {lane === "review"
+            ? "Review result"
+            : run.status === "failed" || run.status === "blocked"
+              ? "View failure"
+              : "Open run"}
+        </Link>
+        {run.previousRunId && (
+          <Link
+            className="runs-revision"
+            href={`/runs/${run.previousRunId}?list=${encodeURIComponent(returnQuery)}`}
+          >
+            Previous attempt
+          </Link>
+        )}
+      </div>
+    </>
+  );
   return (
     <ul className="runs-record-list" aria-label="Runs">
-      {records.map((run) => (
-        <li className="runs-record" key={run.id}>
-          <div className="runs-record-main">
-            <span className="eyebrow">
-              {run.runKind === "quest"
-                ? "Quest run"
-                : run.runKind === "library_enrichment"
-                  ? "Library enrichment"
-                  : "Movement guide"}
-            </span>
-            <h2>
-              <Link href={run.targetHref}>{run.targetTitle}</Link>
-            </h2>
-            <p>{run.goal}</p>
-            <div className="runs-record-meta">
-              <span>{run.agentName}</span>
-              <span>
-                {run.harnessName}
-                {run.model ? ` · ${run.model}` : ""}
-              </span>
-              <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
-            </div>
-          </div>
-          <div className="runs-record-state">
-            <span
-              className={`status-pill status-${run.status === "failed" || run.status === "blocked" ? "red" : run.reviewState === "accepted" ? "green" : "purple"}`}
-            >
-              {runStatusLabel(run.status, run.reviewState)}
-            </span>
-            <Link className="secondary-button" href={`/runs/${run.id}`}>
-              {lane === "review"
-                ? "Review result"
-                : run.status === "failed" || run.status === "blocked"
-                  ? "View failure"
-                  : "Open run"}
-            </Link>
-            {run.previousRunId && (
-              <Link
-                className="runs-revision"
-                href={`/runs/${run.previousRunId}`}
-              >
-                Previous attempt
-              </Link>
-            )}
-          </div>
+      {[...groups].map(([id, members]) => (
+        <li className="runs-record" key={id}>
+          {row(members[0])}
+          {members.length > 1 && (
+            <details>
+              <summary>Earlier attempts ({members.length - 1})</summary>
+              <ul>
+                {members.slice(1).map((run) => (
+                  <li key={run.id}>{row(run)}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </li>
       ))}
     </ul>

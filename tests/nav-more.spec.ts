@@ -24,23 +24,23 @@ test.describe("production More navigation", () => {
     const runs = panel.getByRole("link", { name: /Runs/ });
     await expect(runs).toHaveAttribute("href", "/runs");
     await expect(runs).toContainText("2");
-    await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
-    const desktop = (page.viewportSize()?.width ?? 0) >= 1100;
-    const workshop = panel.getByRole("button", { name: "Workshop" });
-    const offline = panel.getByRole("link", { name: "Offline work" });
-    if (desktop) {
-      await expect(workshop).toBeVisible();
-      await expect(offline).toHaveAttribute("href", "/offline");
-    } else {
-      await expect(workshop).toHaveCount(0);
-      await expect(offline).toHaveCount(0);
-    }
-
-    await panel.getByRole("button", { name: "Search" }).click();
-    await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Search", exact: true }),
+    ).toBeVisible();
+    const workshop = panel.getByRole("button", {
+      name: "Workshop",
+      exact: true,
+    });
+    await expect(workshop).toBeVisible();
+    await expect(
+      panel.getByRole("link", { name: "Sync & storage" }),
+    ).toHaveAttribute("href", "/offline?view=device");
+    await panel.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Search", exact: true }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    if (!desktop) return;
     await more.click();
     await workshop.click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -58,7 +58,7 @@ test.describe("production More navigation", () => {
     await expect(page.locator(".more-panel:visible")).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
-      page.locator('.more-panel:visible a[href="/movement/review"]'),
+      page.locator(".more-panel:visible").getByRole("searchbox"),
     ).toBeFocused();
 
     await page.keyboard.press("Escape");
@@ -95,7 +95,9 @@ test.describe("production More navigation", () => {
     ).toHaveAttribute("aria-current", "page");
   });
 
-  test("keeps Review, Search, and Crew in mobile More", async ({ page }) => {
+  test("keeps full More destinations reachable in mobile navigation", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/");
     await page.getByRole("button", { name: "More", exact: true }).click();
@@ -103,17 +105,19 @@ test.describe("production More navigation", () => {
     await expect(
       panel.getByRole("link", { name: /Review queue/ }),
     ).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Search", exact: true }),
+    ).toBeVisible();
     await expect(panel.getByRole("link", { name: "Crew" })).toBeVisible();
     await expect(
       panel.getByRole("link", { name: /^(Tasks|Quests|Projects)$/ }),
     ).toHaveCount(0);
-    await expect(panel.getByRole("button", { name: "Workshop" })).toHaveCount(
-      0,
-    );
-    await expect(panel.getByRole("link", { name: "Offline work" })).toHaveCount(
-      0,
-    );
+    await expect(
+      panel.getByRole("button", { name: "Workshop", exact: true }),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("link", { name: "Sync & storage", exact: true }),
+    ).toHaveAttribute("href", "/offline?view=device");
     const tasks = page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Tasks", exact: true });
@@ -129,9 +133,9 @@ test.describe("production More navigation", () => {
     await more.click();
     await page
       .locator(".more-panel:visible")
-      .getByRole("button", { name: "Search" })
+      .getByRole("button", { name: "Search", exact: true })
       .click();
-    const dialog = page.getByRole("dialog", { name: "Search" });
+    const dialog = page.getByRole("dialog", { name: "Search", exact: true });
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Close dialog" }).click();
     await expect(more).toBeFocused();

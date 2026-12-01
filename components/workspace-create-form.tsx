@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Project, ProjectArea, QuestGroup } from "../lib/workspace";
 import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
@@ -67,7 +67,18 @@ export function WorkspaceCreateForm({
 }) {
   const fixedParent = scope?.parent ?? taskParent;
   const [kind, setKind] = useState<Kind>(scope?.kind ?? "task");
-  const [parentQuery, setParentQuery] = useState("");
+  const [drafts, setDrafts] = useState<
+    Record<Kind, { title: string; notes: string }>
+  >({
+    area: { title: "", notes: "" },
+    project: { title: "", notes: "" },
+    quest: { title: "", notes: "" },
+    task: { title: "", notes: "" },
+  });
+  // Keep the visible value and the selected record together. A single
+  // combobox is easier to operate than the old search + select pair, and its
+  // path makes duplicate project/quest names distinguishable.
+  const [parentInput, setParentInput] = useState("");
   const allProjects = new Map(
     choices.projects.map((project) => [project.id, project]),
   );
@@ -125,14 +136,25 @@ export function WorkspaceCreateForm({
     .flatMap(({ entries }) => entries)
     .find((entry) => parentKey(entry) === selectedKey);
   const parentUnavailable = Boolean(selectedKey && !parent);
-  const normalizedQuery = parentQuery.trim().toLocaleLowerCase();
-  const parentMatches = (entry: WorkspaceParent) =>
-    entry.title.toLocaleLowerCase().includes(normalizedQuery);
-  const hasMatches = parentGroups.some(({ entries }) =>
-    entries.some(parentMatches),
-  );
+  const normalizedInput = parentInput.trim().toLocaleLowerCase();
   const type = types[kind];
   const isNamed = kind === "area" || kind === "project";
+  const draft = drafts[kind];
+  const updateDraft = (fieldName: "title" | "notes", value: string) =>
+    setDrafts((current) => ({
+      ...current,
+      [kind]: { ...current[kind], [fieldName]: value },
+    }));
+  const recoverDraft = useCallback(
+    (values: FormData) => {
+      const title = String(values.get("title") ?? "");
+      const notes = String(values.get("notes") ?? "");
+      const parentValue = String(values.get("parent") ?? "");
+      setDrafts((current) => ({ ...current, [kind]: { title, notes } }));
+      if (parentValue) setParentInput(parentValue);
+    },
+    [kind],
+  );
 
   return (
     <WorkspaceForm
@@ -140,6 +162,8 @@ export function WorkspaceCreateForm({
       opener={opener}
       onClose={onClose}
       repeatable
+      pendingIntentKey={`workspace-${kind}`}
+      onRecovered={recoverDraft}
       initialFocus={fixedParent ? 'input[name="title"]' : 'select[name="type"]'}
       submitLabel={`Create ${type.toLowerCase()}`}
       submitDisabled={parentUnavailable}
@@ -195,7 +219,11 @@ export function WorkspaceCreateForm({
             break;
           }
         }
-        setParentQuery("");
+        setParentInput("");
+        setDrafts((current) => ({
+          ...current,
+          [kind]: { title: "", notes: "" },
+        }));
         onCreated({ kind, title, parent, href });
         return {
           message: `Created “${title}”.`,
@@ -218,7 +246,7 @@ export function WorkspaceCreateForm({
             onChange={(event) => {
               const next = event.target.value as Kind;
               setKind(next);
-              setParentQuery("");
+              setParentInput("");
               setSelection(
                 next === "task" || next === "quest" ? defaultParent : "",
               );
@@ -238,62 +266,73 @@ export function WorkspaceCreateForm({
           name="title"
           required
           maxLength={kind === "task" ? undefined : 200}
+          value={draft.title}
+          onChange={(event) => updateDraft("title", event.currentTarget.value)}
         />
       </label>
       {!fixedParent && kind !== "area" && (
         <>
           <label>
-            Find a parent
-            <input
-              type="search"
-              value={parentQuery}
-              onChange={(event) => setParentQuery(event.target.value)}
-            />
-          </label>
-          <label>
             {kind === "task"
-              ? "Parent project or quest"
+              ? "Find or select a parent project or quest"
               : kind === "project"
-                ? "Parent area or project"
-                : "Parent project"}
-            <select
+                ? "Find or select a parent area or project"
+                : "Find or select a parent project"}
+            <input
               name="parent"
-              value={selection}
-              onChange={(event) => setSelection(event.target.value)}
-            >
-              <option value="">No parent</option>
-              {parentUnavailable && (
-                <option value={selection} disabled>
-                  Parent unavailable
-                </option>
+              type="search"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls="workspace-parent-options"
+              aria-expanded="false"
+              value={parentInput || (parent ? parent.title : "")}
+              placeholder="No parent"
+              list="workspace-parent-options"
+              onChange={(event) => {
+                const value = event.target.value;
+                setParentInput(value);
+                const match = parentGroups
+                  .flatMap(({ entries }) => entries)
+                  .find(
+                    (entry) =>
+                      entry.title.toLocaleLowerCase() ===
+                      value.trim().toLocaleLowerCase(),
+                  );
+                setSelection(match ? parentKey(match) : "");
+              }}
+              onFocus={() => {
+                if (!parentInput && parent) setParentInput(parent.title);
+              }}
+            />
+            <datalist id="workspace-parent-options">
+              {parentGroups.flatMap(({ entries }) =>
+                entries
+                  .filter(
+                    (entry) =>
+                      !normalizedInput ||
+                      entry.title.toLocaleLowerCase().includes(normalizedInput),
+                  )
+                  .map((entry) => (
+                    <option key={parentKey(entry)} value={entry.title} />
+                  )),
               )}
-              {parentGroups.map(({ label, entries }) => {
-                const visible = entries.filter(
-                  (entry) =>
-                    parentKey(entry) === selection || parentMatches(entry),
-                );
-                return visible.length ? (
-                  <optgroup key={label} label={label}>
-                    {visible.map((entry) => (
-                      <option key={parentKey(entry)} value={parentKey(entry)}>
-                        {entry.title}
-                      </option>
-                    ))}
-                  </optgroup>
-                ) : null;
-              })}
-            </select>
+            </datalist>
+            {normalizedInput && !parent && (
+              <span className="form-note">
+                Choose a matching parent or leave this blank.
+              </span>
+            )}
           </label>
-          {normalizedQuery && !hasMatches && (
-            <p role="status" className="form-note">
-              No matching parents.
-            </p>
-          )}
         </>
       )}
       <label>
         {isNamed ? "Description (optional)" : "Notes (optional)"}
-        <textarea name="notes" rows={3} />
+        <textarea
+          name="notes"
+          rows={3}
+          value={draft.notes}
+          onChange={(event) => updateDraft("notes", event.currentTarget.value)}
+        />
       </label>
     </WorkspaceForm>
   );

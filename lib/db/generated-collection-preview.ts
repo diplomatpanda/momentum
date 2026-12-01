@@ -28,6 +28,7 @@ export type GeneratedCandidate = {
   itemVersion: number;
   itemStatus: "active" | "archived";
   ordinal: number;
+  explanation?: string;
 };
 
 export type GeneratedCandidates = {
@@ -224,8 +225,12 @@ export async function buildGeneratedCollectionPreviewInTransaction(
   }));
   const currentSource = await generatedSourceIsCurrent(tx, sourceEvidence);
   const status = currentSource ? "ok" : "missing_canonical_mapping";
-  let candidateRows: Array<{ id: string; version: number; status: string }> =
-    [];
+  let candidateRows: Array<{
+    id: string;
+    version: number;
+    status: string;
+    explanation: string;
+  }> = [];
   if (currentSource) {
     const direction =
       definition.sort[0].direction === "asc" ? tx`ASC` : tx`DESC`;
@@ -246,6 +251,7 @@ export async function buildGeneratedCollectionPreviewInTransaction(
       id: String(row.id),
       version: Number(row.version),
       status: String(row.status),
+      explanation: `Review stage equals “${definition.clauses[0].value}”; priority sorted ${definition.sort[0].direction === "asc" ? "lowest first" : "highest first"}.`,
     }));
   }
   const candidates: GeneratedCandidates = {
@@ -257,6 +263,7 @@ export async function buildGeneratedCollectionPreviewInTransaction(
       itemVersion: row.version,
       itemStatus: row.status as "active" | "archived",
       ordinal,
+      explanation: row.explanation,
     })),
   };
   const descriptor: GeneratedPreviewDescriptor = {

@@ -1,4 +1,3 @@
-import { VaultOrigins } from "../../../components/vault-origins";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { LibrarySuggestionPanel } from "../../../components/library-suggestion-panel";
@@ -7,6 +6,7 @@ import LibraryItemEditor, {
 } from "../../../components/library-item-editor";
 import { LibraryItemPreview } from "../../../components/library-item-preview";
 import { LibraryMediaGallery } from "../../../components/library-media-gallery";
+import { LibraryAttachmentPicker } from "../../../components/library-attachment-picker";
 import { listContentItemAttachments } from "../../../lib/db/attachments";
 import {
   listGalleryOccurrences,
@@ -30,10 +30,13 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Library item" };
 export default async function LibraryItemPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ passage?: string }>;
 }) {
   const { id } = await params;
+  const passage = (await searchParams)?.passage;
   if (!isItemId(id)) notFound();
   let item;
   try {
@@ -66,17 +69,34 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  const [destinations, projects, preview, attachments, forward, backlinks] =
-    await Promise.all([
-      getLibraryDestinations(id).catch(() => null),
-      getLibraryProjectOptions().catch(() => null),
-      item.noteSubtypes.includes("link")
-        ? getLibraryPreview(id).catch(() => null)
-        : Promise.resolve(null),
-      listContentItemAttachments(id).catch(() => []),
-      listForwardNoteRelations(id).catch(() => []),
-      listBacklinkNoteRelations(id).catch(() => []),
-    ]);
+  const [
+    destinations,
+    projects,
+    preview,
+    attachmentResult,
+    forwardResult,
+    backlinkResult,
+  ] = await Promise.all([
+    getLibraryDestinations(id).catch(() => null),
+    getLibraryProjectOptions().catch(() => null),
+    item.noteSubtypes.includes("link")
+      ? getLibraryPreview(id).catch(() => null)
+      : Promise.resolve(null),
+    listContentItemAttachments(id)
+      .then((items) => ({ items, failed: false }))
+      .catch(() => ({ items: [], failed: true })),
+    listForwardNoteRelations(id)
+      .then((items) => ({ items, failed: false }))
+      .catch(() => ({ items: [], failed: true })),
+    listBacklinkNoteRelations(id)
+      .then((items) => ({ items, failed: false }))
+      .catch(() => ({ items: [], failed: true })),
+  ]);
+  const attachments = attachmentResult.items;
+  const attachmentReadError = attachmentResult.failed;
+  const forward = forwardResult.items;
+  const backlinks = backlinkResult.items;
+  const relationReadError = forwardResult.failed || backlinkResult.failed;
   let occurrences: GalleryOccurrenceView[] = [];
   let occurrenceReadError = false;
   try {
@@ -86,6 +106,12 @@ export default async function LibraryItemPage({
   }
   return (
     <>
+      {passage && (
+        <section className="workspace-panel" id="checkpoint-passage">
+          <h2>Linked checkpoint passage</h2>
+          <blockquote>{passage}</blockquote>
+        </section>
+      )}
       <LibraryReviewEntry
         itemId={id}
         review={item.kind === "Review"}
@@ -105,7 +131,6 @@ export default async function LibraryItemPage({
           editable={item.status === "active"}
         />
       )}
-      <VaultOrigins id={id} kind="note" />
       <LibraryMediaGallery
         key={id}
         itemId={id}
@@ -147,12 +172,26 @@ export default async function LibraryItemPage({
               }
             : null,
         }))}
+        attachmentReadError={attachmentReadError}
         occurrenceReadError={occurrenceReadError}
       />
+      {item.status === "active" && (
+        <LibraryAttachmentPicker
+          itemId={id}
+          nextPosition={Math.max(
+            0,
+            ...attachments.map((attachment) => attachment.position + 1),
+          )}
+        />
+      )}
       {item.status === "active" && item.kind !== "Review" && (
         <LibrarySuggestionPanel itemId={id} />
       )}
-      <LibraryNoteGraph forward={forward} backlinks={backlinks} />
+      <LibraryNoteGraph
+        forward={forward}
+        backlinks={backlinks}
+        readError={relationReadError}
+      />
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../../lib/db/http";
 import { commandSimulation } from "../../../../../lib/db/runs";
 import {
   isItemId,
@@ -20,7 +21,9 @@ export async function POST(
   if (!isItemId(id))
     return Response.json({ error: "Simulation not found." }, { status: 404 });
   try {
-    const input = readRunCommand(await request.json().catch(() => null));
+    const json = await readJsonBody(request);
+    if (json instanceof Response) return json;
+    const input = readRunCommand(json);
     const kind = await getRunKind(id);
     if (kind === "assistant_guide") {
       const run = await commandAssistantRun(id, input);

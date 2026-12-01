@@ -33,7 +33,7 @@ import {
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { QuestGroupForm, QuestGroupList } from "./quest-groups";
-import { requestId } from "./camp";
+import { requestId, useCamp } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 import { WeeklyAddButton } from "./weekly-add-button";
@@ -46,6 +46,11 @@ import {
   type WorkspaceView,
 } from "./workspace-layout";
 import { tasksWorkspaceTitleId } from "../lib/task-workspace-nav";
+import {
+  projectHref,
+  questGroupHref,
+  workspaceLabels,
+} from "../lib/workspace-destinations";
 
 type OpenForm = {
   kind: "project" | "task";
@@ -53,6 +58,22 @@ type OpenForm = {
 };
 type SourceItem = SourceQuestItem;
 type SourceIssue = "archived" | "missing" | "unavailable";
+
+function projectPickerLabel(project: Project, projects: Project[]) {
+  const byId = new Map(projects.map((item) => [item.id, item]));
+  const names = [project.name];
+  const seen = new Set([project.id]);
+  let parentId = project.parentProjectId;
+  while (parentId && !seen.has(parentId)) {
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    names.unshift(parent.name);
+    seen.add(parentId);
+    parentId = parent.parentProjectId;
+  }
+  if (project.areaName) names.unshift(project.areaName);
+  return names.join(" / ");
+}
 
 const eventDate = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -75,12 +96,16 @@ export function TasksWorkspace({
   initialNewProject,
   initialSourceItem,
   initialSourceIssue,
+  initialTaskSearch,
+  initialProjectFilter,
 }: {
   workspace: Workspace;
   groups: QuestGroup[] | null;
   initialNewProject: boolean;
   initialSourceItem?: SourceItem;
   initialSourceIssue?: SourceIssue | null;
+  initialTaskSearch?: string;
+  initialProjectFilter?: string;
 }) {
   const router = useRouter();
   const [planningVisited, setPlanningVisited] = useState(false);
@@ -120,6 +145,9 @@ export function TasksWorkspace({
     );
   }, [setForm]);
   const [selected, setSelected] = useState("");
+  const [projectFilterInput, setProjectFilterInput] = useState(
+    initialProjectFilter ?? "",
+  );
   const active = workspace.projects.filter(
     (project) => project.state !== "archived",
   );
@@ -163,9 +191,11 @@ export function TasksWorkspace({
   const treeTasks = availableTasks.filter((task) =>
     matchesProject(taskTreeProject(task)),
   );
-  const archivedTasks = (workspace.archivedTasks ?? []).filter((task) =>
-    matchesProject(taskTreeProject(task)),
-  );
+  const archivedTasks = workspace.archivedTasks
+    ? workspace.archivedTasks.filter((task) =>
+        matchesProject(taskTreeProject(task)),
+      )
+    : undefined;
   const selectedProject = active.find((project) => project.id === selected);
   const areas = workspace.areas ?? [];
   return (
@@ -206,20 +236,60 @@ export function TasksWorkspace({
           )
             setSelected("");
         }}
+        initialSearchQuery={initialTaskSearch}
+        originProjectFilter={projectFilterInput}
+        onOrigin={(searchQuery) => {
+          const params = new URLSearchParams();
+          if (searchQuery.trim()) params.set("taskQuery", searchQuery.trim());
+          if (projectFilterInput.trim())
+            params.set("project", projectFilterInput.trim());
+          const path = params.size ? "/tasks?" + params : "/tasks";
+          window.sessionStorage.setItem("momentum:task-origin-url", path);
+        }}
         controls={
-          <select
-            aria-label="Project filter"
-            value={selected}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            <option value="">All projects</option>
-            <option value="standalone">No project</option>
-            {active.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
+          <label className="task-project-picker">
+            <span className="sr-only">Project filter</span>
+            <input
+              type="search"
+              aria-label="Project filter"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls="task-project-filter-options"
+              aria-expanded="false"
+              list="task-project-filter-options"
+              placeholder="All projects"
+              value={projectFilterInput}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setProjectFilterInput(value);
+                const normalized = value.trim().toLocaleLowerCase();
+                if (!normalized || normalized === "all projects") {
+                  setSelected("");
+                  return;
+                }
+                if (normalized === "no project") {
+                  setSelected("standalone");
+                  return;
+                }
+                const match = active.find(
+                  (project) =>
+                    projectPickerLabel(project, active).toLocaleLowerCase() ===
+                    normalized,
+                );
+                setSelected(match?.id ?? "");
+              }}
+            />
+            <datalist id="task-project-filter-options">
+              <option value="All projects" />
+              <option value="No project" />
+              {active.map((project) => (
+                <option
+                  key={project.id}
+                  value={projectPickerLabel(project, active)}
+                />
+              ))}
+            </datalist>
+          </label>
         }
       />
       <details
@@ -255,6 +325,7 @@ export function TasksWorkspace({
           opener={form.opener}
           submitLabel="Create project"
           repeatable
+          pendingIntentKey="workspace-project"
           onSingleCreated={({ href }) => href && router.push(href)}
           onSubmit={async (values, requestId) => {
             const { project } = await workspaceWrite("/api/projects", "POST", {
@@ -332,6 +403,7 @@ function QuestViews({
   milestones?: Milestone[];
 }) {
   const [view, setView] = useState<WorkspaceView>("board");
+  const [readyOnly, setReadyOnly] = useState(false);
   const milestoneTitleCounts = titleCounts(
     milestones.length
       ? milestones
@@ -352,14 +424,22 @@ function QuestViews({
     </>
   );
 
-  const content = !quests.length ? (
+  const visibleQuests = readyOnly
+    ? quests.filter(
+        (quest) =>
+          (quest.status === "ready" || quest.status === "in_progress") &&
+          !quest.blockedReason &&
+          !quest.prerequisiteBlocked,
+      )
+    : quests;
+  const content = !visibleQuests.length ? (
     <div className="workspace-empty">
       <h2>No tasks yet</h2>
       <p>Create a task when you’re ready.</p>
     </div>
   ) : view === "list" ? (
     <ul className="workspace-list">
-      {quests.map((quest) => (
+      {visibleQuests.map((quest) => (
         <li key={quest.id}>
           <QuestCard
             quest={quest}
@@ -375,7 +455,7 @@ function QuestViews({
       lanes={QUEST_STATUSES.map((id) => ({
         id,
         label: workspaceLabel(id),
-        items: quests.filter((quest) => quest.status === id),
+        items: visibleQuests.filter((quest) => quest.status === id),
       }))}
       renderCard={(quest) => (
         <QuestCard
@@ -389,7 +469,17 @@ function QuestViews({
 
   return (
     <>
-      <div className="workspace-toolbar">{controls}</div>
+      <div className="workspace-toolbar">
+        {controls}
+        <label className="workspace-inline-toggle">
+          <input
+            type="checkbox"
+            checked={readyOnly}
+            onChange={(event) => setReadyOnly(event.currentTarget.checked)}
+          />
+          Ready to start
+        </label>
+      </div>
       {content}
     </>
   );
@@ -540,30 +630,55 @@ function QuestForm({
   quest,
   defaultProjectId,
   projects,
+  projectQuests,
   opener,
   onClose,
 }: {
   quest?: Quest;
   defaultProjectId?: string;
   projects: Project[];
+  projectQuests: Quest[];
   opener: HTMLElement | null;
   onClose: () => void;
 }) {
   const router = useRouter();
   const [initial] = useState(quest);
+  const [conflictTask, setConflictTask] = useState<Quest | null>(null);
+  const [projectId, setProjectId] = useState(
+    quest?.projectId ?? defaultProjectId ?? "",
+  );
+  const [parentQuestId, setParentQuestId] = useState(
+    quest?.parentQuestId ?? "",
+  );
+  const parentChoices = projectQuests.filter(
+    (candidate) =>
+      candidate.id !== quest?.id && candidate.projectId === (projectId || null),
+  );
+  const initialParent = projectQuests.find(
+    (candidate) => candidate.id === quest?.parentQuestId,
+  );
+  const selectedParent = parentChoices.find(
+    (candidate) => candidate.id === parentQuestId,
+  );
   return (
     <WorkspaceForm
       title={quest ? "Edit task" : "New task"}
       opener={opener}
       onClose={onClose}
+      onConflict={(failure) => {
+        const task = (failure.body as { task?: Quest } | null)?.task;
+        if (task) setConflictTask(task);
+      }}
       submitLabel={quest ? "Save task" : "Create task"}
       repeatable={!quest}
+      pendingIntentKey={!quest ? "workspace-task" : undefined}
       onSingleCreated={({ href }) => href && router.push(href)}
       onSubmit={async (values, requestId) => {
         const estimate = field(values, "estimateMinutes");
         const fields = {
           title: field(values, "title"),
           projectId: field(values, "projectId") || null,
+          parentQuestId: field(values, "parentQuestId") || null,
           notes: field(values, "notes"),
           estimateMinutes: estimate ? Number(estimate) : null,
           blockedReason: field(values, "blockedReason").trim() || null,
@@ -591,6 +706,34 @@ function QuestForm({
         }
       }}
     >
+      {conflictTask && initial && (
+        <section className="workspace-notice" role="alert">
+          <strong>This task changed in another tab.</strong>
+          <dl>
+            {(
+              [
+                "title",
+                "projectId",
+                "parentQuestId",
+                "notes",
+                "status",
+              ] as const
+            ).map((name) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>
+                  {String(initial[name] ?? "None")} →{" "}
+                  {String(conflictTask[name] ?? "None")}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            Review the changed fields, then close and reopen the editor to
+            continue.
+          </p>
+        </section>
+      )}
       <label>
         Title
         <input
@@ -604,7 +747,18 @@ function QuestForm({
         Project
         <select
           name="projectId"
-          defaultValue={initial?.projectId ?? defaultProjectId ?? ""}
+          value={projectId}
+          onChange={(event) => {
+            setProjectId(event.currentTarget.value);
+            if (
+              projectQuests.every(
+                (candidate) =>
+                  candidate.id !== parentQuestId ||
+                  candidate.projectId !== event.currentTarget.value,
+              )
+            )
+              setParentQuestId("");
+          }}
         >
           <option value="">No project</option>
           {projects
@@ -616,6 +770,29 @@ function QuestForm({
             ))}
         </select>
       </label>
+      {quest && projectId && (
+        <>
+          <label>
+            Parent task
+            <select
+              name="parentQuestId"
+              value={parentQuestId}
+              onChange={(event) => setParentQuestId(event.currentTarget.value)}
+            >
+              <option value="">No parent task</option>
+              {parentChoices.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="workspace-subtitle">
+            Before: {initialParent?.title ?? "No parent"} · After:{" "}
+            {selectedParent?.title ?? "No parent"}
+          </p>
+        </>
+      )}
       {quest && (
         <label>
           Status
@@ -681,9 +858,10 @@ export function ProjectPage({
   const closeProject = useCallback(() => setEdit(null), []);
   const closeQuest = useCallback(() => setQuest(null), []);
   const mutation = useWorkspaceWrite();
+  const { openSearch } = useCamp();
   return (
     <div className="workspace-shell">
-      <Link href="/tasks">All tasks</Link>
+      <Link href="/tasks">{workspaceLabels.tasks}</Link>
       <header className="workspace-heading">
         <div>
           <p className="eyebrow">Project</p>
@@ -730,6 +908,15 @@ export function ProjectPage({
           <button
             type="button"
             className="secondary-button"
+            onClick={() =>
+              openSearch({ projectId: project.id, projectName: project.name })
+            }
+          >
+            Search within this project
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
             disabled={mutation.pending}
             onClick={() =>
               void mutation.save(async () => {
@@ -763,6 +950,31 @@ export function ProjectPage({
         </p>
       </section>
       <ProjectResume view={view} />
+      <section
+        className="workspace-panel project-next-actions"
+        aria-labelledby="project-next-heading"
+      >
+        <h2 id="project-next-heading">Next actions</h2>
+        <div className="workspace-next-grid">
+          {milestones.find((milestone) => !milestone.completedAt) && (
+            <Link
+              href={`#milestone-${milestones.find((milestone) => !milestone.completedAt)!.id}`}
+            >
+              Next milestone:{" "}
+              {milestones.find((milestone) => !milestone.completedAt)!.title}
+            </Link>
+          )}
+          {view.nextQuest && (
+            <Link href={`/tasks/${view.nextQuest.id}`}>
+              Next task: {view.nextQuest.title}
+            </Link>
+          )}
+          {!view.nextQuest &&
+            !milestones.find((milestone) => !milestone.completedAt) && (
+              <span>No unfinished next action.</span>
+            )}
+        </div>
+      </section>
       <nav className="workspace-section-links" aria-label="Project sections">
         <a href="#project-tasks">Tasks</a>
         <a href="#project-quests">Quests</a>
@@ -823,10 +1035,15 @@ export function ProjectPage({
           )}
         </section>
       )}
-      <OfflineSnapshotControls kind="project" id={project.id} />
+      <OfflineSnapshotControls
+        kind="project"
+        id={project.id}
+        sourceVersion={project.version}
+      />
       <MilestonePanel
         project={project}
         milestones={milestones}
+        quests={quests}
         milestoneProgress={view.milestoneProgress}
         completionTrails={view.completionTrails}
       />
@@ -848,7 +1065,11 @@ export function ProjectPage({
             </button>
           )}
         </div>
-        <QuestViews quests={quests} milestones={milestones} />
+        <QuestViews
+          quests={quests}
+          projects={[project]}
+          milestones={milestones}
+        />
       </section>
       <section
         className="workspace-panel"
@@ -908,6 +1129,7 @@ export function ProjectPage({
       {quest && !archived && (
         <QuestForm
           projects={[project]}
+          projectQuests={quests}
           defaultProjectId={project.id}
           opener={quest}
           onClose={closeQuest}
@@ -935,11 +1157,13 @@ function titleCounts(items: Array<{ id: string; title: string }>) {
 function MilestonePanel({
   project,
   milestones,
+  quests,
   milestoneProgress,
   completionTrails,
 }: {
   project: Project;
   milestones: Milestone[];
+  quests: Quest[];
   milestoneProgress: ProjectOverview["milestoneProgress"];
   completionTrails?: ProjectOverview["completionTrails"];
 }) {
@@ -949,12 +1173,19 @@ function MilestonePanel({
     milestone?: Milestone;
     opener: HTMLElement;
   } | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [insertAfterId, setInsertAfterId] = useState("");
+  const [savedMilestoneId, setSavedMilestoneId] = useState<string | null>(null);
   const close = useCallback(() => setEdit(null), []);
   const endpoint = `/api/projects/${project.id}/milestones`;
   const archived = project.state === "archived";
   const current = milestones.find(
     (milestone) => milestone.id === edit?.milestone?.id,
   );
+  useEffect(() => {
+    if (!savedMilestoneId) return;
+    document.getElementById("milestone-" + savedMilestoneId)?.focus();
+  }, [savedMilestoneId, milestones]);
   return (
     <section className="workspace-panel" aria-labelledby="milestones-heading">
       <div className="workspace-heading">
@@ -971,7 +1202,11 @@ function MilestonePanel({
           <button
             className="secondary-button"
             type="button"
-            onClick={(event) => setEdit({ opener: event.currentTarget })}
+            onClick={(event) => {
+              setDraftTitle("");
+              setInsertAfterId(milestones.at(-1)?.id ?? "");
+              setEdit({ opener: event.currentTarget });
+            }}
           >
             Add milestone
           </button>
@@ -982,8 +1217,10 @@ function MilestonePanel({
         {milestones.map((milestone) => (
           <li
             className="workspace-milestone"
+            id={`milestone-${milestone.id}`}
             data-completed={milestone.completedAt ? "true" : undefined}
             key={milestone.id}
+            tabIndex={-1}
           >
             <label>
               <input
@@ -1011,9 +1248,10 @@ function MilestonePanel({
               <button
                 className="secondary-button"
                 type="button"
-                onClick={(event) =>
-                  setEdit({ milestone, opener: event.currentTarget })
-                }
+                onClick={(event) => {
+                  setDraftTitle(milestone.title);
+                  setEdit({ milestone, opener: event.currentTarget });
+                }}
               >
                 Edit<span className="sr-only"> {milestone.title}</span>
               </button>
@@ -1033,6 +1271,20 @@ function MilestonePanel({
           {mutation.error}
         </p>
       )}
+      {savedMilestoneId && (
+        <p className="workspace-notice" role="status">
+          Milestone saved.{" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() =>
+              document.getElementById("milestone-" + savedMilestoneId)?.focus()
+            }
+          >
+            Focus milestone
+          </button>
+        </p>
+      )}
       {edit && (
         <WorkspaceForm
           title={current ? "Edit milestone" : "Add milestone"}
@@ -1047,8 +1299,18 @@ function MilestonePanel({
                 title,
                 version: current.version,
               });
+              setSavedMilestoneId(current.id);
             } else {
-              await workspaceWrite(endpoint, "POST", { title, requestId });
+              const position = insertAfterId
+                ? (milestones.find((item) => item.id === insertAfterId)
+                    ?.position ?? -1) + 1
+                : 0;
+              const result = await workspaceWrite(endpoint, "POST", {
+                title,
+                requestId,
+                position,
+              });
+              setSavedMilestoneId(result.milestone?.id ?? null);
             }
             router.refresh();
             if (!current) {
@@ -1056,11 +1318,47 @@ function MilestonePanel({
             }
           }}
         >
+          <p className="workspace-form-note">
+            Position preview:{" "}
+            {current
+              ? `before ${milestones.find((item) => item.position > current.position)?.title ?? "the end"}`
+              : `after ${milestones.at(-1)?.title ?? "the project start"}`}
+            .
+            {current &&
+              ` ${quests.filter((quest) => quest.milestoneId === current.id).length} linked task${quests.filter((quest) => quest.milestoneId === current.id).length === 1 ? "" : "s"} will keep this milestone.`}
+            {draftTitle.trim() &&
+              milestones.some(
+                (item) =>
+                  item.id !== current?.id &&
+                  item.title.toLocaleLowerCase() ===
+                    draftTitle.trim().toLocaleLowerCase(),
+              ) &&
+              " Another milestone in this project has this title."}
+          </p>
+          {!current && milestones.length > 0 && (
+            <label>
+              Insert after
+              <select
+                value={insertAfterId}
+                onChange={(event) =>
+                  setInsertAfterId(event.currentTarget.value)
+                }
+              >
+                <option value="">Project start</option>
+                {milestones.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             Milestone title
             <input
               name="title"
-              defaultValue={current?.title}
+              value={draftTitle}
+              onChange={(event) => setDraftTitle(event.currentTarget.value)}
               required
               maxLength={200}
             />
@@ -1250,10 +1548,14 @@ export function QuestPage({
   view,
   group,
   prerequisiteChoices,
+  origin = "tasks",
+  returnHref: requestedReturnHref,
   children,
 }: {
   view: QuestView;
   group: { id: string; title: string } | null;
+  origin?: "tasks" | "weekly" | "search";
+  returnHref?: string;
   prerequisiteChoices: Array<
     Pick<Quest, "id" | "title"> & { projectName: string | null }
   >;
@@ -1265,6 +1567,17 @@ export function QuestPage({
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const [edit, setEdit] = useState<HTMLElement | null>(null);
+  const [returnHref, setReturnHref] = useState(
+    requestedReturnHref ?? (origin === "weekly" ? "/weekly" : "/tasks"),
+  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const stored = window.sessionStorage.getItem("momentum:task-origin-url");
+      if (stored?.startsWith("/")) setReturnHref(stored);
+      if (stored) window.sessionStorage.removeItem("momentum:task-origin-url");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const close = useCallback(() => setEdit(null), []);
   const blocked = Boolean(quest.blockedReason || quest.prerequisiteBlocked);
   const markDone = () =>
@@ -1277,10 +1590,16 @@ export function QuestPage({
     });
   return (
     <div className="workspace-shell">
-      <Link href="/tasks">All tasks</Link>
+      <Link href={returnHref}>
+        {returnHref.startsWith("/weekly")
+          ? "Back to weekly"
+          : returnHref.includes("?")
+            ? "Back to task search"
+            : workspaceLabels.tasks}
+      </Link>
       <header className="workspace-heading">
         <div>
-          <p className="eyebrow">Task</p>
+          <p className="eyebrow">{workspaceLabels.task}</p>
           <h1>{quest.title}</h1>
         </div>
         <div className="workspace-actions">
@@ -1335,14 +1654,14 @@ export function QuestPage({
           </>
         )}
         {project ? (
-          <Link href={`/quests/projects/${project.id}`}>{project.name}</Link>
+          <Link href={projectHref(project.id)}>{project.name}</Link>
         ) : (
           <span>No project</span>
         )}
         {group && (
           <>
             <span aria-hidden="true">›</span>
-            <Link href={`/quests/${group.id}`}>{group.title}</Link>
+            <Link href={questGroupHref(group.id)}>{group.title}</Link>
           </>
         )}
       </nav>
@@ -1375,17 +1694,52 @@ export function QuestPage({
         candidates={prerequisiteChoices}
         editable={project?.state !== "archived" && !archivedTask}
       />
-      <OfflineSnapshotControls kind="quest" id={quest.id} />
+      <TaskDependencySummary quest={quest} />
+      <OfflineSnapshotControls
+        kind="quest"
+        id={quest.id}
+        sourceVersion={quest.version}
+      />
       {children}
       {edit && (
         <QuestForm
           quest={quest}
           projects={projects}
+          projectQuests={view.projectQuests}
           opener={edit}
           onClose={close}
         />
       )}
     </div>
+  );
+}
+
+function TaskDependencySummary({ quest }: { quest: Quest }) {
+  const unresolved = quest.prerequisites.find(
+    (item) => item.prerequisiteStatus !== "done" && !item.prerequisiteArchived,
+  );
+  return (
+    <section
+      className="workspace-panel"
+      aria-labelledby="task-dependency-summary"
+    >
+      <h2 id="task-dependency-summary">Dependency summary</h2>
+      {unresolved ? (
+        <p className="workspace-blocker">
+          First unresolved prerequisite:{" "}
+          <Link href={`/tasks/${unresolved.prerequisiteQuestId}`}>
+            {unresolved.prerequisiteTitle}
+          </Link>
+        </p>
+      ) : (
+        <p>No unresolved prerequisites.</p>
+      )}
+      <h3>What this unblocks</h3>
+      <p className="workspace-subtitle">
+        Dependent tasks appear here when they are linked to this task.
+        Completing this task will make any waiting dependents actionable.
+      </p>
+    </section>
   );
 }
 

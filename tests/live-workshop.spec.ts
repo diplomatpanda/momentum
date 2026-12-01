@@ -18,7 +18,9 @@ function grants(requested: boolean, version: number) {
       "external_action",
     ].map((capabilityId) => ({
       capabilityId,
-      requested: requested && capabilityId === "write_draft",
+      requested:
+        (version >= 2 && capabilityId === "read_library") ||
+        (requested && capabilityId === "write_draft"),
       effective: requested && capabilityId === "write_draft",
       available:
         capabilityId === "read_library" || capabilityId === "write_draft",
@@ -79,10 +81,9 @@ test("global Workshop selects an enabled companion and retries stale grants", as
   });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.goto("/crew");
   await page
-    .getByRole("group", { name: "More destinations" })
+    .getByRole("navigation", { name: "Crew tools" })
     .getByRole("button", { name: "Workshop" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Workshop" });
@@ -92,8 +93,21 @@ test("global Workshop selects an enabled companion and retries stale grants", as
     name: "Request Ink & Quill",
   });
   await expect(requestDraft).toBeVisible();
+  const filter = dialog.getByRole("combobox", { name: "Filter capabilities" });
+  await filter.selectOption("unavailable");
+  await expect(requestDraft).toHaveCount(0);
+  await expect(
+    dialog.getByRole("checkbox", { name: "Request Field Glass" }),
+  ).toBeVisible();
+  await filter.selectOption("all");
   await requestDraft.click();
-  await expect(dialog.getByRole("alert")).toContainText("changed elsewhere");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "changed elsewhere (Read Library)",
+  );
+  await expect(dialog.getByRole("button", { name: /Scout/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await requestDraft.click();
   await expect(requestDraft).toBeChecked();
   await expect(
@@ -106,9 +120,8 @@ test("global Workshop selects an enabled companion and retries stale grants", as
   expect(scan.violations.map(({ id }) => id)).toEqual([]);
 
   await page.reload();
-  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("group", { name: "More destinations" })
+    .getByRole("navigation", { name: "Crew tools" })
     .getByRole("button", { name: "Workshop" })
     .click();
   const afterReload = page.getByRole("dialog", { name: "Workshop" });

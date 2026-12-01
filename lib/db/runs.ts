@@ -37,7 +37,8 @@ import { requireRunQueueSlot } from "./run-admission";
 import { recordProjectEvent } from "./project-events";
 import { readRunOutput } from "./run-output";
 import { readRunComparison } from "./run-comparison";
-import { getQuestAssignmentPrompt } from "./prompts";
+import { getWorkflowPrompt } from "./prompts";
+import { workflowPromptKeyForRun } from "../prompt-template";
 import { hasIncompletePrerequisites } from "./quest-prerequisites";
 import { openRunPredicate } from "./run-state";
 import { questAssignmentDisabledReason } from "./quest-eligibility";
@@ -303,14 +304,35 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
                 : "wait_for_worker",
       };
     }
+    const provenance = output.artifact
+      ? deriveRunProvenance(output.artifact.body, scope)
+      : null;
+    if (provenance) {
+      for (const source of provenance.sources) {
+        const [current] = await tx`
+          SELECT version,status FROM content_items
+          WHERE id=${source.id} AND owner_key='local'
+        `;
+        if (!current) {
+          source.currentStatus = "missing";
+          source.currentVersion = null;
+        } else {
+          source.currentVersion = Number(current.version);
+          source.currentStatus =
+            current.status === "archived"
+              ? "archived"
+              : Number(current.version) === source.version
+                ? "current"
+                : "changed";
+        }
+      }
+    }
     return {
       run: { ...current, scope },
       ...output,
       recovery,
       comparison,
-      provenance: output.artifact
-        ? deriveRunProvenance(output.artifact.body, scope)
-        : null,
+      provenance,
       approval: approval
         ? {
             id: String(approval.id),
@@ -529,9 +551,15 @@ async function validateScope(
       end: mode === "excerpt" ? body.length : null,
     };
   }
-  const assignmentPrompt = harness.simulated
-    ? null
-    : await getQuestAssignmentPrompt(tx);
+  const promptKey =
+    assignment.workflowPromptKey ?? workflowPromptKeyForRun({ kind: "quest" });
+  // Simulated quest assignments retain the historical lightweight scope, but
+  // product-workflow suggestions still need the exact prompt snapshot for
+  // provenance even when the mock adapter is used.
+  const workflowPrompt =
+    harness.simulated && promptKey === "quest-assignment"
+      ? null
+      : await getWorkflowPrompt(promptKey, String(agent.id), tx);
   const scope: RunScope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
@@ -544,14 +572,15 @@ async function validateScope(
       instructions: String(agent.instructions),
       specialties: agent.specialties as string[],
     },
-    ...(assignmentPrompt
+    ...(workflowPrompt?.key === "quest-assignment"
       ? {
           assignmentPrompt: {
-            body: assignmentPrompt.body,
-            version: assignmentPrompt.version,
+            body: workflowPrompt.body,
+            version: workflowPrompt.version,
           },
         }
       : {}),
+    ...(workflowPrompt ? { workflowPrompt } : {}),
     ...(revisionNote ? { revisionNote } : {}),
     ...(priorArtifact ? { priorArtifact } : {}),
   };
@@ -738,11 +767,12 @@ export async function getRunPreflight(
   return (await prepareRunPreflight(questId, request)).preflight;
 }
 
-async function resolveAutoAssignment(
+async function readAutoFit(
   tx: Tx,
   locked: Awaited<ReturnType<typeof readQuest>>,
-  request: AutoPreflightRequest,
-): Promise<Assignment> {
+  goal: string,
+  expectedMode?: AutoPreflightRequest["executionMode"],
+) {
   const { quest, projectId, projectName } = locked;
   const [agents, { harnesses, workerAvailable }, [group], items] =
     await Promise.all([
@@ -756,7 +786,7 @@ async function resolveAutoAssignment(
     ]);
   const mode = workerAvailable ? autoAssignmentMode(agents, harnesses) : null;
   if (!mode) conflict("No available companion can write a draft.");
-  if (mode !== request.executionMode)
+  if (expectedMode && mode !== expectedMode)
     conflict(
       "Available runners changed. Check the assignment and start again.",
     );
@@ -764,8 +794,8 @@ async function resolveAutoAssignment(
     const harness = draftHarness(agent, harnesses);
     return harness && harness.simulated === (mode === "simulated");
   });
-  const companion = bestCompanion(candidates, {
-    task: [request.goal, quest.title].join(" "),
+  const context = {
+    task: [goal, quest.title].join(" "),
     notes: String(quest.notes ?? ""),
     related: [
       projectName,
@@ -773,8 +803,63 @@ async function resolveAutoAssignment(
       group?.project_name,
       ...items.flatMap(({ title, tags }) => [title, ...(tags as string[])]),
     ].join(" "),
-  });
+  };
+  // Reviewed outcomes may influence Auto only after an explicit owner opt-in.
+  // Keep the influence a final tie-breaker after eligibility and context fit.
+  const [preference] = await tx`
+    SELECT payload
+    FROM product_workflows
+    WHERE owner_key='local' AND workflow_kind='outcomes' AND status='recorded'
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 1
+  `;
+  const optedIn = preference?.payload?.useForAuto === true;
+  const outcomeScores = new Map<string, number>();
+  if (optedIn) {
+    const scores = await tx`
+      SELECT agent_id, count(*)::int AS score
+      FROM agent_runs
+      WHERE owner_key='local' AND run_kind='quest'
+        AND agent_id IS NOT NULL AND review_state='accepted'
+      GROUP BY agent_id
+    `;
+    for (const row of scores)
+      outcomeScores.set(String(row.agent_id), Number(row.score));
+  }
+  const companion = bestCompanion(candidates, context, outcomeScores);
+  const preferred = bestCompanion(agents, context);
   if (!companion) return conflict("No available companion can write a draft.");
+  return { companion, preferred };
+}
+
+export async function previewAutoFit(questId: string, goal: string) {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const { companion, preferred } = await readAutoFit(
+      tx,
+      await readQuest(tx, questId),
+      goal,
+    );
+    return {
+      name: companion.name,
+      specialties: companion.specialties,
+      unavailable:
+        preferred && preferred.id !== companion.id ? preferred.name : null,
+    };
+  });
+}
+
+async function resolveAutoAssignment(
+  tx: Tx,
+  locked: Awaited<ReturnType<typeof readQuest>>,
+  request: AutoPreflightRequest,
+): Promise<Assignment> {
+  const { companion } = await readAutoFit(
+    tx,
+    locked,
+    request.goal,
+    request.executionMode,
+  );
   return {
     requestId: request.requestId,
     questVersion: request.questVersion,
@@ -782,10 +867,13 @@ async function resolveAutoAssignment(
     agentId: companion.id,
     agentVersion: companion.version,
     harnessId: companion.defaultHarnessId,
-    includeQuestNotes: false,
+    includeQuestNotes: request.includeQuestNotes ?? false,
     items: [],
     capabilityIds: ["write_draft"],
     scenario: "draft",
+    ...(request.workflowPromptKey
+      ? { workflowPromptKey: request.workflowPromptKey }
+      : {}),
   };
 }
 

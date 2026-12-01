@@ -210,6 +210,18 @@ export type QuestView = {
   projectMilestones: Milestone[];
 };
 
+/** Storage calls an individual task a quest and its parent a quest group. */
+export function storedWorkspaceKindLabel(
+  kind: "quest" | "quest_group" | "project" | "area",
+) {
+  return {
+    quest: "Task",
+    quest_group: "Quest",
+    project: "Project",
+    area: "Area",
+  }[kind];
+}
+
 export function workspaceLabel(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
 }

@@ -204,6 +204,23 @@ async function readAgents(tx: Sql, weeklyTaskIds: string[]) {
   return rows.map(agent);
 }
 
+export async function getHideoutAgents(weekStart: string) {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const weekly = await tx`
+      SELECT q.id FROM quests q
+      WHERE q.owner_key=${OWNER} AND q.archived_at IS NULL AND EXISTS (
+        SELECT 1 FROM weekly_quest_memberships m
+        WHERE m.owner_key=q.owner_key AND m.week_start=${weekStart}
+          AND (m.quest_id=q.id OR m.quest_group_id=q.quest_group_id)
+      )`;
+    return readAgents(
+      tx,
+      weekly.map((row) => String(row.id)),
+    );
+  });
+}
+
 export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
@@ -413,7 +430,7 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
 export async function listHideoutTaskChoices() {
   const { sql } = getDb();
   const rows = await sql`
-    SELECT q.id, q.title, q.status
+    SELECT q.id, q.title, q.status, q.quest_group_id
     FROM quests q
     WHERE q.owner_key = ${OWNER} AND q.archived_at IS NULL
     ORDER BY q.updated_at DESC, q.id
@@ -422,5 +439,6 @@ export async function listHideoutTaskChoices() {
     id: String(row.id),
     title: String(row.title),
     status: String(row.status) as TaskStatus,
+    questGroupId: nullableString(row.quest_group_id),
   }));
 }

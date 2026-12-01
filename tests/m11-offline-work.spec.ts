@@ -410,8 +410,16 @@ test("refreshes and removes one local snapshot without changing the server recor
     data: { version: current.project.version, name: renamed },
   });
   expect(update.ok()).toBeTruthy();
-
+  await page.goto("/quests/projects/" + project.id);
+  await expect(page.locator(".offline-snapshot-controls")).toContainText(
+    "Source changed",
+  );
   await page.goto("/offline");
+  await expect(
+    page
+      .getByText("Source changed since this copy was pinned", { exact: false })
+      .first(),
+  ).toBeVisible();
   await offlineCopy(page, project.name).click();
   const snapshotPath = `**/api/offline-snapshots/project/${project.id}`;
   await page.route(snapshotPath, (route) => route.fulfill({ status: 503 }), {
@@ -482,8 +490,15 @@ test("refreshes and removes one local snapshot without changing the server recor
   }
 
   await page.goto("/offline");
-  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Clear pinned copies" }).click();
+  const preview = page.getByRole("region", {
+    name: "Review pinned copies to remove",
+  });
+  await expect(
+    preview.getByRole("checkbox", { name: new RegExp(quest.title) }),
+  ).toBeChecked();
+  await preview.getByRole("button", { name: "Select largest three" }).click();
+  await preview.getByRole("button", { name: "Remove selected copies" }).click();
   await expect(page.getByText("No pinned offline copies")).toBeVisible();
 });
 
@@ -767,7 +782,7 @@ test("keeps capture usable online while a first install cannot prepare offline w
       page.getByRole("dialog", { name: "Quick capture" }),
     ).toBeVisible();
     await page.getByLabel("Text or URL").fill("online despite blocked offline");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: /Save to Scratch/i }).click();
     await expect(
       page.getByText("Added to Scratch", { exact: true }).first(),
     ).toBeVisible();

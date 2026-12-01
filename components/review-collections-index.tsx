@@ -16,8 +16,39 @@ export function ReviewCollectionsIndex({
     "all" | "active" | "archived"
   >("all");
   const [sort, setSort] = useState<"recent" | "name">("recent");
+  const [query, setQuery] = useState("");
+  const [pinned, setPinned] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const saved = JSON.parse(
+        window.localStorage.getItem("momentum:pinned-collections") ?? "[]",
+      );
+      return Array.isArray(saved)
+        ? saved.filter((id): id is string => typeof id === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  function togglePinned(id: string) {
+    setPinned((current) => {
+      const next = current.includes(id)
+        ? current.filter((value) => value !== id)
+        : [id, ...current];
+      try {
+        window.localStorage.setItem(
+          "momentum:pinned-collections",
+          JSON.stringify(next),
+        );
+      } catch {
+        /* optional preference */
+      }
+      return next;
+    });
+  }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,14 +80,21 @@ export function ReviewCollectionsIndex({
   const visibleCollections = useMemo(() => {
     const filtered = collections.filter(
       (collection) =>
-        statusFilter === "all" || collection.status === statusFilter,
+        (statusFilter === "all" || collection.status === statusFilter) &&
+        (!query.trim() ||
+          collection.name
+            .toLocaleLowerCase()
+            .includes(query.trim().toLocaleLowerCase())),
     );
-    return [...filtered].sort((left, right) =>
-      sort === "name"
+    return [...filtered].sort((left, right) => {
+      const pinOrder =
+        Number(pinned.includes(right.id)) - Number(pinned.includes(left.id));
+      if (pinOrder) return pinOrder;
+      return sort === "name"
         ? left.name.localeCompare(right.name)
-        : right.updatedAt.localeCompare(left.updatedAt),
-    );
-  }, [collections, sort, statusFilter]);
+        : right.updatedAt.localeCompare(left.updatedAt);
+    });
+  }, [collections, pinned, query, sort, statusFilter]);
 
   return (
     <section className="collection-index" aria-labelledby="collections-title">
@@ -88,6 +126,19 @@ export function ReviewCollectionsIndex({
           </button>
         </div>
       </form>
+      <label
+        className="collection-title-search"
+        htmlFor="collection-title-search"
+      >
+        Search collections
+        <input
+          id="collection-title-search"
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Title"
+        />
+      </label>
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -137,9 +188,27 @@ export function ReviewCollectionsIndex({
                   {collection.archivedItemCount > 0
                     ? ` · ${collection.archivedItemCount} archived`
                     : ""}
-                  · updated {new Date(collection.updatedAt).toLocaleString()}
+                  {` · ${collection.pendingCount} awaiting review`}· updated{" "}
+                  {new Date(collection.updatedAt).toLocaleString()}
                 </span>
               </Link>
+              <div className="collection-index-meta">
+                <span className="collection-kind">
+                  {collection.kind === "managed"
+                    ? "Managed review"
+                    : collection.kind === "generated"
+                      ? "Rule-generated"
+                      : "Manual collection"}
+                </span>
+                <button
+                  type="button"
+                  className="link-button"
+                  aria-pressed={pinned.includes(collection.id)}
+                  onClick={() => togglePinned(collection.id)}
+                >
+                  {pinned.includes(collection.id) ? "Unpin" : "Pin collection"}
+                </button>
+              </div>
               {collection.status === "active" && collection.itemCount === 0 && (
                 <Link
                   className="collection-first-item-link"

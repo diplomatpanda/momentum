@@ -81,3 +81,26 @@ export type HideoutWork = {
   items: HideoutWorkItem[];
   agents: HideoutWorkAgentCard[];
 };
+
+export function updateHideoutAgents(
+  work: HideoutWork,
+  cards: HideoutWorkAgentCard[],
+): HideoutWork {
+  const byTask = new Map(cards.map((card) => [card.taskId, card]));
+  function updateTask(task: HideoutWorkTask): HideoutWorkTask {
+    const card = byTask.get(task.id);
+    byTask.delete(task.id);
+    return { ...task, agents: card ? [card] : [] };
+  }
+  const items = work.items.map((item) => {
+    if (item.kind === "review") return item;
+    if (item.kind === "task") return updateTask(item);
+    const tasks = item.tasks.map(updateTask);
+    return {
+      ...item,
+      tasks,
+      agentCount: tasks.reduce((n, task) => n + task.agents.length, 0),
+    };
+  });
+  return { ...work, items, agents: [...byTask.values()] };
+}

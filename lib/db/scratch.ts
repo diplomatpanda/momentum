@@ -42,19 +42,110 @@ export async function convertScratchItem(input: {
       WHERE owner_key='local' AND id=${input.itemId}
     `;
 
+    let targetId: string;
     if (input.target === "task") {
       const { quest } = await convertLibraryItemToQuestInTransaction(tx, {
         itemId: input.itemId,
         title: String(item.title),
       });
-      return { target: "task" as const, id: quest.id };
+      targetId = quest.id;
+      await tx`INSERT INTO scratch_conversions
+        (id, source_item_id, source_kind, source_version, target_kind, target_id)
+        VALUES (${crypto.randomUUID()}, ${input.itemId}, ${String(item.kind)},
+          ${Number(item.version) + 1}, 'task', ${targetId})`;
+      return { target: "task" as const, id: targetId, undoable: true };
     }
     if (input.target === "review") {
       const review = await ensureMovementReviewForContentInTransaction(tx, {
         contentItemId: input.itemId,
       });
-      return { target: "review" as const, id: review.id };
+      targetId = review.id;
+      await tx`INSERT INTO scratch_conversions
+        (id, source_item_id, source_kind, source_version, target_kind, target_id)
+        VALUES (${crypto.randomUUID()}, ${input.itemId}, ${String(item.kind)},
+          ${Number(item.version) + 1}, 'review', ${targetId})`;
+      return { target: "review" as const, id: targetId, undoable: true };
     }
-    return { target: "note" as const, id: input.itemId };
+    await tx`INSERT INTO scratch_conversions
+      (id, source_item_id, source_kind, source_version, target_kind, target_id)
+      VALUES (${crypto.randomUUID()}, ${input.itemId}, ${String(item.kind)},
+        ${Number(item.version) + 1}, 'note', ${input.itemId})`;
+    return { target: "note" as const, id: input.itemId, undoable: true };
+  });
+}
+
+export async function undoScratchConversion(input: {
+  itemId: string;
+  sourceVersion: number;
+}) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    const [receipt] = await tx`
+      SELECT * FROM scratch_conversions
+      WHERE owner_key='local' AND source_item_id=${input.itemId}
+        AND source_version=${input.sourceVersion}
+      FOR UPDATE
+    `;
+    if (!receipt)
+      throw new WorkspaceError("This conversion can no longer be undone.", 409);
+    const [source] = await tx`
+      SELECT id, kind, tags, status, version FROM content_items
+      WHERE owner_key='local' AND id=${input.itemId} FOR UPDATE
+    `;
+    if (
+      !source ||
+      source.status !== "active" ||
+      Number(source.version) !== input.sourceVersion
+    )
+      throw new WorkspaceError(
+        "This item changed. Undo is no longer available.",
+        409,
+      );
+    const targetKind = String(receipt.target_kind);
+    const targetId = receipt.target_id ? String(receipt.target_id) : null;
+    if (targetKind === "task") {
+      const [quest] = await tx`
+        SELECT id FROM quests
+        WHERE owner_key='local' AND id=${targetId} AND source_item_id=${input.itemId}
+          AND status='ready' AND version=1 AND created_at=updated_at
+          AND NOT EXISTS (SELECT 1 FROM weekly_quest_memberships w WHERE w.quest_id=quests.id)
+          AND NOT EXISTS (SELECT 1 FROM quests child WHERE child.parent_quest_id=quests.id OR child.quest_group_id=quests.id)
+        FOR UPDATE
+      `;
+      if (!quest)
+        throw new WorkspaceError(
+          "The task was edited or used. Undo is no longer available.",
+          409,
+        );
+      await tx`DELETE FROM quests WHERE owner_key='local' AND id=${targetId}`;
+    } else if (targetKind === "review") {
+      const [review] = await tx`
+        SELECT r.id FROM movement_review_items r
+        WHERE r.owner_key='local' AND r.id=${targetId}
+          AND r.content_item_id=${input.itemId} AND r.state='pending'
+          AND NOT EXISTS (
+            SELECT 1 FROM review_collection_members m
+            WHERE m.item_id=r.content_item_id
+              AND (m.decision <> 'pending' OR m.member_status <> 'active')
+          )
+        FOR UPDATE
+      `;
+      if (!review)
+        throw new WorkspaceError(
+          "The review was acted on. Undo is no longer available.",
+          409,
+        );
+      await tx`DELETE FROM review_collection_members WHERE item_id=${input.itemId} AND decision='pending' AND member_status='active'`;
+      await tx`DELETE FROM movement_review_items WHERE owner_key='local' AND id=${targetId}`;
+    }
+    await tx`
+      UPDATE content_items
+      SET kind=${String(receipt.source_kind)},
+          tags=CASE WHEN tags @> ARRAY[${scratchTag}]::text[] THEN tags ELSE array_append(tags, ${scratchTag}) END,
+          version=version+1, updated_at=now()
+      WHERE owner_key='local' AND id=${input.itemId} AND version=${input.sourceVersion}
+    `;
+    await tx`DELETE FROM scratch_conversions WHERE owner_key='local' AND source_item_id=${input.itemId} AND source_version=${input.sourceVersion}`;
+    return { id: input.itemId, version: input.sourceVersion + 1 };
   });
 }

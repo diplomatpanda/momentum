@@ -1,5 +1,16 @@
 import { createHash } from "node:crypto";
-import { and, asc, count, eq, ilike, inArray, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  ilike,
+  inArray,
+  or,
+  sql as expr,
+  notInArray,
+  desc,
+} from "drizzle-orm";
 import { getDb } from "./client";
 import {
   contentItems,
@@ -417,10 +428,19 @@ export function listBacklinkNoteRelations(
   );
 }
 
+function sourcePathExpression() {
+  return expr<string>`COALESCE((SELECT min(n.source_path) FROM native_source_provenance n WHERE n.owner_key=${contentItems.ownerKey} AND n.content_item_id=${contentItems.id} AND n.evidence_kind='source'),
+    (SELECT min(i.source_path) FROM import_ledger_entries i WHERE i.destination_id=${contentItems.id}), '')`;
+}
 export async function listUnresolvedNoteRelations(
   options: {
     query?: string;
     status?: "ambiguous" | "unresolved";
+    folder?: string;
+    candidateFilter?: "with" | "without";
+    literal?: string;
+    order?: "unambiguous" | "recent";
+    deferred?: string[];
     page?: number;
     limit?: number;
   } = {},
@@ -434,6 +454,18 @@ export async function listUnresolvedNoteRelations(
     eq(noteRelations.relationStatus, "active"),
     inArray(noteRelations.targetStatus, ["ambiguous", "unresolved"]),
     options.status ? eq(noteRelations.targetStatus, options.status) : undefined,
+    options.deferred?.length
+      ? notInArray(noteRelations.id, options.deferred)
+      : undefined,
+    options.folder
+      ? expr`strpos(lower(regexp_replace(${sourcePathExpression()}, '[^/]*$', '')), lower(${options.folder})) > 0`
+      : undefined,
+    options.literal
+      ? expr`strpos(lower(${noteRelations.rawTarget}),lower(${options.literal}))>0`
+      : undefined,
+    options.candidateFilter
+      ? expr`(COALESCE(cardinality(${noteRelations.targetCandidateIds}),0)>0)=${options.candidateFilter === "with"}`
+      : undefined,
     query
       ? or(
           ilike(contentItems.title, "%" + query + "%"),
@@ -446,6 +478,8 @@ export async function listUnresolvedNoteRelations(
     .select({
       id: noteRelations.id,
       sourceTitle: contentItems.title,
+      sourceId: contentItems.id,
+      sourceCount: expr<number>`(SELECT COUNT(DISTINCT other.source_item_id)::int FROM note_relations other WHERE other.owner_key=${noteRelations.ownerKey} AND other.relation_status='active' AND other.target_status IN ('ambiguous','unresolved') AND other.raw_target=${noteRelations.rawTarget})`,
       sourceBody: contentItems.body,
       occurrenceLocator: noteRelations.occurrenceLocator,
       rawTarget: noteRelations.rawTarget,
@@ -463,6 +497,12 @@ export async function listUnresolvedNoteRelations(
     )
     .where(and(...conditions))
     .orderBy(
+      ...(options.order === "unambiguous"
+        ? [
+            expr`CASE WHEN cardinality(${noteRelations.targetCandidateIds})=1 THEN 0 WHEN cardinality(${noteRelations.targetCandidateIds})>1 THEN 1 ELSE 2 END`,
+          ]
+        : []),
+      ...(options.order === "recent" ? [desc(noteRelations.updatedAt)] : []),
       asc(contentItems.title),
       asc(noteRelations.occurrenceLocator),
       asc(noteRelations.id),
@@ -529,6 +569,8 @@ export async function listUnresolvedNoteRelations(
       normalizeTarget(candidates[0].title) === normalizeTarget(row.rawTarget);
     return {
       id: row.id,
+      sourceId: row.sourceId,
+      sourceCount: Number(row.sourceCount),
       sourceTitle: row.sourceTitle,
       rawTarget: row.rawTarget,
       rawLabel: row.rawLabel,
@@ -579,6 +621,41 @@ export async function getNoteRelationContext(
   };
 }
 
+export async function relationRepairContext(relation: NoteRelation) {
+  const { db, sql } = getDb();
+  const [records, following] = await Promise.all([
+    relation.targetCandidateIds?.length
+      ? db
+          .select({
+            id: contentItems.id,
+            body: contentItems.body,
+            path: sourcePathExpression(),
+          })
+          .from(contentItems)
+          .where(
+            and(
+              eq(contentItems.ownerKey, relation.ownerKey),
+              inArray(contentItems.id, relation.targetCandidateIds),
+            ),
+          )
+      : [],
+    sql`SELECT id FROM note_relations WHERE owner_key=${relation.ownerKey} AND source_item_id=${relation.sourceItemId} AND id<>${relation.id} AND relation_status='active' AND target_status IN ('ambiguous','unresolved') ORDER BY occurrence_locator,id LIMIT 1`,
+  ]);
+  return {
+    nextId: following[0]?.id as string | undefined,
+    candidates: records.map((row) => {
+      const anchor = findNoteAnchor(row.body, relation.rawFragment);
+      return {
+        id: row.id,
+        folder:
+          row.path.split("/").slice(0, -1).join("/") ||
+          (row.path ? "Root folder" : "Library"),
+        heading: anchor.line ?? row.body.match(/^#{1,6}\s+(.+)$/m)?.[1] ?? "",
+        excerpt: anchor.context.join("\n") || row.body.slice(0, 280),
+      };
+    }),
+  };
+}
 export async function retireNoteRelation(
   id: string,
   expectedVersion: number,

@@ -6,6 +6,8 @@ import {
   previousMondayForWeekStart,
 } from "../lib/weekly-shortlist";
 
+const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+
 async function capture(page: Page) {
   await page.getByRole("button", { name: "Capture", exact: true }).click();
   return page.getByRole("dialog", { name: "Quick capture" });
@@ -227,7 +229,7 @@ test("replays all six offline types once without touching a newer draft", async 
       await expect(dialog.getByLabel("Text or URL")).toBeEmpty();
       await dialog.getByLabel("Text or URL").fill(title(type) + "\nDetail");
       await dialog.getByLabel("Context (optional)").fill("A little context");
-      await dialog.getByRole("button", { name: "Save", exact: true }).click();
+      await dialog.getByRole("button", { name: saveScratchButtonName }).click();
       await expect(dialog).toBeHidden();
       await expect(
         page.getByText("Queued on this device.", { exact: false }),
@@ -364,7 +366,7 @@ test("restores a rejected queued Scratch capture for editing", async ({
   await page.goto("/");
   let dialog = await capture(page);
   await dialog.getByLabel("Text or URL").fill("Rejected scratch");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("button", { name: saveScratchButtonName }).click();
   await expect(dialog).toBeHidden();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   dialog = await capture(page);
@@ -375,7 +377,7 @@ test("restores a rejected queued Scratch capture for editing", async ({
     "Rejected scratch",
   );
   await dialog.getByLabel("Text or URL").fill("Recovered scratch");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("button", { name: saveScratchButtonName }).click();
   await expect(page.getByRole("link", { name: "Open Scratch" })).toBeVisible();
   expect(writes).toHaveLength(3);
   expect(writes[0].requestId).toBe(writes[1].requestId);

@@ -52,6 +52,19 @@ test("benchmark search rejects incomplete successful HTTP responses", async (t) 
   });
 });
 
+test("benchmark requests can return a parsed preflight payload", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ preflight: { fingerprint: "a".repeat(64) } }),
+  );
+  const response = await request(
+    "http://127.0.0.1",
+    "/api/quests/example/runs/preflight",
+    undefined,
+    { parseJson: true },
+  );
+  assert.equal(response.payload.preflight.fingerprint, "a".repeat(64));
+});
+
 test("M9 rehearsal only accepts the two disposable database names", () => {
   const m9 = { rehearsal: true, m9: true };
   for (const name of ["momentum_perf", "momentum_m9_rehearsal"]) {

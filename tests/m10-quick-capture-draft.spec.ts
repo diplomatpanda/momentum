@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+
 test.describe("quick capture draft recovery", () => {
   test("keeps text and selection across a reload and clears after save", async ({
     page,
@@ -49,7 +51,7 @@ test.describe("quick capture draft recovery", () => {
     await page.getByRole("dialog", { name: "Quick capture" });
     await page
       .getByRole("dialog", { name: "Quick capture" })
-      .getByRole("button", { name: "Save", exact: true })
+      .getByRole("button", { name: saveScratchButtonName })
       .click();
     await expect(
       page.getByRole("dialog", { name: "Quick capture" }),
@@ -133,7 +135,7 @@ test("a late save acknowledgement protects a newer draft in another tab", async 
     .click();
   const input = page.getByLabel("Text or URL");
   await input.fill("First note");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: saveScratchButtonName }).click();
   await pending;
   await newerInput.fill("Second unfinished note");
   finish();
@@ -182,7 +184,7 @@ for (const [width, height, shortHeight] of [
       await expect(
         editor.getByRole("button", { name: "Details", exact: true }),
       ).toHaveCount(0);
-      const save = editor.getByRole("button", { name: "Save", exact: true });
+      const save = editor.getByRole("button", { name: saveScratchButtonName });
       await expect
         .poll(() =>
           save.evaluate((node) => {

@@ -13,7 +13,10 @@ import type {
 } from "./contract";
 import { MOVEMENT_MISSING_EVIDENCE } from "../../lib/movement-execution";
 import { HarnessFailure } from "./contract";
-import { renderQuestAssignmentPromptParts } from "../../lib/prompt-template";
+import {
+  renderQuestAssignmentPromptParts,
+  renderWorkflowPromptParts,
+} from "../../lib/prompt-template";
 
 const BASE_URL = "http://momentum-opencode:4096";
 const MODEL_URL = "http://momentum-model:8080";
@@ -276,6 +279,24 @@ export class OpenCodeAdapter implements HarnessAdapter {
         throw new HarnessFailure(
           "blocked",
           "The rendered assignment prompt exceeds the runner input limit.",
+        );
+    } else if (scope.workflowPrompt) {
+      const { beforeContext, afterContext } = renderWorkflowPromptParts(
+        scope.workflowPrompt.body,
+        {
+          question: scope.goal,
+          goal: scope.goal,
+          item_title: scope.questTitle,
+          quest_title: scope.questTitle,
+          companion_name: companion.name,
+          companion_role: companion.role,
+        },
+      );
+      message = beforeContext + text + afterContext;
+      if (Buffer.byteLength(message, "utf8") > 64_000)
+        throw new HarnessFailure(
+          "blocked",
+          "The rendered workflow prompt exceeds the runner input limit.",
         );
     }
     const coordinator = scope.kind === "assistant_coordinator";

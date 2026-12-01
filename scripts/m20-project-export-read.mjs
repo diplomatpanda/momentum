@@ -402,6 +402,14 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0055_weekly_rollover",
   "0056_companion_default_harness",
   "0057_agent_prompts",
+  // Offline sync and media/upload migrations are additive. They do not add
+  // records to the selected-project profile, so both legacy and current
+  // databases remain readable by this projection.
+  "0065_offline_sync",
+  "0066_image_storage_representations",
+  "0067_attachment_upload_sessions",
+  "0068_offline_operation_receipts",
+  "0069_attachment_upload_wire_identity",
 ]);
 
 async function sourceRevision(tx) {

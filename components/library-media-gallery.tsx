@@ -164,6 +164,7 @@ export function LibraryMediaGallery({
   itemTitle,
   attachments,
   occurrences = [],
+  attachmentReadError = false,
   occurrenceReadError = false,
   canReorder = true,
 }: {
@@ -171,6 +172,7 @@ export function LibraryMediaGallery({
   itemTitle: string;
   attachments: LibraryGalleryAttachment[];
   occurrences?: LibraryGalleryOccurrence[];
+  attachmentReadError?: boolean;
   occurrenceReadError?: boolean;
   canReorder?: boolean;
 }) {
@@ -183,6 +185,9 @@ export function LibraryMediaGallery({
   const [unavailable, setUnavailable] = useState<Record<string, boolean>>({});
   const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
+  const [positionDraft, setPositionDraft] = useState("");
+  const [jumpQuery, setJumpQuery] = useState("");
+  const [zoom, setZoom] = useState(1);
   const [editingCaptionId, setEditingCaptionId] = useState<string | null>(null);
   const [captionDrafts, setCaptionDrafts] = useState<
     Record<string, CaptionDraft>
@@ -320,6 +325,76 @@ export function LibraryMediaGallery({
     } finally {
       setReorderingId(null);
     }
+  };
+  const moveToPosition = async () => {
+    const requested = Number(positionDraft);
+    if (!Number.isSafeInteger(requested) || requested < 1) return;
+    const resolved = orderedAttachments.filter(
+      (attachment) => !isPlaceholder(attachment),
+    );
+    const current = resolved.findIndex(
+      (attachment) => attachment.id === selectedId,
+    );
+    const destination = Math.min(requested - 1, resolved.length - 1);
+    if (current < 0 || destination < 0 || current === destination) return;
+    const next = [...resolved];
+    const [moved] = next.splice(current, 1);
+    next.splice(destination, 0, moved);
+    const nextOrder = next.map((attachment, index) => ({
+      ...attachment,
+      position: index,
+    }));
+    setReorderingId(selectedId);
+    setOrderMessage(null);
+    try {
+      const response = await fetch(
+        `/api/library/${encodeURIComponent(itemId)}/attachments/reorder`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedRows: resolved.map(
+              ({ id, sourceKey, position, version }) => ({
+                id,
+                sourceKey,
+                position,
+                version,
+              }),
+            ),
+            nextOrder: nextOrder.map(({ id, position }) => ({ id, position })),
+          }),
+        },
+      );
+      const payload = (await response.json()) as {
+        error?: string;
+        gallery?: { attachments?: LibraryGalleryAttachment[] };
+      };
+      if (!payload.gallery?.attachments) throw new Error("gallery-unavailable");
+      setOrderedAttachments((currentRows) =>
+        mergeAttachmentRows(currentRows, payload.gallery!.attachments!),
+      );
+      setOrderMessage(
+        response.ok
+          ? "Gallery order saved."
+          : (payload.error ?? "Gallery order was not saved."),
+      );
+    } catch {
+      setOrderMessage(
+        "The save could not be confirmed. Reload to verify the authoritative gallery order.",
+      );
+    } finally {
+      setReorderingId(null);
+    }
+  };
+  const jumpToAttachment = () => {
+    const needle = jumpQuery.trim().toLocaleLowerCase();
+    if (!needle) return;
+    const match = orderedAttachments.find((attachment) =>
+      [attachment.caption, attachment.originalReference, attachment.sourceKey]
+        .filter(Boolean)
+        .some((value) => value!.toLocaleLowerCase().includes(needle)),
+    );
+    if (match) setActiveId(match.id);
   };
   const startCaptionEdit = (id: string) => {
     const attachment = latestAttachments.current.find(
@@ -489,10 +564,13 @@ export function LibraryMediaGallery({
         {orderedAttachments.length === 1 ? "item" : "items"} in gallery order
         for {itemTitle}.
       </p>
-      {occurrenceReadError && (
+      {(attachmentReadError || occurrenceReadError) && (
         <p className="media-gallery-order-status" role="alert">
-          Imported gallery references are temporarily unavailable. The saved
-          attachments remain visible; reload to try again.
+          {attachmentReadError && occurrenceReadError
+            ? "Attachments and imported gallery references are temporarily unavailable. Saved note content remains visible; reload to try again."
+            : attachmentReadError
+              ? "Attachments are temporarily unavailable. Saved note content remains visible; reload to try again."
+              : "Imported gallery references are temporarily unavailable. The saved attachments remain visible; reload to try again."}
         </p>
       )}
       <div className="media-gallery-stage" aria-live="polite">
@@ -527,7 +605,11 @@ export function LibraryMediaGallery({
           ) : canInline ? (
             <img
               src={attachmentUrl}
-              style={placeholderWidth}
+              style={{
+                ...placeholderWidth,
+                transform: `scale(${zoom})`,
+                transformOrigin: "center",
+              }}
               alt={
                 active.altText ||
                 active.caption ||
@@ -564,7 +646,9 @@ export function LibraryMediaGallery({
           )}
           <figcaption>
             <span>{active.caption || "No caption"}</span>
-            <Link href={`/library/${encodeURIComponent(itemId)}#source-note`}>
+            <Link
+              href={`/library/${encodeURIComponent(itemId)}#${active.sourcePosition !== undefined ? `source-line-${active.sourcePosition}` : "source-note"}`}
+            >
               Source note · {active.originalReference}
             </Link>
           </figcaption>
@@ -662,6 +746,77 @@ export function LibraryMediaGallery({
       </div>
       <div className="media-gallery-position" aria-live="polite">
         Item {activeIndex + 1} of {orderedAttachments.length}
+      </div>
+      <div
+        className="media-gallery-tools"
+        role="group"
+        aria-label="Gallery tools"
+      >
+        <label htmlFor="gallery-jump">Jump to attachment</label>
+        <input
+          id="gallery-jump"
+          type="search"
+          value={jumpQuery}
+          placeholder="Caption or filename"
+          onChange={(event) => setJumpQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") jumpToAttachment();
+          }}
+        />
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={jumpToAttachment}
+        >
+          Find
+        </button>
+        {canReorder && !placeholderActive && (
+          <>
+            <label htmlFor="gallery-position">Move to position</label>
+            <input
+              id="gallery-position"
+              type="number"
+              min={1}
+              max={
+                orderedAttachments.filter(
+                  (attachment) => !isPlaceholder(attachment),
+                ).length
+              }
+              value={positionDraft}
+              onChange={(event) => setPositionDraft(event.target.value)}
+            />
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void moveToPosition()}
+              disabled={Boolean(reorderingId)}
+            >
+              Move
+            </button>
+          </>
+        )}
+        {canInline && (
+          <>
+            <span>Zoom</span>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setZoom((value) => Math.max(1, value - 0.25))}
+              disabled={zoom <= 1}
+            >
+              −
+            </button>
+            <output aria-label="Image zoom">{Math.round(zoom * 100)}%</output>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setZoom((value) => Math.min(3, value + 0.25))}
+              disabled={zoom >= 3}
+            >
+              +
+            </button>
+          </>
+        )}
       </div>
       {canReorder && orderMessage && (
         <p className="media-gallery-order-status" role="status">

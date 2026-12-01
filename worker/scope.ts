@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { allowsHarnessCapability } from "../lib/agent-policy";
 import type { CompanionInstructions } from "../lib/harness";
 import type { RunScope } from "./types";
-import { questAssignmentPromptError } from "../lib/prompt-template";
+import {
+  questAssignmentPromptError,
+  workflowPromptError,
+  workflowPromptKeyForRun,
+  workflowPromptKeyForProductWorkflow,
+  isWorkflowPromptKey,
+} from "../lib/prompt-template";
 import { isMovementLiveRunKind } from "../lib/movement-execution";
 import { readMovementSources } from "../lib/db/movement-sources";
 import { readMovementTarget } from "../lib/db/movement-sources";
@@ -88,6 +94,7 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
             "title",
             "body",
             "href",
+            "updatedAt",
           ].includes(key),
       )
     )
@@ -104,7 +111,8 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
       typeof row.body !== "string" ||
       Buffer.byteLength(row.body, "utf8") > 32_768 ||
       (runKind !== "assistant_guide" && typeof row.href !== "string") ||
-      (row.href !== undefined && typeof row.href !== "string")
+      (row.href !== undefined && typeof row.href !== "string") ||
+      (row.updatedAt !== undefined && typeof row.updatedAt !== "string")
     )
       return null;
     return {
@@ -304,6 +312,58 @@ export function parseScope(value: unknown): RunScope | null {
       questAssignmentPromptError(assignmentPrompt.body) !== null)
   )
     return null;
+  const workflowPrompt =
+    record.workflowPrompt && typeof record.workflowPrompt === "object"
+      ? (record.workflowPrompt as Record<string, unknown>)
+      : null;
+  if (record.workflowPrompt !== undefined && !workflowPrompt) return null;
+  if (workflowPrompt) {
+    const followUp =
+      typeof record.questNotes === "string" &&
+      record.questNotes.startsWith("Review follow-up context.");
+    const reviewSource =
+      kind === "assistant_guide_live" &&
+      Array.isArray(record.guideSources) &&
+      record.guideSources.some(
+        (source) =>
+          source &&
+          typeof source === "object" &&
+          typeof (source as Record<string, unknown>).href === "string" &&
+          String((source as Record<string, unknown>).href).startsWith(
+            "/movement/review?item=",
+          ),
+      );
+    const expectedKey = workflowPromptKeyForRun({
+      kind,
+      followUp,
+      review: kind === "assistant_guide_live" && reviewSource,
+    });
+    const liveReviewKey =
+      kind === "assistant_guide_live" &&
+      (workflowPrompt.key === "review-follow-up"
+        ? followUp
+        : workflowPrompt.key === "review-answer"
+          ? reviewSource
+          : false);
+    const productWorkflowKey =
+      kind === "quest" &&
+      workflowPromptKeyForProductWorkflow(String(workflowPrompt.key)) ===
+        workflowPrompt.key;
+    if (
+      !isWorkflowPromptKey(workflowPrompt.key) ||
+      (workflowPrompt.key !== expectedKey &&
+        !liveReviewKey &&
+        !productWorkflowKey) ||
+      typeof workflowPrompt.body !== "string" ||
+      typeof workflowPrompt.version !== "number" ||
+      !Number.isSafeInteger(workflowPrompt.version) ||
+      workflowPrompt.version < 1 ||
+      workflowPromptError(workflowPrompt.key, workflowPrompt.body) !== null ||
+      (workflowPrompt.source !== "owner" &&
+        workflowPrompt.source !== "companion")
+    )
+      return null;
+  }
   if (
     isMovementLiveRunKind(kind) &&
     (typeof movement?.agentVersion !== "number" ||
@@ -370,6 +430,19 @@ export function parseScope(value: unknown): RunScope | null {
           assignmentPrompt: {
             body: String(assignmentPrompt.body),
             version: Number(assignmentPrompt.version),
+          },
+        }
+      : {}),
+    ...(workflowPrompt
+      ? {
+          workflowPrompt: {
+            key: String(workflowPrompt.key),
+            body: String(workflowPrompt.body),
+            version: Number(workflowPrompt.version),
+            source: workflowPrompt.source as "owner" | "companion",
+            ...(typeof workflowPrompt.companionId === "string"
+              ? { companionId: workflowPrompt.companionId }
+              : {}),
           },
         }
       : {}),

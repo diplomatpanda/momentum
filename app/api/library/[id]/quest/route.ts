@@ -14,11 +14,13 @@ export async function POST(
   if (denied) return denied;
   const { id } = await context.params;
   const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (
     !isItemId(id) ||
     !payload ||
     typeof payload.title !== "string" ||
     !payload.title.trim() ||
+    (payload.passage !== undefined && typeof payload.passage !== "string") ||
     payload.title.length > 200 ||
     (payload.fromDiscover !== undefined &&
       typeof payload.fromDiscover !== "boolean") ||
@@ -36,6 +38,7 @@ export async function POST(
     const result = await convertLibraryItemToQuest({
       itemId: id,
       title: payload.title.trim(),
+      passage: payload.passage,
       projectId: payload.projectId ?? null,
       ...(payload.fromDiscover === true
         ? { expectedVersion: payload.version, markDiscoverKept: true }

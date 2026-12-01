@@ -31,9 +31,12 @@ export async function POST(
     );
 
   try {
-    return Response.json(
-      await convertScratchItem({ itemId: id, version, target }),
-    );
+    const result = await convertScratchItem({ itemId: id, version, target });
+    return Response.json({
+      ...result,
+      sourceId: id,
+      sourceVersion: version + 1,
+    });
   } catch (error) {
     return workspaceMutationError(error);
   }

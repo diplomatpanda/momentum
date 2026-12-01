@@ -1,5 +1,6 @@
 "use client";
 
+import { searchExcerpt } from "../lib/search-excerpt";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { requestId } from "./camp";
@@ -21,6 +22,7 @@ type Suggestion = {
   } | null;
 };
 type PanelData = {
+  rejected?: string[];
   item: {
     id: string;
     title: string;
@@ -32,6 +34,7 @@ type PanelData = {
     status: string;
     kind: string;
     originalUrl: string | null;
+    tags?: string[];
   };
   preview: {
     status: string;
@@ -167,7 +170,11 @@ export function LibrarySuggestionPanel({ itemId }: { itemId: string }) {
     }
   }
 
-  async function decide(action: "apply" | "dismiss" | "cancel") {
+  const [reason, setReason] = useState("");
+  async function decide(
+    action: "apply" | "dismiss" | "cancel" | "reject-option" | "undo",
+    optionKey?: string,
+  ) {
     if (!data || !latest) return;
     setActing(true);
     setError(null);
@@ -185,6 +192,8 @@ export function LibrarySuggestionPanel({ itemId }: { itemId: string }) {
             confirmed,
             selectedTags,
             selectedProjectIds: selectedProjects,
+            optionKey,
+            reason,
           }),
         },
       );
@@ -193,7 +202,7 @@ export function LibrarySuggestionPanel({ itemId }: { itemId: string }) {
         throw new Error(
           payload.error ?? "The suggestion decision could not be saved.",
         );
-      if (action === "apply") router.refresh();
+      if (action === "apply" || action === "undo") router.refresh();
       setSelectedTags([]);
       setSelectedProjects([]);
       setConfirmed(false);
@@ -250,54 +259,99 @@ export function LibrarySuggestionPanel({ itemId }: { itemId: string }) {
           <p className="suggestion-body">{latest.structured.summary}</p>
           <fieldset>
             <legend>Suggested tags</legend>
-            {latest.structured.tags.map((tag) => (
-              <label key={tag.label}>
-                <input
-                  type="checkbox"
-                  checked={selectedTags.includes(tag.label)}
-                  onChange={(event) => {
-                    setConfirmed(false);
-                    setSelectedTags((current) =>
-                      event.target.checked
-                        ? [...current, tag.label]
-                        : current.filter((value) => value !== tag.label),
-                    );
-                  }}
-                  disabled={acting}
-                />{" "}
-                {tag.label}
-                <small> — {tag.reason}</small>
-              </label>
-            ))}
+            <p>Current tags · {data.item.tags?.join(", ") || "None"}</p>
+            <label>
+              Rejection reason (optional)
+              <input
+                maxLength={500}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </label>
+            {latest.structured.tags
+              .filter((t) => !data.rejected?.includes("tag:" + t.label))
+              .map((tag) => (
+                <div key={tag.label}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={selectedTags.includes(tag.label)}
+                      onChange={(event) => {
+                        setConfirmed(false);
+                        setSelectedTags((current) =>
+                          event.target.checked
+                            ? [...current, tag.label]
+                            : current.filter((value) => value !== tag.label),
+                        );
+                      }}
+                      disabled={acting}
+                    />{" "}
+                    {tag.label}{" "}
+                    {data.item.tags?.includes(tag.label) && "(already present)"}
+                    <small> — {tag.reason}</small>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={acting}
+                    onClick={() =>
+                      void decide("reject-option", "tag:" + tag.label)
+                    }
+                  >
+                    Reject {tag.label}
+                  </button>
+                </div>
+              ))}
           </fieldset>
           <fieldset>
             <legend>Suggested project connections</legend>
-            {latest.structured.projects.map((project) => {
-              const candidate = latest.projectCandidates.find(
-                (entry) => entry.id === project.projectId,
-              );
-              return (
-                <label key={project.projectId}>
-                  <input
-                    type="checkbox"
-                    checked={selectedProjects.includes(project.projectId)}
-                    onChange={(event) => {
-                      setConfirmed(false);
-                      setSelectedProjects((current) =>
-                        event.target.checked
-                          ? [...current, project.projectId]
-                          : current.filter(
-                              (value) => value !== project.projectId,
-                            ),
-                      );
-                    }}
-                    disabled={acting}
-                  />{" "}
-                  {candidate?.name ?? project.projectId}
-                  <small> — {project.reason}</small>
-                </label>
-              );
-            })}
+            {latest.structured.projects
+              .filter((p) => !data.rejected?.includes("project:" + p.projectId))
+              .map((project) => {
+                const candidate = latest.projectCandidates.find(
+                  (entry) => entry.id === project.projectId,
+                );
+                return (
+                  <div key={project.projectId}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selectedProjects.includes(project.projectId)}
+                        onChange={(event) => {
+                          setConfirmed(false);
+                          setSelectedProjects((current) =>
+                            event.target.checked
+                              ? [...current, project.projectId]
+                              : current.filter(
+                                  (value) => value !== project.projectId,
+                                ),
+                          );
+                        }}
+                        disabled={acting}
+                      />{" "}
+                      {candidate?.name ?? project.projectId}
+                      <small> — {project.reason}</small>
+                    </label>
+                    {data.item.body && (
+                      <blockquote aria-label="Saved source excerpt">
+                        {searchExcerpt(data.item.body, candidate?.name ?? "") ??
+                          data.item.body.slice(0, 220)}
+                      </blockquote>
+                    )}
+                    <button
+                      type="button"
+                      disabled={acting}
+                      onClick={() =>
+                        void decide(
+                          "reject-option",
+                          "project:" + project.projectId,
+                        )
+                      }
+                    >
+                      Reject {candidate?.name ?? "project"}
+                    </button>
+                  </div>
+                );
+              })}
           </fieldset>
           <label>
             <input
@@ -306,6 +360,20 @@ export function LibrarySuggestionPanel({ itemId }: { itemId: string }) {
               onChange={(event) => setConfirmed(event.target.checked)}
               disabled={acting}
             />{" "}
+            {selectedTags.length + selectedProjects.length > 0 && (
+              <span>
+                Batch preview ·{" "}
+                {[
+                  ...selectedTags,
+                  ...selectedProjects.map(
+                    (id) =>
+                      latest.projectCandidates.find((p) => p.id === id)?.name ??
+                      id,
+                  ),
+                ].join(", ")}
+                .{" "}
+              </span>
+            )}
             I reviewed this exact suggestion and want to apply the selected
             changes.
           </label>
@@ -483,6 +551,15 @@ export function LibrarySuggestionPanel({ itemId }: { itemId: string }) {
             Refresh context
           </button>
         </details>
+      )}
+      {latest?.status === "applied" && (
+        <button
+          type="button"
+          disabled={acting}
+          onClick={() => void decide("undo")}
+        >
+          Undo applied batch
+        </button>
       )}
       {error && <p role="alert">{error}</p>}
     </section>

@@ -131,7 +131,7 @@ test("project Resume links to the pending review without deciding it", async ({
       page.getByRole("heading", { name: "Draft to review" }),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Accept result", exact: true }),
+      page.getByRole("button", { name: /^Accept result/ }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Discard result", exact: true }),

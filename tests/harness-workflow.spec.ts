@@ -137,10 +137,10 @@ test("OpenCode drafts, preserves revisions, and waits for acceptance", async ({
     const mobile = await phone.newPage();
     await mobile.goto(`/quests/${quest.id}`);
     await mobile
-      .getByRole("button", { name: "Assign quest", exact: true })
+      .getByRole("button", { name: "Assign task", exact: true })
       .click();
     const dialog = mobile.getByRole("dialog", {
-      name: "Assign quest",
+      name: "Assign task",
       exact: true,
     });
     await expect(dialog.locator(".simulation-option-banner")).toHaveText(

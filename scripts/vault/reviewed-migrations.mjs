@@ -28,6 +28,7 @@ export const COMPANION_HARNESS_MIGRATION = "0056_companion_default_harness";
 export const AGENT_PROMPTS_MIGRATION = "0057_agent_prompts";
 export const NOTE_RELATION_RESOLUTIONS_MIGRATION =
   "0058_note_relation_resolutions";
+export const WORKFLOW_PROMPT_CATALOG_MIGRATION = "0059_workflow_prompt_catalog";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -50,65 +51,76 @@ export function splitReviewedImportMigrations(migrations) {
   if (first === -1) return { base: migrations, reviewed: false };
   const projectResumeIndex = migrations.indexOf(PROJECT_RESUME_MIGRATION);
   const hasProjectResumeIntent = projectResumeIndex !== -1;
+  // Historical disposable schemas can remove the promoted 0044 marker while
+  // retaining later additive migrations. Identify the reviewed prefix before
+  // validating that later tail instead of treating the entire suffix as the
+  // reviewed import ledger.
+  const reviewedWithMovement = [
+    ...REVIEWED_IMPORT_MIGRATIONS,
+    ...MOVEMENT_REVIEW_MIGRATIONS,
+  ];
+  const reviewedOnlyPrefix = migrations.slice(
+    first,
+    first + REVIEWED_IMPORT_MIGRATIONS.length,
+  );
+  const movementPrefix = migrations.slice(
+    first,
+    first + reviewedWithMovement.length,
+  );
+  const reviewedPrefixLength =
+    canonicalJson(movementPrefix) === canonicalJson(reviewedWithMovement)
+      ? reviewedWithMovement.length
+      : canonicalJson(reviewedOnlyPrefix) ===
+          canonicalJson(REVIEWED_IMPORT_MIGRATIONS)
+        ? REVIEWED_IMPORT_MIGRATIONS.length
+        : 0;
+  const reviewedTailStart = first + reviewedPrefixLength;
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
-    : [];
-  const hasRelationResolutions =
-    taskSuffix.at(-1) === NOTE_RELATION_RESOLUTIONS_MIGRATION;
-  const suffixBeforeResolutions = hasRelationResolutions
-    ? taskSuffix.slice(0, -1)
-    : taskSuffix;
-  const hasAgentPrompts =
-    suffixBeforeResolutions.at(-1) === AGENT_PROMPTS_MIGRATION;
-  const suffixBeforePrompts = hasAgentPrompts
-    ? suffixBeforeResolutions.slice(0, -1)
-    : suffixBeforeResolutions;
-  const hasCompanionHarness =
-    suffixBeforePrompts.at(-1) === COMPANION_HARNESS_MIGRATION;
-  const suffixBeforeCompanion = hasCompanionHarness
-    ? suffixBeforePrompts.slice(0, -1)
-    : suffixBeforePrompts;
-  const hasWeeklyRollover =
-    suffixBeforeCompanion.at(-1) === WEEKLY_ROLLOVER_MIGRATION;
-  const hasTaskArchive =
-    suffixBeforeCompanion.at(hasWeeklyRollover ? -2 : -1) ===
-    TASK_ARCHIVE_MIGRATION;
-  const trailingMigrationCount =
-    (hasTaskArchive ? 1 : 0) +
-    (hasWeeklyRollover ? 1 : 0) +
-    (hasCompanionHarness ? 1 : 0) +
-    (hasAgentPrompts ? 1 : 0) +
-    (hasRelationResolutions ? 1 : 0);
-  const hqSuffix = taskSuffix.slice(
-    TASK_MIGRATIONS.length,
-    trailingMigrationCount ? -trailingMigrationCount : undefined,
-  );
-  const hasHqMigration = hqSuffix.length > 0;
-  if (
-    hasProjectResumeIntent &&
-    taskSuffix.length > 0 &&
-    ((hasCompanionHarness && !hasWeeklyRollover) ||
-      (hasAgentPrompts && !hasCompanionHarness) ||
-      (hasRelationResolutions && !hasAgentPrompts) ||
-      (hasWeeklyRollover && !hasTaskArchive) ||
-      (hasTaskArchive && !hasHqMigration) ||
-      taskSuffix.length < TASK_MIGRATIONS.length ||
-      canonicalJson(taskSuffix.slice(0, TASK_MIGRATIONS.length)) !==
-        canonicalJson(TASK_MIGRATIONS) ||
-      (hasHqMigration &&
-        canonicalJson(hqSuffix) !== canonicalJson(HQ_MIGRATIONS)))
-  )
+    : migrations.slice(reviewedTailStart);
+  const milestones = [
+    [TASK_MIGRATIONS, "taskPlanning"],
+    [HQ_MIGRATIONS, "hqMigration"],
+    [[TASK_ARCHIVE_MIGRATION], "taskArchive"],
+    [[WEEKLY_ROLLOVER_MIGRATION], "weeklyRollover"],
+    [[COMPANION_HARNESS_MIGRATION], "companionHarness"],
+    [[AGENT_PROMPTS_MIGRATION], "agentPrompts"],
+    [[NOTE_RELATION_RESOLUTIONS_MIGRATION], "noteRelationResolutions"],
+    [[WORKFLOW_PROMPT_CATALOG_MIGRATION], "workflowPromptCatalog"],
+    [["0060_native_source_provenance"], "nativeSources"],
+    [["0061_scratch_conversion_undo"], "scratchUndo"],
+    [["0062_product_workflows"], "productWorkflows"],
+    [["0063_workflow_prompt_extensions"], "workflowPromptExtensions"],
+    [["0064_m17_live_scope_compatibility"], "movementScopeCompatibility"],
+    [["0065_offline_sync"], "offlineSync"],
+    [["0066_image_storage_representations"], "imageStorageRepresentations"],
+    [["0067_attachment_upload_sessions"], "attachmentUploadSessions"],
+    [["0068_offline_operation_receipts"], "offlineOperationReceipts"],
+    // M28's wire-identity extension is additive to the upload session.
+    [["0069_attachment_upload_wire_identity"], "attachmentUploadWireIdentity"],
+  ];
+  const applied = {};
+  let offset = 0;
+  for (const [ids, name] of milestones) {
+    if (offset === taskSuffix.length) break;
+    if (
+      canonicalJson(taskSuffix.slice(offset, offset + ids.length)) !==
+      canonicalJson(ids)
+    )
+      throw new Error(
+        "reviewed import migration ledger is incomplete or unavailable",
+      );
+    applied[name] = true;
+    offset += ids.length;
+  }
+  if (offset !== taskSuffix.length)
     throw new Error(
       "reviewed import migration ledger is incomplete or unavailable",
     );
   const suffix = migrations.slice(
     first,
-    hasProjectResumeIntent ? projectResumeIndex : undefined,
+    hasProjectResumeIntent ? projectResumeIndex : reviewedTailStart,
   );
-  const reviewedWithMovement = [
-    ...REVIEWED_IMPORT_MIGRATIONS,
-    ...MOVEMENT_REVIEW_MIGRATIONS,
-  ];
   const reviewedOnly =
     canonicalJson(suffix) === canonicalJson(REVIEWED_IMPORT_MIGRATIONS);
   const movementReviewed =
@@ -125,12 +137,6 @@ export function splitReviewedImportMigrations(migrations) {
     base: migrations.slice(0, first),
     reviewed: true,
     movementReview: movementReviewed,
-    ...(taskSuffix.length && { taskPlanning: true }),
-    ...(hasHqMigration && { hqMigration: true }),
-    ...(hasTaskArchive && { taskArchive: true }),
-    ...(hasWeeklyRollover && { weeklyRollover: true }),
-    ...(hasCompanionHarness && { companionHarness: true }),
-    ...(hasAgentPrompts && { agentPrompts: true }),
-    ...(hasRelationResolutions && { noteRelationResolutions: true }),
+    ...applied,
   };
 }

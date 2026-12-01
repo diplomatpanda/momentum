@@ -34,6 +34,7 @@ export async function PATCH(request: Request, { params }: Context) {
   const { id } = await params;
   if (!isItemId(id)) return mutationNotFound("Quest not found.");
   const body = await readJsonBody(request);
+  if (body instanceof Response) return body;
   if (
     !body ||
     !Number.isSafeInteger(body.version) ||

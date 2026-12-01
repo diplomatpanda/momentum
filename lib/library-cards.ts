@@ -17,12 +17,14 @@ export type LibraryCard = {
   searchSnippet?: string;
   tags: string[];
   source?: string;
+  reviewDecision?: "pending" | "accepted" | "deferred" | null;
 };
 
 export type LibraryCardsResponse = {
   items: LibraryCard[];
   nextCursor: string | null;
   total?: number;
+  subtypeCounts?: Record<string, number>;
 };
 
 export type LibraryCardPage = LibraryCardsResponse;
@@ -33,6 +35,12 @@ export type LibraryCardsFilter = {
   subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
   status?: "active" | "archived" | "all";
   tag?: string;
+  tags?: string[];
+  tagMode?: "all" | "any";
+  unresolved?: boolean;
+  archiveMonth?: string;
+  outstanding?: boolean;
+  unfiled?: boolean;
   sort?: "relevance" | "recent";
   cursor?: string;
 };
@@ -48,7 +56,13 @@ export function libraryCardsQuery(filter: LibraryCardsFilter) {
     for (const subtype of subtypes) params.append("subtype", subtype);
   }
   if (filter.status) params.set("status", filter.status);
-  if (filter.tag) params.set("tag", filter.tag);
+  for (const tag of filter.tags ?? (filter.tag ? [filter.tag] : []))
+    params.append("tag", tag);
+  if (filter.tagMode) params.set("tagMode", filter.tagMode);
+  if (filter.unresolved) params.set("unresolved", "true");
+  if (filter.archiveMonth) params.set("archiveMonth", filter.archiveMonth);
+  if (filter.outstanding) params.set("outstanding", "true");
+  if (filter.unfiled) params.set("unfiled", "true");
   if (filter.sort) params.set("sort", filter.sort);
   if (filter.cursor) params.set("cursor", filter.cursor);
   return params.toString();
@@ -85,6 +99,9 @@ export async function readLibraryCards(
     items: payload.items as LibraryCard[],
     nextCursor: payload.nextCursor ?? null,
     ...(typeof payload.total === "number" ? { total: payload.total } : {}),
+    ...(payload.subtypeCounts && typeof payload.subtypeCounts === "object"
+      ? { subtypeCounts: payload.subtypeCounts as Record<string, number> }
+      : {}),
   };
 }
 

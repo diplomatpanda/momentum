@@ -265,6 +265,14 @@ export const contentAssetBlobs = pgTable(
     byteSize: bigint("byte_size", { mode: "number" }).notNull(),
     state: text("state").notNull(),
     stagingName: text("staging_name"),
+    storageFormat: text("storage_format").notNull().default("raw"),
+    // SQL migration 0066 fills these for legacy raw rows in a trigger. The
+    // Drizzle defaults keep old raw writers source-compatible during rollout.
+    storedChecksumSha256: text("stored_checksum_sha256").notNull().default(""),
+    storedByteSize: bigint("stored_byte_size", { mode: "number" })
+      .notNull()
+      .default(0),
+    originalMediaType: text("original_media_type"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -329,6 +337,59 @@ export const contentItemAttachments = pgTable(
 );
 
 export type ContentItemAttachment = typeof contentItemAttachments.$inferSelect;
+
+export const attachmentUploadSessions = pgTable(
+  "attachment_upload_sessions",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    id: uuid("id").primaryKey(),
+    requestId: uuid("request_id").notNull(),
+    contentItemId: uuid("content_item_id").notNull(),
+    sourceKey: text("source_key").notNull(),
+    originalReference: text("original_reference").notNull(),
+    sourceMediaType: text("source_media_type"),
+    detectedMediaType: text("detected_media_type").notNull(),
+    checksumSha256: text("checksum_sha256").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    originalChecksumSha256: text("original_checksum_sha256"),
+    originalByteSize: bigint("original_byte_size", { mode: "number" }),
+    wireEncoding: text("wire_encoding").notNull().default("identity"),
+    position: integer("position").notNull(),
+    caption: text("caption"),
+    receivedBytes: bigint("received_bytes", { mode: "number" })
+      .notNull()
+      .default(0),
+    state: text("state").notNull().default("open"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    itemFk: foreignKey({
+      columns: [table.ownerKey, table.contentItemId],
+      foreignColumns: [contentItems.ownerKey, contentItems.id],
+      name: "attachment_upload_sessions_item_fk",
+    }),
+    requestUnique: unique("attachment_upload_sessions_request_unique").on(
+      table.ownerKey,
+      table.requestId,
+    ),
+    itemSourceUnique: unique(
+      "attachment_upload_sessions_item_source_unique",
+    ).on(table.ownerKey, table.contentItemId, table.sourceKey),
+    expiryIdx: index("attachment_upload_sessions_expiry_idx").on(
+      table.state,
+      table.expiresAt,
+    ),
+  }),
+);
+
+export type AttachmentUploadSession =
+  typeof attachmentUploadSessions.$inferSelect;
 
 export const contentItemGalleryOccurrences = pgTable(
   "content_item_gallery_occurrences",

@@ -44,6 +44,11 @@ export type FollowUpActionRequest = {
   expectedSnoozedUntil: string | null;
   requestedFollowUpOn: string | null;
   requestedSnoozedUntil: string | null;
+  resultingInteraction?: {
+    occurredAt: string;
+    summary: string;
+    channel: string;
+  };
 };
 
 export class FollowUpTransitionError extends Error {

@@ -1,5 +1,5 @@
 import { eq, or, and, desc, sql } from "drizzle-orm";
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import { contentItems, type ContentItem } from "./schema";
 import { scratchTag, type LibraryContentKind } from "../library-kinds";
 import {
@@ -65,7 +65,7 @@ export async function createContentItem(input: CreateContentInput) {
         )
       : (input.tags ?? []);
   const row = {
-    id: crypto.randomUUID(),
+    id: newEntityId("library", input.requestId),
     requestId: input.requestId,
     kind: originalUrl ? "Link" : "Note",
     title: titleFor(text),
@@ -126,6 +126,12 @@ type LibraryMatch = {
   statusFilter?: ContentItemStatusFilter;
   kind?: LibraryContentKind;
   tag?: string;
+  tags?: string[];
+  tagMode?: "all" | "any";
+  unresolved?: boolean;
+  archiveMonth?: string;
+  outstanding?: boolean;
+  unfiled?: boolean;
   subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
 };
 
@@ -144,8 +150,49 @@ function libraryMatch(options: LibraryMatch) {
         : options.kind
           ? eq(contentItems.kind, options.kind)
           : undefined,
-      options.tag
-        ? sql`${contentItems.tags} @> ARRAY[${options.tag}]::text[]`
+      options.tags?.length
+        ? options.tagMode === "any"
+          ? sql`${contentItems.tags} && ARRAY[${sql.join(
+              options.tags.map((tag) => sql`${tag}`),
+              sql`, `,
+            )}]::text[]`
+          : sql`${contentItems.tags} @> ARRAY[${sql.join(
+              options.tags.map((tag) => sql`${tag}`),
+              sql`, `,
+            )}]::text[]`
+        : options.tag
+          ? sql`${contentItems.tags} @> ARRAY[${options.tag}]::text[]`
+          : undefined,
+      options.unresolved
+        ? sql`EXISTS (
+            SELECT 1 FROM note_relations nr
+            WHERE nr.owner_key='local' AND nr.source_item_id=${contentItems.id}
+              AND nr.relation_status='active'
+              AND nr.target_status IN ('unresolved','ambiguous')
+          )`
+        : undefined,
+      options.archiveMonth
+        ? sql`to_char(${contentItems.archivedAt}, 'YYYY-MM') = ${options.archiveMonth}`
+        : undefined,
+      options.outstanding
+        ? sql`EXISTS (
+            SELECT 1 FROM review_collection_members rcm
+            WHERE rcm.owner_key='local' AND rcm.item_id=${contentItems.id}
+              AND rcm.member_status='active' AND rcm.decision='pending'
+          )`
+        : undefined,
+      options.unfiled
+        ? sql`coalesce(array_length(${contentItems.tags}, 1), 0) = 0
+            AND NOT EXISTS (
+              SELECT 1 FROM project_library_items pli
+              JOIN projects p ON p.id = pli.project_id
+              WHERE pli.item_id=${contentItems.id} AND p.owner_key='local'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM review_collection_members rcm
+              WHERE rcm.owner_key='local' AND rcm.item_id=${contentItems.id}
+                AND rcm.member_status='active'
+            )`
         : undefined,
       ...(options.subtype
         ? (Array.isArray(options.subtype)
@@ -174,6 +221,28 @@ export type LibraryCardPosition = { rank: number; updated: string; id: string };
 export async function countLibraryCards(options: LibraryMatch) {
   const { db } = getDb();
   return db.$count(contentItems, and(...libraryMatch(options).conditions));
+}
+
+export async function countLibraryNoteSubtypes(
+  statusFilter: ContentItemStatusFilter = "active",
+) {
+  const { sql } = getDb();
+  const rows = await sql<{ subtype: string; count: number }[]>`
+    SELECT CASE
+      WHEN kind='Link' OR tags @> ARRAY['subtype:link']::text[] OR tags @> ARRAY['type:link']::text[] OR tags @> ARRAY['link']::text[] THEN 'link'
+      WHEN tags @> ARRAY['subtype:resource']::text[] OR tags @> ARRAY['type:resource']::text[] OR tags @> ARRAY['resource']::text[] THEN 'resource'
+      WHEN tags @> ARRAY['subtype:gallery']::text[] OR tags @> ARRAY['type:gallery']::text[] OR tags @> ARRAY['gallery']::text[] THEN 'gallery'
+      WHEN tags @> ARRAY['subtype:tool']::text[] OR tags @> ARRAY['type:tool']::text[] OR tags @> ARRAY['tool']::text[] THEN 'tool'
+      ELSE 'note'
+    END AS subtype, count(*)::int
+    FROM content_items
+    WHERE owner_key='local' AND kind IN ('Note','Link')
+      AND (${statusFilter === "all"} OR status=${statusFilter})
+    GROUP BY 1 ORDER BY 1
+  `;
+  return Object.fromEntries(
+    rows.map((row) => [row.subtype, Number(row.count)]),
+  );
 }
 
 export async function listLibraryCardRows(
@@ -206,6 +275,12 @@ export async function listLibraryCardRows(
       body: sql<string>`coalesce(${contentItems.userComment}, ${contentItems.body})`,
       searchBody: options.query ? contentItems.body : sql<string>`''`,
       source: sql<string | null>`left(${contentItems.originalUrl}, 512)`,
+      reviewDecision: sql<string | null>`(
+        SELECT m.decision FROM review_collection_members m
+        WHERE m.owner_key='local' AND m.item_id=${contentItems.id}
+          AND m.member_status='active'
+        ORDER BY m.updated_at DESC, m.id DESC LIMIT 1
+      )`,
       noteSubtype: sql<string>`CASE
         WHEN ${contentItems.kind} = 'Link' THEN 'link'
         WHEN ${contentItems.tags} @> ARRAY['subtype:resource']::text[] OR ${contentItems.tags} @> ARRAY['type:resource']::text[] OR ${contentItems.tags} @> ARRAY['resource']::text[] THEN 'resource'
@@ -255,12 +330,17 @@ export async function listContentItems(
   return rows.map(projectLibraryNote);
 }
 
-export function listScratchItems() {
+export function listScratchItems(
+  options: { query?: string; offset?: number; limit?: number } = {},
+) {
   const { db } = getDb();
   const { conditions } = libraryMatch({
     statusFilter: "active",
     tag: scratchTag,
+    query: options.query,
   });
+  const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
+  const offset = Math.max(options.offset ?? 0, 0);
   return db
     .select({
       id: contentItems.id,
@@ -270,7 +350,63 @@ export function listScratchItems() {
     })
     .from(contentItems)
     .where(and(eq(contentItems.ownerKey, "local"), ...conditions))
-    .orderBy(desc(contentItems.capturedAt), contentItems.id);
+    .orderBy(desc(contentItems.capturedAt), contentItems.id)
+    .limit(limit)
+    .offset(offset);
+}
+
+export async function listScratchPage(
+  options: {
+    query?: string;
+    limit?: number;
+    sort?: "newest" | "oldest";
+    after?: { capturedAt: string; id: string };
+  } = {},
+) {
+  const { db } = getDb();
+  const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
+  const { conditions } = libraryMatch({
+    statusFilter: "active",
+    tag: scratchTag,
+    query: options.query,
+  });
+  const cursor = options.after
+    ? options.sort === "oldest"
+      ? sql`(${contentItems.capturedAt} > ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} > ${options.after.id}::uuid))`
+      : sql`(${contentItems.capturedAt} < ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} < ${options.after.id}::uuid))`
+    : undefined;
+  const pageConditions = [...conditions, cursor];
+  const rows = await db
+    .select({
+      id: contentItems.id,
+      title: contentItems.title,
+      context: contentItems.userComment,
+      version: contentItems.version,
+      capturedAt: contentItems.capturedAt,
+    })
+    .from(contentItems)
+    .where(and(eq(contentItems.ownerKey, "local"), ...pageConditions))
+    .orderBy(
+      options.sort === "oldest"
+        ? contentItems.capturedAt
+        : desc(contentItems.capturedAt),
+      options.sort === "oldest"
+        ? contentItems.id
+        : sql`${contentItems.id} DESC`,
+    )
+    .limit(limit + 1);
+  const total = await db.$count(contentItems, and(...conditions));
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    items: page,
+    total,
+    hasMore: rows.length > limit,
+    nextCursor:
+      rows.length > limit && last
+        ? `${new Date(last.capturedAt).toISOString()}|${last.id}`
+        : null,
+  };
 }
 
 /** Search with database-side ranking and a small look-ahead for the cap flag. */

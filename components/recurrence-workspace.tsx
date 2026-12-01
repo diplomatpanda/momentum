@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { Project } from "../lib/workspace";
 import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
+import {
+  projectHref,
+  taskHref,
+  workspaceLabels,
+} from "../lib/workspace-destinations";
 
 type Mode = "project" | "quest";
 type Frequency = "daily" | "weekly" | "monthly";
@@ -290,6 +295,10 @@ export function RecurrenceWorkspace({
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [overdue, setOverdue] = useState<
+    Array<{ recurrence: Recurrence; dates: DateRow[] }>
+  >([]);
+  const [overdueBusy, setOverdueBusy] = useState(false);
   const templates = form.mode === "project" ? projectTemplates : questTemplates;
 
   async function loadRecurrences() {
@@ -304,6 +313,33 @@ export function RecurrenceWorkspace({
       setError(message);
       setUnavailable((reason as { status?: number })?.status === 503);
       setStatus("Schedules are not available in this environment.");
+    }
+  }
+
+  async function loadOverdue() {
+    setOverdueBusy(true);
+    setError("");
+    try {
+      const results = await Promise.all(
+        recurrences.map(async (recurrence) => {
+          const body = (await jsonRequest(
+            "/api/recurrences/" + recurrence.id,
+          )) as History;
+          return {
+            recurrence,
+            dates: body.dates.filter((date) => date.timing === "missed"),
+          };
+        }),
+      );
+      setOverdue(results.filter((result) => result.dates.length > 0));
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Could not load overdue occurrences.",
+      );
+    } finally {
+      setOverdueBusy(false);
     }
   }
 
@@ -660,7 +696,7 @@ export function RecurrenceWorkspace({
     <main className="workspace-shell recurrence-shell">
       <header className="workspace-heading recurrence-heading">
         <div>
-          <p className="eyebrow">Quest planning</p>
+          <p className="eyebrow">Task planning</p>
           <h1 tabIndex={-1}>Recurrence</h1>
           <p className="workspace-subtitle">
             Preview dates from a template, then choose which ones to create.
@@ -668,7 +704,7 @@ export function RecurrenceWorkspace({
         </div>
         <div className="workspace-actions">
           <Link className="secondary-button" href="/tasks">
-            Back to quests
+            Back to {workspaceLabels.tasks}
           </Link>
           <button
             className="primary-button"
@@ -748,8 +784,8 @@ export function RecurrenceWorkspace({
                       {recurrence.mode === "project"
                         ? "Project sequence"
                         : recurrence.targetProjectId
-                          ? "Quest in project"
-                          : "Standalone quest"}
+                          ? "Task in project"
+                          : "Standalone task"}
                     </span>
                     <span>{readableSchedule(recurrence.schedule)}</span>
                     <span className="workspace-state">{recurrence.state}</span>
@@ -773,8 +809,48 @@ export function RecurrenceWorkspace({
               onClick={() => beginCreate("quest")}
               disabled={!questTemplates.length}
             >
-              Quest routine
+              Task routine
             </button>
+          </div>
+          <div className="workspace-panel recurrence-overdue-panel">
+            <div className="recurrence-section-heading">
+              <h3>Overdue across routines</h3>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => void loadOverdue()}
+                disabled={overdueBusy || recurrences.length === 0}
+              >
+                {overdueBusy ? "Checking…" : "View overdue occurrences"}
+              </button>
+            </div>
+            {overdue.length > 0 && (
+              <ul>
+                {overdue.map((result) => (
+                  <li key={result.recurrence.id}>
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => void loadHistory(result.recurrence.id)}
+                    >
+                      {templateLabel(
+                        result.recurrence.mode,
+                        result.recurrence.templateId,
+                        projectTemplates,
+                        questTemplates,
+                      )}
+                    </button>
+                    <span>
+                      {result.dates.length} missed · latest{" "}
+                      {readableDate(result.dates[0]?.effectiveDueOn)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {overdue.length === 0 && !overdueBusy && (
+              <p className="muted">No overdue occurrences loaded.</p>
+            )}
           </div>
         </section>
 
@@ -868,7 +944,7 @@ export function RecurrenceWorkspace({
                       setPreview(null);
                     }}
                   >
-                    <option value="">Standalone quest</option>
+                    <option value="">Standalone task</option>
                     {projects.map((project) => (
                       <option key={project.id} value={project.id}>
                         {project.name} · v{project.version}
@@ -1139,6 +1215,38 @@ export function RecurrenceWorkspace({
                   {readableDate(actionableDates[0].effectiveScheduledOn)}
                 </p>
               )}
+              {actionableDates.length > 0 && (
+                <section
+                  className="recurrence-upcoming"
+                  aria-labelledby="recurrence-upcoming-title"
+                >
+                  <h3 id="recurrence-upcoming-title">Next three occurrences</h3>
+                  <ol>
+                    {actionableDates.slice(0, 3).map((row) => (
+                      <li key={row.occurrenceKey}>
+                        <time dateTime={row.effectiveScheduledOn}>
+                          {readableDate(row.effectiveScheduledOn)}
+                        </time>
+                        <span>due {readableDate(row.effectiveDueOn)}</span>
+                        {selected.recurrence.schedule.timezone !==
+                          Intl.DateTimeFormat().resolvedOptions().timeZone && (
+                          <span className="workspace-form-note">
+                            Local:{" "}
+                            {new Intl.DateTimeFormat(undefined, {
+                              dateStyle: "medium",
+                              timeZone:
+                                Intl.DateTimeFormat().resolvedOptions()
+                                  .timeZone,
+                            }).format(
+                              new Date(`${row.effectiveScheduledOn}T00:00:00Z`),
+                            )}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
               <div className="recurrence-dates">
                 <h3>Actionable dates</h3>
                 {actionableDates.length === 0 ? (
@@ -1221,15 +1329,13 @@ export function RecurrenceWorkspace({
                           </button>
                         )}
                         {row.instanceProjectId && (
-                          <Link
-                            href={`/quests/projects/${row.instanceProjectId}`}
-                          >
+                          <Link href={projectHref(row.instanceProjectId)}>
                             Open project
                           </Link>
                         )}
                         {row.instanceQuestId && (
-                          <Link href={`/tasks/${row.instanceQuestId}`}>
-                            Open quest
+                          <Link href={taskHref(row.instanceQuestId)}>
+                            Open task
                           </Link>
                         )}
                       </li>

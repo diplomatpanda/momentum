@@ -6,7 +6,7 @@ import {
 } from "../../components/workspace-quests";
 import { getContentItem } from "../../lib/db/library";
 import { isItemId } from "../../lib/db/http";
-import { getWorkspace } from "../../lib/db/workspace";
+import { getWorkspace, latestCoordinatorTaskIds } from "../../lib/db/workspace";
 
 export const dynamic = "force-dynamic";
 type PageProps = {
@@ -18,12 +18,24 @@ export const metadata = { title: "Momentum · Tasks" };
 export default async function TasksPage({ searchParams }: PageProps) {
   const params = await searchParams;
   if (params.view === "weekly") redirect("/#weekly-shortlist");
-  const [workspace, groups] = await Promise.all([
-    getWorkspace({ includeArchivedTasks: true }).catch(() => null),
+  const focus = typeof params.focus === "string" ? params.focus : "";
+  const [workspace, groups, focusedTaskIds] = await Promise.all([
+    getWorkspace().catch(() => null),
     listQuestGroups().catch(() => null),
+    focus === "new"
+      ? latestCoordinatorTaskIds().catch(() => [])
+      : Promise.resolve([] as string[]),
   ]);
   if (!workspace) return <WorkspaceUnavailable />;
   const initialNewProject = params.new === "project";
+  const taskQuery =
+    focus === "new"
+      ? `__ids:${focusedTaskIds.join(",")}`
+      : typeof params.taskQuery === "string"
+        ? params.taskQuery
+        : "";
+  const projectFilter =
+    typeof params.project === "string" ? params.project : "";
   const sourceItemId = Array.isArray(params.sourceItemId)
     ? params.sourceItemId[0]
     : params.sourceItemId;
@@ -47,12 +59,24 @@ export default async function TasksPage({ searchParams }: PageProps) {
       : sourceResult.issue;
   return (
     <TasksWorkspace
-      key={`${initialNewProject}:${sourceItem?.id ?? sourceItemId ?? ""}:${sourceIssue ?? ""}`}
+      key={
+        initialNewProject +
+        ":" +
+        (sourceItem?.id ?? sourceItemId ?? "") +
+        ":" +
+        (sourceIssue ?? "") +
+        ":" +
+        taskQuery +
+        ":" +
+        projectFilter
+      }
       workspace={workspace}
       groups={groups}
       initialNewProject={initialNewProject}
       initialSourceItem={sourceReference}
       initialSourceIssue={sourceIssue}
+      initialTaskSearch={taskQuery}
+      initialProjectFilter={projectFilter}
     />
   );
 }

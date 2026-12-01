@@ -108,6 +108,20 @@
   gap: 0.5rem;
 }
 
+.library-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.library-preview-diff {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
 @media (max-width: 640px) {
   .people-intro-actions {
     align-items: stretch;

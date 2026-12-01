@@ -64,6 +64,7 @@ export type CoordinatorOwnerReview = {
     checksum: string;
   };
   proposal: ReturnType<typeof coordinatorEffectiveProposal>;
+  targetLabels: Record<string, string>;
   events: CoordinatorPersistenceRecipe["events"];
 };
 
@@ -95,6 +96,49 @@ function coordinatorAdapter(row: Row): "mock" | "opencode" | "opencode-go" {
   if (destination === "opencode" && adapter === "mock")
     integrity("OpenCode coordinator row has a mock adapter.");
   return adapter;
+}
+
+async function readTargetLabels(
+  tx: Tx,
+  proposal: ReturnType<typeof coordinatorEffectiveProposal>["proposal"],
+) {
+  const edits = [
+    ...proposal.projectEdits,
+    ...proposal.questEdits,
+    ...proposal.prerequisiteEdits,
+  ];
+  const projectIds = edits.flatMap((edit) => {
+    const value = edit.payload as Record<string, unknown>;
+    return edit.kind === "project" && edit.targetId
+      ? [edit.targetId]
+      : edit.kind === "quest" && typeof value.projectId === "string"
+        ? [value.projectId]
+        : [];
+  });
+  const questIds = edits.flatMap((edit) => {
+    const value = edit.payload as Record<string, unknown>;
+    return edit.kind === "quest" && edit.targetId
+      ? [edit.targetId]
+      : edit.kind === "prerequisite"
+        ? [value.questId, value.prerequisiteQuestId].filter(
+            (id): id is string => typeof id === "string",
+          )
+        : [];
+  });
+  const [projects, quests] = await Promise.all([
+    projectIds.length
+      ? tx`SELECT id,name FROM projects
+        WHERE owner_key='local' AND id IN ${tx(projectIds)}`
+      : [],
+    questIds.length
+      ? tx`SELECT id,title FROM quests
+        WHERE owner_key='local' AND id IN ${tx(questIds)}`
+      : [],
+  ]);
+  return Object.fromEntries([
+    ...projects.map((row) => [String(row.id), String(row.name)]),
+    ...quests.map((row) => [String(row.id), String(row.title)]),
+  ]);
 }
 
 function coordinatorDestination(row: Row): "mock" | "opencode" {
@@ -298,6 +342,7 @@ export async function readCoordinatorOwnerReviewInTransaction(
     );
     const proposal = effective.proposal;
     const proposalVersion = effective.proposalVersion;
+    const targetLabels = await readTargetLabels(tx, proposal);
     const edits = [
       ...proposal.projectEdits,
       ...proposal.questEdits,
@@ -349,6 +394,7 @@ export async function readCoordinatorOwnerReviewInTransaction(
           effective.selectionFingerprint ||
           coordinatorSelectionFingerprint(selection),
       },
+      targetLabels,
       events: normalizedEvents as CoordinatorPersistenceRecipe["events"],
     };
   }
@@ -358,6 +404,7 @@ export async function readCoordinatorOwnerReviewInTransaction(
     recipe.artifact.body,
     recipe.events as unknown as Row[],
   );
+  const targetLabels = await readTargetLabels(tx, effective.proposal);
   return {
     run: {
       id: recipe.run.id,
@@ -385,6 +432,7 @@ export async function readCoordinatorOwnerReviewInTransaction(
     },
     artifact: recipe.artifact,
     proposal: effective,
+    targetLabels,
     events: recipe.events,
   };
 }

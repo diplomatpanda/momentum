@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Search, and Crew, with Workshop and Offline work available on desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Search, and Crew, with Workshop and Sync & storage available on phones and desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Ctrl/Cmd+K` opens universal search, and `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
@@ -73,7 +73,7 @@ field. Closing the dialog ends the batch.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make task / Skip / Archive.
-- Obsidian originals keeps the submitted search, family, and page when you open an original and return to the list.
+- Library shows the saved source passage and linked tasks. The repair queue groups unresolved links by their literal target.
 - Returning to a saved-item list restores its visible card within that view.
   Returning to a Library search restores its query, filters and last result.
 

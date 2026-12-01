@@ -55,11 +55,15 @@ test("compares immutable drafts and follows a citation to the supplied source ve
     await sql`INSERT INTO run_artifacts(id,run_id,body,checksum)
       VALUES(${crypto.randomUUID()},${previousId},${original},'original-checksum'),(${crypto.randomUUID()},${revisionId},${revised},'revision-checksum')`;
 
+    await sql`UPDATE agent_runs SET created_at=now()-interval '3 minutes',started_at=now()-interval '2 minutes',finished_at=now() WHERE id=${revisionId}`;
     await page.goto(`/runs/${revisionId}`);
     await expect(
       page.getByRole("heading", { name: "Compare revision" }),
     ).toBeVisible();
     await expect(page.getByText(feedback, { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(/Queued for 60s.*Executed for 120s/),
+    ).toBeVisible();
     const artifactFirst = page.locator(".simulation-artifact-first");
     await expect(artifactFirst).toBeVisible();
     expect(
@@ -98,6 +102,9 @@ test("compares immutable drafts and follows a citation to the supplied source ve
       expect(firstLine).not.toBeNull();
       expect(firstLine!.y + 24).toBeLessThanOrEqual(viewport.height);
     }
+    await page.getByText("Changed passages", { exact: true }).click();
+    await expect(page.locator(".simulation-artifact ins")).toContainText("12");
+    await expect(page.locator(".simulation-artifact del")).toContainText("are");
     const before = page.getByRole("region", { name: "Original draft" });
     const after = page.getByRole("region", { name: "Revised draft" });
     const originalDisclosure = page.getByTestId("original-draft-disclosure");
@@ -129,6 +136,9 @@ test("compares immutable drafts and follows a citation to the supplied source ve
 
     await page.getByRole("button", { name: "Accept result" }).click();
     await expect(after.getByText(/Accepted/)).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Open next waiting draft" }).first(),
+    ).toHaveAttribute("href", /lane=review.*next=1/);
     await page.reload();
     await expect(after.getByText(/Accepted/)).toBeVisible();
     await expect(before.locator(".simulation-artifact")).toHaveText(original);

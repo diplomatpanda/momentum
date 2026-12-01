@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, RotateCcw, Plus, Search } from "lucide-react";
 import { dataForScenario, defaultFixtureData } from "../lib/gallery-data";
 import {
   galleryScenarios,
+  scenarioChecks,
   type PreviewScreen,
   type Scenario,
 } from "../lib/gallery-scenarios";
@@ -22,6 +23,15 @@ import { RunExample, type ApprovalDecision } from "./gallery-runs";
 
 export function GalleryExample({ scenario }: { scenario: Scenario }) {
   const router = useRouter();
+  const start = useRef<HTMLSelectElement>(null);
+  const siblings = galleryScenarios.filter(
+    (item) => item.group === scenario.group,
+  );
+  const position = siblings.findIndex((item) => item.slug === scenario.slug);
+  const check = scenarioChecks[scenario.slug];
+  const [variant, setVariant] = useState<
+    "scenario" | "full" | "empty" | "error"
+  >("scenario");
   const [reset, setReset] = useState(0);
   return (
     <main className="fixture-gallery">
@@ -42,6 +52,7 @@ export function GalleryExample({ scenario }: { scenario: Scenario }) {
         <label>
           Scenario
           <select
+            ref={start}
             value={scenario.slug}
             onChange={(e) => router.push(`/fixtures/${e.target.value}`)}
           >
@@ -52,9 +63,27 @@ export function GalleryExample({ scenario }: { scenario: Scenario }) {
             ))}
           </select>
         </label>
+        <label>
+          Surface state
+          <select
+            value={variant}
+            onChange={(event) =>
+              setVariant(event.target.value as typeof variant)
+            }
+          >
+            <option value="scenario">Original example</option>
+            <option value="full">Populated</option>
+            <option value="empty">Empty</option>
+            <option value="error">Failed</option>
+          </select>
+        </label>
         <button
           className="secondary-button"
-          onClick={() => setReset((n) => n + 1)}
+          onClick={() => {
+            setVariant("scenario");
+            setReset((n) => n + 1);
+            start.current?.focus();
+          }}
         >
           <RotateCcw size={15} aria-hidden="true" />
           Reset example
@@ -63,12 +92,53 @@ export function GalleryExample({ scenario }: { scenario: Scenario }) {
       <span className="sr-only" aria-live="polite">
         {reset > 0 ? `Example reset (${reset}).` : ""}
       </span>
-      <ExampleSession key={reset} scenario={scenario} />
+      <nav aria-label="Examples in this group">
+        {position > 0 && (
+          <Link href={"/fixtures/" + siblings[position - 1].slug}>
+            Previous · {siblings[position - 1].title}
+          </Link>
+        )}{" "}
+        {position < siblings.length - 1 && (
+          <Link href={"/fixtures/" + siblings[position + 1].slug}>
+            Next · {siblings[position + 1].title}
+          </Link>
+        )}
+      </nav>
+      <section id="criterion">
+        <h2>Acceptance criterion</h2>
+        <p>{check.expected}</p>
+        <details>
+          <summary>Keyboard walkthrough and checklist</summary>
+          <p>{check.keyboard}</p>
+          <label>
+            <input type="checkbox" key={reset} />
+            Verified · {check.expected}
+          </label>
+        </details>
+      </section>
+      {variant === "error" ? (
+        <section role="alert" className="example-panel">
+          <h2>{scenario.screen} unavailable</h2>
+          <p>The demo {scenario.screen} could not load.</p>
+          <button onClick={() => setVariant("full")}>Retry example</button>
+        </section>
+      ) : (
+        <ExampleSession
+          key={scenario.slug + reset + variant}
+          scenario={
+            variant === "scenario" ? scenario : { ...scenario, slug: variant }
+          }
+        />
+      )}
     </main>
   );
 }
 
-function ExampleSession({ scenario }: { scenario: Scenario }) {
+type SurfaceScenario = Pick<
+  Scenario,
+  "slug" | "group" | "screen" | "title" | "description"
+>;
+function ExampleSession({ scenario }: { scenario: SurfaceScenario }) {
   const [createdProject, setCreatedProject] = useState(false);
   const [available, setAvailable] = useState(false);
   const [decision, setDecision] = useState<ApprovalDecision | null>(null);
@@ -132,7 +202,7 @@ function ExamplePreview({
   accepted,
   onAccept,
 }: {
-  scenario: Scenario;
+  scenario: SurfaceScenario;
   decision: ApprovalDecision | null;
   onDecision: (decision: ApprovalDecision) => void;
   available: boolean;
@@ -163,7 +233,7 @@ function ExamplePreview({
           ))}
         </div>
         <div className="preview-commands">
-          <button className="secondary-button" onClick={openSearch}>
+          <button className="secondary-button" onClick={() => openSearch()}>
             <Search size={15} aria-hidden="true" />
             Search
           </button>

@@ -125,11 +125,31 @@ test("converts an active item once and preserves the canonical source", async ({
   const project = await newProject(request);
   const item = await capture(request, `Convert source ${crypto.randomUUID()}`);
   try {
+    const invalid = await request.post(`/api/library/${item.id}/quest`, {
+      data: {
+        title: "Changed note",
+        projectId: project.id,
+        passage: "This text was never saved.",
+      },
+    });
+    expect(invalid.status()).toBe(409);
     const first = await request.post(`/api/library/${item.id}/quest`, {
-      data: { title: "Converted quest", projectId: project.id },
+      data: {
+        title: "Converted quest",
+        projectId: project.id,
+        passage: "Convert source",
+      },
     });
     expect(first.status()).toBe(201);
     const quest = (await first.json()).quest;
+    expect(quest.notes).toBe("Convert source");
+    const recent = await request.get(
+      "/api/workspace-links?kind=quest&recent=true&destinationId=" + quest.id,
+    );
+    expect(recent.ok(), await recent.text()).toBeTruthy();
+    expect((await recent.json()).items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: item.id })]),
+    );
     const repeated = await request.post(`/api/library/${item.id}/quest`, {
       data: { title: "Different title", projectId: null },
     });

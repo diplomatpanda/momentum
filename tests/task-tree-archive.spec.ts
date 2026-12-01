@@ -133,15 +133,15 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   expect(new Set(colors.map(({ icon }) => icon)).size).toBe(4);
   await expect(
     page.getByRole("link", { name: /open task/i }).filter({ visible: true }),
-  ).toHaveAttribute("href", `/tasks/${task.id}`);
+  ).toHaveAttribute("href", `/tasks/${task.id}?from=tasks&return=%2Ftasks`);
   await expect(disclosure("No project")).toBeVisible();
   const filter = page.getByRole("combobox", { name: "Project filter" });
-  await filter.selectOption(child.id);
+  await filter.fill(`${parentName} / ${childName}`);
   await expect(subproject).toBeVisible();
   expect(await rowColors(subproject)).toEqual(colors[1]);
   await expect(disclosure(taskTitle)).toBeVisible();
   await expect(disclosure("No project")).toHaveCount(0);
-  await filter.selectOption("");
+  await filter.fill("");
   await expect(disclosure("No project")).toBeVisible();
   const scan = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])

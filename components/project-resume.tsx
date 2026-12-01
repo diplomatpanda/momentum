@@ -106,6 +106,42 @@ const eventDate = new Intl.DateTimeFormat("en", {
   timeZone: "UTC",
 });
 
+const checkpointSourcePattern =
+  /\s*\[\[source:([0-9a-f-]{36})\|([\s\S]*)\]\]$/i;
+
+function checkpointAction(value: string) {
+  const match = checkpointSourcePattern.exec(value);
+  if (!match) return { text: value, sourceId: "", passage: "" };
+  let passage = "";
+  try {
+    passage = decodeURIComponent(match[2]);
+  } catch {
+    passage = match[2];
+  }
+  return {
+    text: value.slice(0, match.index).trimEnd(),
+    sourceId: match[1],
+    passage,
+  };
+}
+
+function checkpointActionWithSource(
+  text: string,
+  sourceId: string,
+  passage: string,
+) {
+  const cleanText = text.trim();
+  const cleanPassage = passage.trim();
+  return cleanText && sourceId && cleanPassage
+    ? cleanText +
+        "\n[[source:" +
+        sourceId +
+        "|" +
+        encodeURIComponent(cleanPassage) +
+        "]]"
+    : cleanText;
+}
+
 const greetingPreferenceKey = "momentum:mute-companion-greeting";
 
 function subscribeGreetingPreference(onChange: () => void) {
@@ -179,6 +215,15 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
   const [pauseConflict, setPauseConflict] = useState<Project | null>(null);
   const [conflict, setConflict] = useState<Project | null>(null);
   const [resumedVersion, setResumedVersion] = useState<number | null>(null);
+  const [checkpointArchive, setCheckpointArchive] = useState<ProjectEvent[]>(
+    [],
+  );
+  const [checkpointCursor, setCheckpointCursor] = useState<{
+    at: string;
+    id: string;
+  } | null>(null);
+  const [checkpointArchiveLoading, setCheckpointArchiveLoading] =
+    useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = edit?.opener;
   const close = useCallback(() => {
@@ -194,15 +239,44 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
-  const activeSources = (linkedSources ?? [])
-    .filter((source) => source.status === "active")
-    .slice(0, 2);
+  const currentAction = checkpointAction(checkpoint?.nextAction ?? "");
+  const previousCheckpoints = events.filter(
+    (event) =>
+      event.type === "checkpoint_saved" &&
+      event.createdAt !== checkpoint?.savedAt,
+  );
+  const activeSources = (linkedSources ?? []).filter(
+    (source) => source.status === "active",
+  );
   const hasHistory = checkpoint !== null || events.length > 0;
   const resumedHere =
     project.state === "active" && resumedVersion === project.version;
   const endpoint = `/api/projects/${project.id}`;
   const latest =
     conflict && (project.version > conflict.version ? project : conflict);
+  async function loadCheckpointArchive(cursor?: { at: string; id: string }) {
+    setCheckpointArchiveLoading(true);
+    try {
+      const query = cursor
+        ? "?checkpointAt=" +
+          encodeURIComponent(cursor.at) +
+          "&checkpointId=" +
+          encodeURIComponent(cursor.id)
+        : "?checkpointHistory=1";
+      const response = await fetch(endpoint + query, { cache: "no-store" });
+      const body = (await response.json()) as {
+        items?: ProjectEvent[];
+        nextCursor?: { at: string; id: string } | null;
+      };
+      if (!response.ok) throw new Error("Checkpoint history is unavailable.");
+      setCheckpointArchive((current) =>
+        cursor ? [...current, ...(body.items ?? [])] : (body.items ?? []),
+      );
+      setCheckpointCursor(body.nextCursor ?? null);
+    } finally {
+      setCheckpointArchiveLoading(false);
+    }
+  }
   return (
     <section
       id="resume"
@@ -298,10 +372,79 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           {checkpoint.nextAction && (
             <div>
               <dt>Your saved next action</dt>
-              <dd>{checkpoint.nextAction}</dd>
+              <dd>
+                {currentAction.text}
+                {resumeQuest && (
+                  <>
+                    {" "}
+                    <Link href={`/tasks/${resumeQuest.id}`}>
+                      Open linked task
+                    </Link>
+                  </>
+                )}
+                {currentAction.sourceId && currentAction.passage && (
+                  <>
+                    {" "}
+                    <Link
+                      href={
+                        "/library/" +
+                        currentAction.sourceId +
+                        "?passage=" +
+                        encodeURIComponent(currentAction.passage)
+                      }
+                    >
+                      Open linked note passage
+                    </Link>
+                  </>
+                )}
+              </dd>
             </div>
           )}
         </dl>
+      )}
+      {(checkpoint !== null || previousCheckpoints.length > 0) && (
+        <details className="workspace-history">
+          <summary>Earlier checkpoints</summary>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => void loadCheckpointArchive()}
+            disabled={checkpointArchiveLoading}
+          >
+            {checkpointArchiveLoading
+              ? "Loading checkpoint archive…"
+              : "Load full checkpoint archive"}
+          </button>
+          <ol>
+            {(checkpointArchive.length
+              ? checkpointArchive
+              : previousCheckpoints
+            ).map((event) => (
+              <li key={event.id}>
+                <time dateTime={event.createdAt}>
+                  {eventDate.format(new Date(event.createdAt))}
+                </time>
+                {typeof event.payload.nextAction === "string" &&
+                  event.payload.nextAction && (
+                    <span>
+                      {" · "}
+                      {checkpointAction(String(event.payload.nextAction)).text}
+                    </span>
+                  )}
+              </li>
+            ))}
+          </ol>
+          {checkpointArchive.length > 0 && checkpointCursor && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void loadCheckpointArchive(checkpointCursor)}
+              disabled={checkpointArchiveLoading}
+            >
+              Load older checkpoints
+            </button>
+          )}
+        </details>
       )}
       {project.state !== "archived" && (
         <div className="resume-next">
@@ -407,7 +550,11 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           onSubmit={async (values) => {
             const selected = field(values, "resumeQuestId");
             const lastDecision = field(values, "lastDecision");
-            const nextAction = field(values, "nextAction");
+            const nextAction = checkpointActionWithSource(
+              field(values, "nextAction"),
+              field(values, "checkpointSourceId"),
+              field(values, "checkpointSourcePassage"),
+            );
             try {
               await workspaceWrite(endpoint, "PATCH", {
                 version: pauseConflict?.version ?? project.version,
@@ -536,9 +683,40 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
             Next action
             <textarea
               name="nextAction"
-              defaultValue={edit.project.checkpoint?.nextAction}
+              defaultValue={
+                checkpointAction(edit.project.checkpoint?.nextAction ?? "").text
+              }
               rows={3}
               maxLength={10000}
+            />
+          </label>
+          <label>
+            Link next action to note
+            <select
+              name="checkpointSourceId"
+              defaultValue={
+                checkpointAction(edit.project.checkpoint?.nextAction ?? "")
+                  .sourceId
+              }
+            >
+              <option value="">No linked note</option>
+              {activeSources.map((source) => (
+                <option key={source.id} value={source.id}>
+                  {source.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Exact note passage
+            <textarea
+              name="checkpointSourcePassage"
+              rows={3}
+              defaultValue={
+                checkpointAction(edit.project.checkpoint?.nextAction ?? "")
+                  .passage
+              }
+              placeholder="Paste the exact passage this action refers to"
             />
           </label>
           <IntendedQuestField

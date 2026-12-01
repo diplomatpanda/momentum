@@ -13,15 +13,16 @@ async function mockMovementApis(
   page: import("@playwright/test").Page,
   onHistoryRequest?: (url: string) => void,
   historyRows: Record<string, unknown>[] = [],
+  sourceResponse: Record<string, unknown> = {
+    sources: [source],
+    projects: [{ id: source.id, name: "Garden project" }],
+  },
 ) {
   await page.route("**/api/movement/sources**", async (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
-        sources: [source],
-        projects: [{ id: source.id, name: "Garden project" }],
-      }),
+      body: JSON.stringify(sourceResponse),
     }),
   );
   await page.route("**/api/movement/requests**", async (route) => {
@@ -35,6 +36,50 @@ async function mockMovementApis(
 }
 
 test.describe("M17 Movement responsive workspace", () => {
+  test("selects the actual changed sources from the last accepted briefing", async ({
+    page,
+  }) => {
+    const changed = {
+      kind: "library",
+      id: "22222222-2222-4222-8222-222222222222",
+      title: "Changed note",
+      href: "/library/22222222-2222-4222-8222-222222222222",
+    };
+    const unchanged = {
+      kind: "library",
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Unchanged note",
+      href: "/library/33333333-3333-4333-8333-333333333333",
+    };
+    await mockMovementApis(page, undefined, [], {
+      sources: [changed, unchanged],
+      projects: [],
+      briefingScope: {
+        available: true,
+        lastBriefingAt: "2026-11-29T12:00:00.000Z",
+        changedSourceKeys: [`library:${changed.id}`],
+      },
+    });
+    await page.goto("/movement");
+    await page.getByRole("button", { name: "Briefing", exact: true }).click();
+    await expect(
+      page.getByLabel("What changed since my last briefing?"),
+    ).toBeEnabled();
+    await page.getByLabel("What changed since my last briefing?").check();
+    await expect(page.getByLabel("Briefing question (optional)")).toHaveValue(
+      "What changed since my last briefing?",
+    );
+    await expect(
+      page.getByRole("checkbox", { name: "Changed note", exact: true }),
+    ).toBeChecked();
+    await expect(
+      page.getByRole("checkbox", { name: "Unchanged note", exact: true }),
+    ).not.toBeChecked();
+    await expect(
+      page.getByText("1 changed source", { exact: false }),
+    ).toBeVisible();
+  });
+
   test("uses server-seeded history on first load and refreshes after a mode switch", async ({
     page,
   }) => {
@@ -349,8 +394,29 @@ test.describe("M17 Movement responsive workspace", () => {
           payload: { name: "Spring planting" },
         },
       ],
-      questEdits: [],
-      prerequisiteEdits: [],
+      questEdits: [
+        {
+          itemId: "77777777-7777-4777-8777-777777777777",
+          targetId: "88888888-8888-4888-8888-888888888888",
+          expectedVersion: 2,
+          kind: "quest",
+          payload: { title: "Updated beds", projectId: source.id },
+        },
+      ],
+      prerequisiteEdits: [
+        {
+          itemId: "99999999-9999-4999-8999-999999999999",
+          targetId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          expectedVersion: 1,
+          kind: "prerequisite",
+          payload: {
+            action: "add",
+            projectId: source.id,
+            questId: "88888888-8888-4888-8888-888888888888",
+            prerequisiteQuestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          },
+        },
+      ],
       recommendations: { assignments: [], equipment: [] },
     };
     await page.route(`**/api/movement/coordinator/${runId}`, async (route) =>
@@ -369,7 +435,7 @@ test.describe("M17 Movement responsive workspace", () => {
             id: source.id,
             requestId: source.id,
             question: "Plan the next step",
-            scope: {},
+            scope: { movement: { target: { kind: "new_project" } } },
           },
           selection: {
             proposalVersion: 1,
@@ -385,6 +451,11 @@ test.describe("M17 Movement responsive workspace", () => {
           artifact: {
             body: JSON.stringify(proposal),
             checksum: "e".repeat(64),
+          },
+          targetLabels: {
+            [source.id]: "Garden project",
+            "88888888-8888-4888-8888-888888888888": "Old beds",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": "Prepare beds",
           },
         }),
       }),
@@ -413,7 +484,11 @@ test.describe("M17 Movement responsive workspace", () => {
             proposalVersion: 1,
             immutableArtifactChecksum: "e".repeat(64),
             selectionFingerprint: "1".repeat(64),
-            selectedItemIds: ["55555555-5555-4555-8555-555555555555"],
+            selectedItemIds: [
+              "55555555-5555-4555-8555-555555555555",
+              "77777777-7777-4777-8777-777777777777",
+              "99999999-9999-4999-8999-999999999999",
+            ],
             proposal,
           }),
         }),
@@ -444,6 +519,25 @@ test.describe("M17 Movement responsive workspace", () => {
     await expect.poll(() => runDetailCalls).toBeGreaterThanOrEqual(2);
     await expect(
       page.getByRole("heading", { name: "Plan the next step" }),
+    ).toBeVisible();
+    await expect(page.getByText("Destination: new_project")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Project · new" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Project · Garden project" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Quest · Old beds" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Compare existing quest" }),
+    ).toHaveAttribute("href", "/tasks/88888888-8888-4888-8888-888888888888");
+    await expect(
+      page.getByText("Proposed Updated beds · existing Old beds"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("add prerequisite: Prepare beds → Old beds"),
     ).toBeVisible();
     for (const width of [320, 393]) {
       await page.setViewportSize({ width, height: 844 });

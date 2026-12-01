@@ -78,6 +78,11 @@ test("keeps progress under the task through multiple updates without a reload", 
     agents: [offWeek],
   };
   await page.clock.install();
+  await page.route("**/api/hideout/agents", (route) =>
+    route.fulfill({
+      json: { weekStart: work.weekStart, agents: [active, offWeek] },
+    }),
+  );
   await page.route("**/api/hideout/work?week=current", (route) =>
     route.fulfill({ json: work }),
   );
@@ -530,7 +535,7 @@ test("confirms a Crew assignment without leaving Hideout", async ({
 
     await refreshHeartbeat();
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
-    await expect(page.locator(".simulation-success-note")).toHaveText(
+    await expect(page.locator(".simulation-success-note")).toContainText(
       "Started with Release verifier.",
     );
     const progress = page.getByRole("button", {

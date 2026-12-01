@@ -237,6 +237,67 @@ test(
       `;
         assert.equal(counts.actions, 2);
 
+        const completionSeed = await createInteraction({
+          requestId: randomUUID(),
+          personId,
+          occurredAt: "2026-11-23T15:00:00.000Z",
+          summary: "Completion seed",
+          channel: "call",
+        });
+        await sql.begin(async (tx) => {
+          await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");
+          await tx`
+            UPDATE person_interactions
+            SET follow_up_on=${today}, follow_up_status='pending',
+                version=2, updated_at='2026-11-23T15:00:00.000Z'
+            WHERE id=${completionSeed.interaction.id} AND version=1
+          `;
+          await tx`
+            INSERT INTO person_interaction_versions
+              (id, owner_key, interaction_id, version, occurred_at, summary,
+               channel, follow_up_on, follow_up_status, follow_up_snoozed_until,
+               follow_up_completed_at, source_item_id, source_item_version,
+               recorded_at)
+            SELECT gen_random_uuid(), owner_key, id, version, occurred_at,
+                   summary, channel, follow_up_on, follow_up_status,
+                   follow_up_snoozed_until, follow_up_completed_at,
+                   source_item_id, source_item_version, now()
+            FROM person_interactions WHERE id=${completionSeed.interaction.id}
+          `;
+        });
+        const completionRequest = {
+          ownerKey: "local",
+          personId,
+          interactionId: completionSeed.interaction.id,
+          requestId: randomUUID(),
+          version: 2,
+          expectedFollowUpOn: today,
+          expectedSnoozedUntil: null,
+          action: "complete",
+          resultingInteraction: {
+            occurredAt: "2026-11-23T16:00:00.000Z",
+            summary: "Sent the requested update",
+            channel: "email",
+          },
+        };
+        const completed = await applyFollowUpAction(completionRequest);
+        assert.equal(completed.replayed, false);
+        assert.equal(
+          completed.resultingInteraction?.summary,
+          "Sent the requested update",
+        );
+        const completedReplay = await applyFollowUpAction(completionRequest);
+        assert.equal(completedReplay.replayed, true);
+        assert.equal(
+          completedReplay.resultingInteraction?.id,
+          completed.resultingInteraction?.id,
+        );
+        const [linkedCount] = await sql`
+          SELECT count(*)::int AS count FROM person_interactions
+          WHERE request_id=${completionRequest.requestId}
+        `;
+        assert.equal(linkedCount.count, 1);
+
         const listed = await listFollowUps({ view: "all" });
         assert.equal(listed.length, 1);
         assert.equal(listed[0].personDisplayName, "M25 Action Person");

@@ -28,12 +28,12 @@ test("repeat task creation keeps the parent and creates a distinct record for id
     exact: true,
   });
   const parent = dialog.getByRole("combobox", {
-    name: "Parent project or quest",
+    name: /Find or select a parent project or quest/,
   });
   const multiple = dialog.getByRole("checkbox", { name: "Create multiple" });
-  const team = `project:${project.id}`;
-  await dialog.getByRole("searchbox", { name: "Find a parent" }).fill(suffix);
-  await parent.selectOption(team);
+  await dialog
+    .getByRole("combobox", { name: /Find or select a parent/ })
+    .fill(projectName);
   await expect(multiple).not.toBeChecked();
   await multiple.check();
 
@@ -56,7 +56,7 @@ test("repeat task creation keeps the parent and creates a distinct record for id
     await expect(dialog).toBeVisible();
     await expect(title).toHaveValue("");
     await expect(title).toBeFocused();
-    await expect(parent).toHaveValue(team);
+    await expect(parent).toHaveValue(projectName);
     await expect(
       dialog.getByRole("link", { name: "Open task" }),
     ).toHaveAttribute("href", `/tasks/${task.id}`);

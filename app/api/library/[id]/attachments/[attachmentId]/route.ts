@@ -19,6 +19,10 @@ import {
   openPublishedAsset,
   streamVerifiedAsset,
 } from "../../../../../../lib/asset-storage";
+import {
+  readManagedImage,
+  type ImageStorageFormat,
+} from "../../../../../../lib/image-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -37,24 +41,36 @@ export async function GET(request: Request, context: Context) {
     );
     if (!attachment)
       return Response.json({ error: "Attachment not found." }, { status: 404 });
-    const asset = await openPublishedAsset(
-      attachment.checksumSha256,
-      attachment.byteSize,
-      attachment.detectedMediaType,
-      request.signal,
-    );
     const inline = isSafeInlineMediaType(attachment.detectedMediaType);
     const contentType = inline
       ? attachment.detectedMediaType
       : "application/octet-stream";
     const headers = {
       "Content-Type": contentType,
-      "Content-Length": String(asset.byteSize),
+      "Content-Length": String(attachment.byteSize),
       "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${attachment.checksumSha256}"`,
       "Cache-Control": "private, no-store, no-transform",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",
     };
+    if (attachment.storageFormat !== "raw") {
+      const bytes = await readManagedImage({
+        originalChecksumSha256: attachment.checksumSha256,
+        originalByteSize: attachment.byteSize,
+        originalMediaType: attachment.detectedMediaType,
+        storageFormat: attachment.storageFormat as ImageStorageFormat,
+        storedChecksumSha256: attachment.storedChecksumSha256,
+        storedByteSize: attachment.storedByteSize,
+      });
+      if (request.method === "HEAD") return new Response(null, { headers });
+      return new Response(new Uint8Array(bytes), { headers });
+    }
+    const asset = await openPublishedAsset(
+      attachment.checksumSha256,
+      attachment.byteSize,
+      attachment.detectedMediaType,
+      request.signal,
+    );
     if (request.method === "HEAD") {
       await closeVerifiedAsset(asset);
       return new Response(null, { headers });

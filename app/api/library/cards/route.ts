@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { libraryUnavailable } from "../../../../lib/db/http";
 import {
   countLibraryCards,
+  countLibraryNoteSubtypes,
   listLibraryCardRows,
   type ContentItemStatusFilter,
   type LibraryCardPosition,
@@ -57,6 +58,16 @@ export async function GET(request: Request) {
     .flatMap((value) => value.split(","))
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
+  const requestedTags = params
+    .getAll("tag")
+    .flatMap((value) => value.split(","))
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  const tagMode = params.get("tagMode") === "any" ? "any" : "all";
+  const unresolved = params.get("unresolved") === "true";
+  const archiveMonth = params.get("archiveMonth")?.trim() || undefined;
+  const outstanding = params.get("outstanding") === "true";
+  const unfiled = params.get("unfiled") === "true";
   const kinds = new Map<string, LibraryContentKind>([
     ["note", "Note"],
     ["link", "Link"],
@@ -91,11 +102,15 @@ export async function GET(request: Request) {
     );
 
   try {
-    const rawTag = params.get("tag");
-    const tag = rawTag === null ? undefined : normalizeTags([rawTag])[0];
-    if (rawTag !== null && !tag)
+    const tags = requestedTags.length ? normalizeTags(requestedTags) : [];
+    if (requestedTags.length && tags.length !== requestedTags.length)
       return Response.json(
         { error: "Tag must not be empty." },
+        { status: 400 },
+      );
+    if (archiveMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(archiveMonth))
+      return Response.json(
+        { error: "Archive month is invalid." },
         { status: 400 },
       );
     const key = createHash("sha256")
@@ -104,7 +119,12 @@ export async function GET(request: Request) {
           query,
           statusFilter,
           kind,
-          tag,
+          tags,
+          tagMode,
+          unresolved,
+          archiveMonth,
+          outstanding,
+          unfiled,
           subtype,
           requestedSort,
         ]),
@@ -122,13 +142,21 @@ export async function GET(request: Request) {
       query,
       kind,
       statusFilter,
-      tag,
+      tags,
+      tagMode,
+      unresolved,
+      archiveMonth,
+      outstanding,
+      unfiled,
       sort: requestedSort,
       subtype: subtype ?? undefined,
     } as const;
-    const [rows, total] = await Promise.all([
+    const [rows, total, subtypeCounts] = await Promise.all([
       listLibraryCardRows(filters, after),
       after ? undefined : countLibraryCards(filters),
+      !after && kind === "Note"
+        ? countLibraryNoteSubtypes(statusFilter)
+        : undefined,
     ]);
     const page = rows.slice(0, 25);
     const last = rows.length > page.length ? page.at(-1) : undefined;
@@ -146,6 +174,7 @@ export async function GET(request: Request) {
           searchBody,
           tags,
           source,
+          reviewDecision,
           noteSubtype,
         }) => ({
           id,
@@ -167,6 +196,11 @@ export async function GET(request: Request) {
           noteSubtype: noteSubtype as LibraryCard["noteSubtype"],
           noteSubtypes: libraryNoteSubtypes(kind, tags),
           ...(source ? { source } : {}),
+          ...(kind === "Review"
+            ? {
+                reviewDecision: reviewDecision as LibraryCard["reviewDecision"],
+              }
+            : {}),
         }),
       ),
       nextCursor: last
@@ -180,6 +214,7 @@ export async function GET(request: Request) {
           ).toString("base64url")
         : null,
       total,
+      ...(subtypeCounts ? { subtypeCounts } : {}),
     };
     return Response.json(response, {
       headers: { "Cache-Control": "no-store" },

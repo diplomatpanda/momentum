@@ -1,4 +1,4 @@
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import type {
   Milestone,
   Project,
@@ -295,6 +295,29 @@ export async function getWorkspace(options?: {
   });
 }
 
+/** Return only quests created by the latest immutable coordinator apply. */
+export async function latestCoordinatorTaskIds() {
+  const { sql } = getDb();
+  const [row] = await sql`
+    SELECT result
+    FROM coordinator_apply_results
+    WHERE owner_key='local'
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+  `;
+  const result = row?.result as { items?: unknown } | undefined;
+  if (!result || !Array.isArray(result.items)) return [];
+  return result.items.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const value = item as Record<string, unknown>;
+    return value.kind === "quest" &&
+      value.expectedVersion === null &&
+      typeof value.targetId === "string"
+      ? [value.targetId]
+      : [];
+  });
+}
+
 type ActivityCursor = { at: string; id: string };
 
 async function readProjectActivity(
@@ -330,6 +353,37 @@ async function readProjectActivity(
 
 export async function getProjectActivity(id: string, after: ActivityCursor) {
   return readProjectActivity(getDb().sql, id, after);
+}
+
+export async function getProjectCheckpointHistory(
+  id: string,
+  after?: ActivityCursor,
+) {
+  const { sql } = getDb();
+  const params = [id] as string[];
+  let cursorClause = "";
+  if (after) {
+    params.push(after.at, after.id);
+    cursorClause = " AND (e.created_at,e.id) < ($2::timestamptz,$3::uuid)";
+  }
+  const rows = await sql.unsafe(
+    "SELECT e.*, to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_at " +
+      "FROM project_events e JOIN projects p ON p.id=e.project_id AND p.owner_key='local' " +
+      "WHERE e.project_id=$1 AND e.owner_key='local' AND e.event_type='checkpoint_saved'" +
+      cursorClause +
+      " ORDER BY e.created_at DESC,e.id DESC LIMIT 21",
+    // postgres's generic unsafe overload infers `never` for a dynamically
+    // assembled parameter list; the values are all validated UUID/timestamp
+    // strings before reaching this read-only query.
+    params as never[],
+  );
+  return {
+    items: rows.slice(0, 20).map(event),
+    nextCursor:
+      rows.length > 20
+        ? { at: String(rows[19].cursor_at), id: String(rows[19].id) }
+        : null,
+  };
 }
 
 export async function getProjectOverview(
@@ -621,7 +675,7 @@ export async function insertProjectTx(
   provenance: TemplateProvenance | null = null,
 ) {
   const now = new Date().toISOString();
-  const id = crypto.randomUUID();
+  const id = newEntityId("project", input.requestId);
   if (input.parentProjectId) {
     const [parent] = await tx`
       SELECT id FROM projects WHERE id=${input.parentProjectId} AND owner_key=${ownerKey} FOR SHARE
@@ -691,7 +745,7 @@ export async function createProjectArea(input: CreateProjectAreaInput) {
     const now = new Date().toISOString();
     const rows = await tx`
       INSERT INTO project_areas (id, owner_key, request_id, name, description, created_at, updated_at)
-      VALUES (${crypto.randomUUID()}, 'local', ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${now}, ${now})
+      VALUES (${newEntityId("area", input.requestId)}, 'local', ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${now}, ${now})
       RETURNING *
     `;
     return area(rows[0]);
@@ -855,7 +909,7 @@ export async function insertQuestTx(
       );
   }
   const now = new Date().toISOString();
-  const id = crypto.randomUUID();
+  const id = newEntityId("task", input.requestId);
   const inserted = await tx`
     INSERT INTO quests
       (id, owner_key, request_id, project_id, quest_group_id, title, notes, estimate_minutes, blocked_reason,
@@ -1064,7 +1118,14 @@ export async function updateProjectTx(
     `;
   const intentChanged = resumeQuestId !== previous.resumeQuestId;
   if (checkpointChanged || intentChanged)
-    await recordProjectEvent(tx, id, "checkpoint_saved", {});
+    await recordProjectEvent(tx, id, "checkpoint_saved", {
+      lastDecision:
+        input.checkpoint?.lastDecision ??
+        previous.checkpoint?.lastDecision ??
+        "",
+      nextAction:
+        input.checkpoint?.nextAction ?? previous.checkpoint?.nextAction ?? "",
+    });
   if (nextState !== previous.state || (!checkpointChanged && !intentChanged)) {
     const type =
       input.action === "restore"
@@ -1533,7 +1594,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
 
 export async function createMilestone(
   projectId: string,
-  input: { requestId: string; title: string },
+  input: { requestId: string; title: string; position?: number },
 ) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
@@ -1552,7 +1613,13 @@ export async function createMilestone(
       await tx`SELECT * FROM project_milestones WHERE request_id=${input.requestId}`;
     if (lockedExisting[0]) return milestone(lockedExisting[0]);
     const pos =
-      await tx`SELECT COALESCE(MAX(position), -1) + 1 AS position FROM project_milestones WHERE project_id=${projectId}`;
+      input.position === undefined
+        ? await tx`SELECT COALESCE(MAX(position), -1) + 1 AS position FROM project_milestones WHERE project_id=${projectId}`
+        : [{ position: input.position }];
+    await tx`
+      UPDATE project_milestones SET position = position + 1
+      WHERE project_id=${projectId} AND position >= ${Number(pos[0].position)}
+    `;
     const rows =
       await tx`INSERT INTO project_milestones (id, request_id, project_id, title, position) VALUES (${crypto.randomUUID()}, ${input.requestId}, ${projectId}, ${input.title}, ${Number(pos[0].position)}) RETURNING *`;
     await recordProjectEvent(tx, projectId, "milestone_created", {

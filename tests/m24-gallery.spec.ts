@@ -281,9 +281,9 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
     await reloadedGallery
       .getByRole("button", { name: "Move later for Owner caption" })
       .click();
-    await expect(reloadedGallery.getByRole("status")).toContainText(
-      "Reload to verify the authoritative gallery order",
-    );
+    await expect(
+      reloadedGallery.locator(".media-gallery-order-status"),
+    ).toContainText("Reload to verify the authoritative gallery order");
     await page.unroute("**/api/library/*/attachments/reorder");
     await page.reload();
     await expect(

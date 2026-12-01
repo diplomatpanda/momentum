@@ -30,20 +30,17 @@ Use **Fetch preview** on approved Library links to save a bounded text excerpt a
 
 Use **Suggest tags and projects** to review the information sent to DeepSeek through OpenCode Go. Choose which suggestions to apply once the draft is ready.
 
-## Open preserved Obsidian files
+## Native source records
 
-Open **Library → More in Library → Obsidian originals** to find a preserved file by its
-name, path, or family. Global Search can send its current query to the originals browser.
-Read a text preview or download the exact original.
-When a file already has a canonical record, open that record from the
-original's detail page. The copy is read-only. Keep the Obsidian vault for
-editing any workflows you still use there.
+Reviewed source evidence and attachments are migrated into native Library and
+Review records with their original path, occurrence and SHA-256 provenance.
+Unresolved references remain readable plain text, while approved public URLs
+remain ordinary saved links. The reviewed migration keeps a recovery copy of files outside the native selection.
 
 Use **Library → More in Library → Unresolved note links** to inspect an authored
 reference and its known candidates before deciding how it should be mapped.
 
-The [vault operator guide](scripts/vault/README.md#publish-a-complete-source-copy)
-describes publication and recovery.
+Open Recovery to check verified backup contents, the last successful restore drill and captures still held on this device.
 
 ## Review a saved collection
 
@@ -67,16 +64,18 @@ Item status appears above its title. Actions and
 Previous / Next stay in two sticky rails at the bottom of the Review page.
 Archive moves a Review item to Archived with Undo. Restore it before the
 displayed 30-day deadline. The review retention sweep removes expired items
-and their review-only assistant history. Linked Obsidian originals and
+and their review-only assistant history. Linked native source notes and
 independently saved records stay available.
 
 ## Capture from Android
 
 Use the private HTTPS address from the Unraid runbook and trust the verified public CA certificate on your phone. Install Momentum in Android Chrome and choose it when sharing text or a link. Review the draft before saving. **Queued on this device** means the browser has saved the capture in its outbox. Reopen Momentum after reconnecting to sync it with the Library. A queued share can reopen from the same share page. If the Library reports a conflict, the capture stays on this device and you can choose **Retry sync**. **Saved to Library** confirms the Library returned its stored item.
 
-## Read selected work offline
+## Work offline and sync
 
-On the private HTTPS address, open a project or task and choose **Pin for offline**. Choose **More → Offline work** to read the copy on that browser. A disconnected launch opens **Offline copies**, where **Capture** opens the same Quick Capture dialog. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** on the selected record for the latest data. If refresh fails, the existing copy is still readable. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
+Open Momentum on its private HTTPS address while connected to prepare this browser. **More → Sync & storage** shows download progress, pending edits and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
+
+The [offline workspace decision](docs/adr/0046-offline-workspace-and-images.md) describes storage, queued assignment checks and original-image recovery.
 
 ## Work on tasks, quests, and projects
 

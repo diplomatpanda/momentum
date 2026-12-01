@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
 import { withDisposableDatabase } from "./disposable-database.mjs";
+import { HarnessRegistry } from "../worker-dist/worker/adapters/registry.js";
+import { MockAdapter } from "../worker-dist/worker/adapters/mock.js";
+import { createWorker } from "../worker-dist/worker/engine.js";
 
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 
@@ -105,6 +108,91 @@ test(
         loaded.restore();
       }
     }),
+);
+
+test(
+  "optional product suggestions bind the selected workflow prompt through mock admission",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  () =>
+    withDisposableDatabase(
+      "momentum_product_suggestion",
+      async ({ sql, url }) => {
+        const loaded = await importDal(url);
+        try {
+          const { prepareRunPreflight, assignSimulation } = loaded.runs;
+          const [agent] = await sql`
+            UPDATE agents
+            SET enabled=true, default_harness_id='mock'
+            WHERE template_id='scout'
+            RETURNING id,version
+          `;
+          await sql`INSERT INTO agent_grants(agent_id, capability_id, enabled)
+            VALUES (${agent.id}, 'write_draft', true)
+            ON CONFLICT (agent_id, capability_id) DO UPDATE SET enabled=true`;
+          await sql`INSERT INTO worker_heartbeat(id, checked_at, harnesses)
+            VALUES (1, now() + interval '30 seconds', '[]'::jsonb)
+            ON CONFLICT (id) DO UPDATE SET checked_at=EXCLUDED.checked_at,
+              harnesses=EXCLUDED.harnesses`;
+          const [quest] = await sql`
+            INSERT INTO quests(id, request_id, title, notes, status, created_at, updated_at)
+            VALUES (${randomUUID()}, ${randomUUID()}, 'Closeout fixture',
+              'Owner-approved notes only.', 'ready', now(), now())
+            RETURNING id,version
+          `;
+          const input = {
+            selection: "auto",
+            requestId: randomUUID(),
+            questVersion: quest.version,
+            goal: "Weekly closeout suggestion for Closeout fixture.",
+            executionMode: "simulated",
+            includeQuestNotes: true,
+            workflowPromptKey: "weekly-closeout",
+          };
+          const { assignment, preflight } = await prepareRunPreflight(
+            quest.id,
+            input,
+          );
+          assert.equal(assignment.workflowPromptKey, "weekly-closeout");
+          assert.equal(assignment.includeQuestNotes, true);
+          assert.equal(preflight.scope.workflowPrompt.key, "weekly-closeout");
+          assert.equal(preflight.scope.workflowPrompt.source, "owner");
+          assert.equal(
+            preflight.scope.questNotes,
+            "Owner-approved notes only.",
+          );
+          const { run } = await assignSimulation(quest.id, {
+            ...assignment,
+            preflightFingerprint: preflight.fingerprint,
+          });
+          const worker = createWorker(
+            url,
+            new HarnessRegistry([new MockAdapter()]),
+          );
+          try {
+            await worker.runOnce();
+            await new Promise((resolve) => setTimeout(resolve, 2_100));
+            const result = await worker.runOnce();
+            assert.equal(result.status, "completed");
+          } finally {
+            await worker.sql.end({ timeout: 5 });
+          }
+          const [queued] = await sql`
+            SELECT adapter_id, status, scope
+            FROM agent_runs
+            WHERE id=${run.id}
+          `;
+          assert.equal(queued.adapter_id, "mock");
+          assert.equal(queued.status, "completed");
+          assert.equal(queued.scope.workflowPrompt.key, "weekly-closeout");
+          assert.equal(
+            queued.scope.workflowPrompt.version,
+            preflight.scope.workflowPrompt.version,
+          );
+        } finally {
+          loaded.restore();
+        }
+      },
+    ),
 );
 
 async function importDal(databaseUrl) {
@@ -386,6 +474,14 @@ test(
             body: original.body,
             version: original.version,
           });
+          assert.deepEqual(first.scope.workflowPrompt, {
+            key: "quest-assignment",
+            body: original.body,
+            version: original.version,
+            updatedAt: null,
+            source: "owner",
+            companionId: null,
+          });
           assert.equal(
             (await preview({ harnessId: "mock" })).scope.assignmentPrompt,
             undefined,
@@ -414,6 +510,8 @@ test(
             body: latest.body,
             version: latest.version,
           });
+          assert.equal(queued.scope.workflowPrompt.body, latest.body);
+          assert.equal(queued.scope.workflowPrompt.version, latest.version);
         } finally {
           loaded.restore();
         }

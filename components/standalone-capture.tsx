@@ -51,14 +51,12 @@ const undoStorageKey = "momentum:standalone-capture-undo";
 
 type CaptureUndoTarget = { id: string; version: number; kind?: CaptureKind };
 
-function sharedDomain(value: string) {
-  const match = value.match(/https?:\/\/[^\s]+/i);
-  if (!match) return null;
-  try {
-    return new URL(match[0]).hostname;
-  } catch {
-    return null;
-  }
+function withoutTracking(url: URL) {
+  const clean = new URL(url.href);
+  for (const key of [...clean.searchParams.keys()])
+    if (/^(utm_|fbclid$|gclid$|mc_cid$|mc_eid$)/i.test(key))
+      clean.searchParams.delete(key);
+  return clean.href;
 }
 
 function readUndoTarget(): CaptureUndoTarget | null {
@@ -112,6 +110,15 @@ export function StandaloneCapture({
   const replayedRequest = useRef<string | null>(null);
   const lastSubmittedRequest = useRef<string | null>(null);
   const [shareDraftId, setShareDraftId] = useState<string>();
+  const [shareTitle, setShareTitle] = useState("");
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareSelectedText, setShareSelectedText] = useState("");
+  const [lastShareAttempt, setLastShareAttempt] = useState<Date | null>(null);
+  const [shareQueued, setShareQueued] = useState(false);
+  const [duplicateShare, setDuplicateShare] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
   const [showContext, setShowContext] = useState(false);
   const [selection, setSelection] = useState<[number, number]>([0, 0]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -132,6 +139,35 @@ export function StandaloneCapture({
     useState<CaptureOutboxRecord | null>(null);
   const { captureSyncResult, syncQueuedCaptures } = useCamp();
   const offlineShell = useOfflineShellReady();
+
+  useEffect(() => {
+    if (!sharedFromAndroid || !shareUrl) return;
+    const controller = new AbortController();
+    void fetch(`/api/library?q=${encodeURIComponent(shareUrl)}`, {
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then(
+        (
+          result: {
+            items?: Array<{
+              id: string;
+              title: string;
+              originalUrl?: string | null;
+            }>;
+          } | null,
+        ) => {
+          const match = result?.items?.find(
+            (item) => item.originalUrl === shareUrl,
+          );
+          setDuplicateShare(
+            match ? { id: match.id, title: match.title } : null,
+          );
+        },
+      )
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [shareUrl, sharedFromAndroid]);
 
   const ordinary = !sharedFromAndroid && !initialReview && !initialTask;
   const taskMode = initialTask;
@@ -299,6 +335,9 @@ export function StandaloneCapture({
           url && !text?.includes(url) ? url : undefined,
         ].filter(Boolean);
         setShareDraftId(shareId);
+        setShareTitle(title ?? "");
+        setShareUrl(url ?? null);
+        setShareSelectedText(text ?? "");
         setDraft({
           text: values.join("\n") || title || "",
           context: "",
@@ -375,6 +414,7 @@ export function StandaloneCapture({
       rememberUndoTarget(target);
       setSavedCapture(target);
       setError(null);
+      setShareQueued(false);
     },
     [context, kind, requestKey, text],
   );
@@ -440,6 +480,30 @@ export function StandaloneCapture({
     };
   }, [acknowledge, captureSyncResult, requestKey, sharedFromAndroid]);
 
+  useEffect(() => {
+    if (!sharedFromAndroid || !shareQueued || !requestKey) {
+      return;
+    }
+    if (!navigator.onLine) return;
+    const retryAt = Date.now() + 30_000;
+    const timer = window.setTimeout(
+      () => {
+        setLastShareAttempt(new Date());
+        void syncQueuedCaptures().then(() => refreshOutbox());
+      },
+      Math.max(0, retryAt - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [
+    captureSyncResult,
+    lastShareAttempt,
+    refreshOutbox,
+    requestKey,
+    shareQueued,
+    sharedFromAndroid,
+    syncQueuedCaptures,
+  ]);
+
   const conflict = outbox.find(
     (record) =>
       record.status === "conflict" &&
@@ -454,6 +518,7 @@ export function StandaloneCapture({
   async function retryQueuedCapture() {
     if (!conflict || saving) return;
     setSaving(true);
+    if (sharedFromAndroid) setLastShareAttempt(new Date());
     setError(null);
     setStatus("Retrying queued capture…");
     try {
@@ -492,6 +557,30 @@ export function StandaloneCapture({
     } finally {
       setSaving(false);
     }
+  }
+
+  function useCleanShareUrl() {
+    if (!shareUrl) return;
+    const clean = withoutTracking(new URL(shareUrl));
+    setShareUrl(clean);
+    setDraft((current) => ({
+      ...current,
+      text: current.text.replace(shareUrl, clean),
+    }));
+  }
+
+  function appendShareContext() {
+    if (!duplicateShare) return;
+    const addition = shareSelectedText.trim();
+    if (!addition) return;
+    setDraft((current) => ({
+      ...current,
+      context: current.context.trim()
+        ? `${current.context.trim()}\n${addition}`
+        : addition,
+    }));
+    setShowContext(true);
+    setDuplicateShare(null);
   }
 
   async function retryQueuedTask() {
@@ -603,6 +692,7 @@ export function StandaloneCapture({
     };
     setDraft((current) => ({ ...current, requestKey: id }));
     setSaving(true);
+    if (sharedFromAndroid) setLastShareAttempt(new Date());
     setStatus(null);
     setError(null);
     setSavedCapture(null);
@@ -629,16 +719,19 @@ export function StandaloneCapture({
       } else {
         if (transition.durable) await handOffShare(id).catch(() => undefined);
         if (transition.kind === "queued") {
+          if (sharedFromAndroid) setShareQueued(true);
           setStatus(
             sharedFromAndroid
               ? "Queued offline. Momentum will sync it when you reconnect."
               : transition.message,
           );
         } else if (transition.kind === "conflict") {
+          setShareQueued(false);
           setStatus(
             "The server reports a request conflict. Retry sync after checking the draft.",
           );
         } else if (transition.kind === "rejected" && transition.durable) {
+          setShareQueued(false);
           const rejected = {
             requestId: id,
             text,
@@ -694,6 +787,14 @@ export function StandaloneCapture({
     setStatus("Capture archived. Undo complete.");
   }
 
+  const nextShareRetryAt =
+    sharedFromAndroid &&
+    shareQueued &&
+    lastShareAttempt &&
+    (typeof navigator === "undefined" || navigator.onLine)
+      ? new Date(lastShareAttempt.getTime() + 30_000)
+      : null;
+
   return (
     <section
       className={`standalone-capture${sharedFromAndroid ? " android-share" : ""}`}
@@ -717,8 +818,55 @@ export function StandaloneCapture({
             aria-label="Shared content preview"
           >
             <span className="eyebrow">Shared content</span>
-            {sharedDomain(text) && <strong>{sharedDomain(text)}</strong>}
-            <p>{text.trim()}</p>
+            {shareTitle && (
+              <p>
+                <strong>Title</strong>
+                <br />
+                {shareTitle}
+              </p>
+            )}
+            {shareUrl && (
+              <p>
+                <strong>URL</strong>
+                <br />
+                <a href={shareUrl}>{shareUrl}</a>
+              </p>
+            )}
+            {shareSelectedText && (
+              <p>
+                <strong>Selected text</strong>
+                <br />
+                {shareSelectedText}
+              </p>
+            )}
+            {!shareTitle && !shareUrl && <p>{text.trim()}</p>}
+            {shareUrl && withoutTracking(new URL(shareUrl)) !== shareUrl && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={useCleanShareUrl}
+              >
+                Strip tracking parameters
+              </button>
+            )}
+            {duplicateShare && (
+              <div className="standalone-share-duplicate">
+                <strong>Already saved</strong>
+                <span>{duplicateShare.title}</span>
+                <Link
+                  href={`/library/${encodeURIComponent(duplicateShare.id)}`}
+                >
+                  Open existing
+                </Link>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={appendShareContext}
+                >
+                  Append new context
+                </button>
+              </div>
+            )}
           </aside>
         )}
         <form className="capture-form" onSubmit={save}>
@@ -887,6 +1035,14 @@ export function StandaloneCapture({
             }
           >
             <span role="status">{status}</span>
+            {sharedFromAndroid && lastShareAttempt && (
+              <small className="form-note">
+                Last sync attempt: {lastShareAttempt.toLocaleTimeString()} ·
+                {nextShareRetryAt
+                  ? ` next retry at ${nextShareRetryAt.toLocaleTimeString()}.`
+                  : " next retry when Momentum reconnects."}
+              </small>
+            )}
             {status && (
               <>
                 {savedCapture && (
@@ -918,6 +1074,11 @@ export function StandaloneCapture({
                     href={`/tasks/${encodeURIComponent(savedTask.id)}`}
                   >
                     Open task
+                  </Link>
+                )}
+                {sharedFromAndroid && savedCapture && (
+                  <Link className="button button-ghost" href="/">
+                    Done
                   </Link>
                 )}
                 {taskConflict && (

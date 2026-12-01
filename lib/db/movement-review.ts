@@ -199,7 +199,7 @@ const itemSelect = (tx: Sql) => tx`
   LEFT JOIN review_collection_members m ON m.owner_key=r.owner_key AND m.collection_id=mc.id AND m.item_id=r.content_item_id`;
 
 export async function listMovementReview(
-  options: { state?: string; limit?: number } = {},
+  options: { state?: string; limit?: number; sort?: "queue" | "oldest" } = {},
 ) {
   const { sql } = getDb();
   const state =
@@ -227,8 +227,7 @@ export async function listMovementReview(
       OR (${state}='deferred' AND m.member_status='active' AND m.decision='deferred')
       OR (${state}='deleted' AND m.member_status='removed')
     )
-    ORDER BY CASE WHEN m.member_status='active' AND m.decision='pending' THEN 0 WHEN m.decision='deferred' THEN 1 ELSE 2 END,
-      COALESCE(m.position,r.position),r.created_at,r.id LIMIT ${limit}`;
+    ORDER BY ${options.sort === "oldest" ? sql`r.created_at,r.id` : sql`CASE WHEN m.member_status='active' AND m.decision='pending' THEN 0 WHEN m.decision='deferred' THEN 1 ELSE 2 END, COALESCE(m.position,r.position),r.created_at,r.id`} LIMIT ${limit}`;
   return rows.map(mapItem);
 }
 

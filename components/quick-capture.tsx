@@ -270,11 +270,57 @@ function QuickCaptureDialog({
   const [lastSave, setLastSave] = useState<{
     requestId: string;
     receipt?: QuickCaptureReceipt;
+    title: string;
+  } | null>(null);
+  const [savedCount, setSavedCount] = useState(0);
+  const [duplicate, setDuplicate] = useState<{
+    id: string;
+    title: string;
   } | null>(null);
   const current = useRef(draft);
   const textArea = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
   const lastSavedRequestId = lastSave?.requestId;
+
+  useEffect(() => {
+    const value = draft.text.trim();
+    let url: URL;
+    try {
+      url = new URL(value);
+      if (!/^https?:$/.test(url.protocol)) throw new Error();
+    } catch {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetch(`/api/library?q=${encodeURIComponent(value)}`, {
+        signal: controller.signal,
+      })
+        .then((response) => (response.ok ? response.json() : null))
+        .then(
+          (
+            result: {
+              items?: Array<{
+                id: string;
+                title: string;
+                originalUrl?: string | null;
+              }>;
+            } | null,
+          ) => {
+            const match = result?.items?.find(
+              (item) =>
+                item.originalUrl === url.href || item.originalUrl === value,
+            );
+            setDuplicate(match ? { id: match.id, title: match.title } : null);
+          },
+        )
+        .catch(() => undefined);
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [draft.text]);
 
   const close = useCallback(() => {
     if (!pending.current) onClose();
@@ -378,6 +424,7 @@ function QuickCaptureDialog({
   }
 
   function edit(patch: Partial<QuickCaptureDraft>) {
+    if (patch.text !== undefined) setDuplicate(null);
     write({
       ...current.current,
       ...patch,
@@ -485,7 +532,13 @@ function QuickCaptureDialog({
           current.current = next;
           setDraft(next);
           setStorageError(false);
-          setLastSave({ requestId: submitted.requestId, receipt });
+          setLastSave({
+            requestId: submitted.requestId,
+            receipt,
+            title:
+              submitted.text.split(/\r?\n/, 1)[0]?.trim() || "Untitled capture",
+          });
+          setSavedCount((count) => count + 1);
         } else {
           onClose();
         }
@@ -543,9 +596,15 @@ function QuickCaptureDialog({
             <textarea
               id="capture-input"
               ref={textArea}
-              rows={3}
+              rows={6}
               value={draft.text}
               disabled={Boolean(saving)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                  event.preventDefault();
+                  void save();
+                }
+              }}
               onChange={(event) =>
                 edit({
                   text: event.target.value,
@@ -574,6 +633,25 @@ function QuickCaptureDialog({
             <p role="alert" className="form-note">
               This browser could not keep the draft on this device.
             </p>
+          )}
+          {duplicate && (
+            <aside className="compact-capture-duplicate" role="status">
+              <strong>Already in Library</strong>
+              <span>{duplicate.title}</span>
+              <Link
+                href={`/library/${encodeURIComponent(duplicate.id)}`}
+                onClick={close}
+              >
+                Open existing
+              </Link>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setDuplicate(null)}
+              >
+                Save another
+              </button>
+            </aside>
           )}
           {queue.length > 0 && (
             <details className="compact-capture-recovery">
@@ -627,6 +705,7 @@ function QuickCaptureDialog({
         <div className="compact-capture-footer">
           {lastSave && (
             <p className="form-note" role="status" key={lastSave.requestId}>
+              Capture {savedCount}: <strong>{lastSave.title}</strong>.{" "}
               {lastSave.receipt ? (
                 <>
                   Added to Scratch.{" "}
@@ -640,6 +719,7 @@ function QuickCaptureDialog({
               ) : (
                 "Queued offline. Ready for another capture."
               )}
+              {" · Ctrl/Cmd+Enter to save"}
             </p>
           )}
           <label className="repeat-create-toggle">
@@ -657,7 +737,8 @@ function QuickCaptureDialog({
               className="primary-button"
               disabled={!draft.text.trim() || Boolean(saving)}
             >
-              {saving ? "Saving Scratch…" : "Save"}
+              {saving ? "Saving Scratch…" : "Save to Scratch"}{" "}
+              <span className="capture-shortcut">(Ctrl/Cmd+Enter)</span>
             </button>
             <button
               type="button"

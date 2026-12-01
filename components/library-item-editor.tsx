@@ -76,6 +76,47 @@ function sameTags(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((tag, index) => tag === b[index]);
 }
 
+function changedFieldLabels(fields: Fields, base: Fields) {
+  const changed: string[] = [];
+  if (fields.title !== base.title) changed.push("title");
+  if (fields.body !== base.body) changed.push("body");
+  if (fields.context !== base.context) changed.push("original context");
+  if (!sameTags(fields.tags, base.tags)) changed.push("tags");
+  if (fields.reviewStage !== base.reviewStage) changed.push("review stage");
+  if (fields.reviewPriority !== base.reviewPriority)
+    changed.push("review priority");
+  return changed;
+}
+
+function noteOutline(body: string) {
+  return body
+    .split(/\r?\n/)
+    .map((line) => line.match(/^#{1,3}\s+(.+?)\s*#*$/))
+    .filter((match): match is RegExpMatchArray => Boolean(match?.[1]))
+    .map((match, index) => ({
+      id: `note-heading-${index + 1}`,
+      label: match[1].trim(),
+    }));
+}
+
+function noteAnchors(body: string) {
+  return body
+    .split(/\r?\n/)
+    .map((line, index) => {
+      const trimmed = line.trim();
+      if (!trimmed) return null;
+      const headingMatch = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
+      return {
+        id: headingMatch
+          ? `note-heading-${index + 1}`
+          : `source-line-${index + 1}`,
+        label: (headingMatch?.[1] ?? trimmed).trim(),
+        kind: headingMatch ? ("heading" as const) : ("paragraph" as const),
+      };
+    })
+    .filter((anchor): anchor is NonNullable<typeof anchor> => Boolean(anchor));
+}
+
 function parseFields(
   value: unknown,
   fallbackTags: string[],
@@ -213,6 +254,8 @@ export default function LibraryItemEditor({
   const [recovered, setRecovered] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
+  const [readingMode, setReadingMode] = useState(false);
+  const [copyAnchorStatus, setCopyAnchorStatus] = useState("");
   const savedLibraryReturn = useSyncExternalStore(
     libraryReturnSubscribe,
     () => readLibraryReturn("/library"),
@@ -241,6 +284,16 @@ export default function LibraryItemEditor({
       Number(draft.fields.reviewPriority) > 999);
   const blocked = feedback.state === "conflict" || feedback.state === "saving";
   const conflict = feedback.state === "conflict" ? feedback.current : null;
+  const outline = noteOutline(item.body);
+  const anchors = noteAnchors(item.body);
+  const bodyLines = item.body.split(/\r?\n/);
+  const pendingFields = draft
+    ? changedFieldLabels(draft.fields, draft.base)
+    : [];
+  const conflictFields =
+    conflict && draft
+      ? changedFieldLabels(draft.fields, fieldsOf(conflict))
+      : [];
 
   const updateDraft = useCallback(
     (next: Draft | null) => {
@@ -592,6 +645,16 @@ export default function LibraryItemEditor({
             {editing ? "Edit saved item" : item.title}
           </h1>
         </div>
+        {!editing && note && (
+          <button
+            type="button"
+            className="secondary-button"
+            aria-pressed={readingMode}
+            onClick={() => setReadingMode((current) => !current)}
+          >
+            {readingMode ? "Exit reading mode" : "Reading mode"}
+          </button>
+        )}
       </div>
 
       {conflict && (
@@ -636,11 +699,25 @@ export default function LibraryItemEditor({
               </button>
             )}
           </div>
+          {draft && (
+            <p className="form-note">
+              Field comparison:{" "}
+              {conflictFields.length
+                ? conflictFields.join(", ")
+                : "no local field changes"}
+              .
+            </p>
+          )}
         </div>
       )}
 
       {editing ? (
         <div className="editor-fields">
+          {pendingFields.length > 0 && (
+            <p className="editor-callout" role="status">
+              Pending edits before leaving: {pendingFields.join(", ")}.
+            </p>
+          )}
           {recovered && (
             <p className="form-note">Draft recovered from this tab.</p>
           )}
@@ -824,10 +901,87 @@ export default function LibraryItemEditor({
         </div>
       ) : (
         <>
-          <pre className="capture-raw">
-            <span>{item.body}</span>
+          {outline.length > 0 && (
+            <details className="library-note-outline" open={!readingMode}>
+              <summary>Note outline</summary>
+              <nav aria-label="Note headings">
+                <ol>
+                  {outline.map((heading) => (
+                    <li key={heading.id}>
+                      <a href={`#${heading.id}`}>{heading.label}</a>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            </details>
+          )}
+          {anchors.length > 0 && (
+            <nav
+              className="library-note-link-tools"
+              aria-label="Copy note links"
+            >
+              <span>Copy a direct link:</span>
+              <ul>
+                {anchors.map((anchor) => (
+                  <li key={anchor.id}>
+                    <button
+                      type="button"
+                      className="button button-ghost"
+                      onClick={() => {
+                        const url = new URL(window.location.href);
+                        url.hash = anchor.id;
+                        const copy = navigator.clipboard?.writeText(
+                          url.toString(),
+                        );
+                        if (!copy) {
+                          setCopyAnchorStatus(
+                            "Copy is unavailable. Select the link from the address bar.",
+                          );
+                          return;
+                        }
+                        void copy.then(
+                          () =>
+                            setCopyAnchorStatus(
+                              `${anchor.kind === "heading" ? "Heading" : "Paragraph"} link copied.`,
+                            ),
+                          () =>
+                            setCopyAnchorStatus(
+                              "Copy is unavailable. Select the link from the address bar.",
+                            ),
+                        );
+                      }}
+                    >
+                      Copy {anchor.kind} link: {anchor.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {copyAnchorStatus && (
+                <span role="status">{copyAnchorStatus}</span>
+              )}
+            </nav>
+          )}
+          <pre id="note-body" className="capture-raw">
+            {bodyLines.map((line, index) => {
+              const headingMatch = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
+              return (
+                <span
+                  key={`${index}-${line}`}
+                  id={
+                    headingMatch
+                      ? `note-heading-${index + 1}`
+                      : line.trim()
+                        ? `source-line-${index + 1}`
+                        : undefined
+                  }
+                >
+                  {line}
+                  {index < bodyLines.length - 1 ? "\n" : ""}
+                </span>
+              );
+            })}
           </pre>
-          {item.originalUrl && (
+          {!readingMode && item.originalUrl && (
             <p>
               <a
                 className="detail-link"
@@ -839,13 +993,13 @@ export default function LibraryItemEditor({
               </a>
             </p>
           )}
-          {item.userComment && (
+          {!readingMode && item.userComment && (
             <>
               <h2>Context</h2>
               <p className="capture-context">{item.userComment}</p>
             </>
           )}
-          {item.tags && item.tags.length > 0 && (
+          {!readingMode && item.tags && item.tags.length > 0 && (
             <section className="saved-tags">
               <h2>Tags</h2>
               <div className="tag-chips">
@@ -857,33 +1011,35 @@ export default function LibraryItemEditor({
               </div>
             </section>
           )}
-          <div className="editor-actions">
-            {!archived && (
+          {!readingMode && (
+            <div className="editor-actions">
+              {!archived && (
+                <button
+                  type="button"
+                  className="button button-primary"
+                  disabled={blocked}
+                  onClick={beginEdit}
+                >
+                  Edit
+                </button>
+              )}
               <button
                 type="button"
-                className="button button-primary"
+                className="button button-ghost"
                 disabled={blocked}
-                onClick={beginEdit}
+                onClick={() =>
+                  void changeStatus(archived ? "active" : "archived")
+                }
               >
-                Edit
+                {archived ? (
+                  <RotateCcw size={16} aria-hidden="true" />
+                ) : (
+                  <Archive size={16} aria-hidden="true" />
+                )}
+                {archived ? "Restore" : "Archive"}
               </button>
-            )}
-            <button
-              type="button"
-              className="button button-ghost"
-              disabled={blocked}
-              onClick={() =>
-                void changeStatus(archived ? "active" : "archived")
-              }
-            >
-              {archived ? (
-                <RotateCcw size={16} aria-hidden="true" />
-              ) : (
-                <Archive size={16} aria-hidden="true" />
-              )}
-              {archived ? "Restore" : "Archive"}
-            </button>
-          </div>
+            </div>
+          )}
           {feedback.state === "saved" && feedback.text && (
             <p className="form-note" role="status">
               {feedback.text}
@@ -897,12 +1053,14 @@ export default function LibraryItemEditor({
           {feedback.text}
         </p>
       )}
-      <LibraryItemLinks
-        item={item}
-        destinations={destinations}
-        projects={projects}
-        canConvert={!review}
-      />
+      {!readingMode && (
+        <LibraryItemLinks
+          item={item}
+          destinations={destinations}
+          projects={projects}
+          canConvert={!review}
+        />
+      )}
     </article>
   );
 }

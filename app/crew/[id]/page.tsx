@@ -1,3 +1,4 @@
+import { matchingSpecialties } from "../../../lib/companion-specialty";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { Avatar } from "../../../components/art";
@@ -15,10 +16,13 @@ export const metadata = { title: "Momentum · Companion" };
 
 export default async function CrewProfilePage({
   params,
+  searchParams,
 }: {
+  searchParams: Promise<{ outcome?: string }>;
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  const { outcome } = await searchParams;
   if (!isItemId(id)) notFound();
   let agent;
   let runs;
@@ -41,6 +45,20 @@ export default async function CrewProfilePage({
     );
   }
   if (!agent) notFound();
+  const specialties = agent.specialties;
+  const ranked = quests
+    .map((q) => ({ ...q, fit: matchingSpecialties(q.title, specialties) }))
+    .sort((a, b) => b.fit.length - a.fit.length);
+  const accepted = runs.find((run) => run.reviewState === "accepted");
+  const filtered = runs.filter((run) =>
+    outcome === "accepted"
+      ? run.reviewState === "accepted"
+      : outcome === "revised"
+        ? run.reviewState === "changes_requested"
+        : outcome === "failed"
+          ? run.status === "failed"
+          : true,
+  );
   return (
     <section className="library-detail crew-profile">
       <Link className="back-link" href="/crew">
@@ -69,7 +87,7 @@ export default async function CrewProfilePage({
           <WorkshopButton agentId={agent.id} agentName={agent.name} />
         )}
         {agent.simulationAvailable && (
-          <CrewSimulationAssignment agentId={agent.id} quests={quests} />
+          <CrewSimulationAssignment agentId={agent.id} quests={ranked} />
         )}
       </div>
       <section
@@ -113,8 +131,36 @@ export default async function CrewProfilePage({
         <p>{agent.purpose}</p>
         <h2>Specialties</h2>
         <p>{agent.specialties.join(" · ")}</p>
+        {specialties.length > 0 && (
+          <details>
+            <summary>Example tasks</summary>
+            <ul>
+              {specialties.slice(0, 2).map((s, i) => (
+                <li key={s}>
+                  {i === 0
+                    ? "Draft a plan for "
+                    : "Review the current project for "}
+                  {s.toLowerCase()}.
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <CompanionInstructions agent={agent} />
         <h2>Availability</h2>
+        <p>
+          {agent.availabilityCheckedAt ? (
+            <>
+              Last worker report{" "}
+              <time dateTime={agent.availabilityCheckedAt}>
+                {new Date(agent.availabilityCheckedAt).toLocaleString()}
+              </time>
+            </>
+          ) : (
+            "No worker report received"
+          )}{" "}
+          · <a href={"/crew/" + id}>Refresh availability</a>
+        </p>
         {!agent.simulationAvailable && <p>{agent.simulationReason}</p>}
         <CompanionHarnessSetting
           key={agent.version}
@@ -129,7 +175,23 @@ export default async function CrewProfilePage({
             View all <span aria-hidden="true">›</span>
           </Link>
         </div>
-        <SimulationHistory runs={runs} />
+        <nav aria-label="Filter companion history">
+          {["all", "accepted", "revised", "failed"].map((state) => (
+            <Link
+              key={state}
+              aria-current={state === (outcome ?? "all") ? "page" : undefined}
+              href={"/crew/" + id + "?outcome=" + state}
+            >
+              {state}{" "}
+            </Link>
+          ))}
+        </nav>
+        {accepted && (
+          <Link href={"/runs/" + accepted.id}>
+            Accepted example · {accepted.questTitle}
+          </Link>
+        )}
+        <SimulationHistory runs={filtered} />
       </div>
     </section>
   );

@@ -49,6 +49,13 @@ export type RunScope = {
     end: number | null;
   };
   assignmentPrompt?: { body: string; version: number };
+  workflowPrompt?: {
+    key: string;
+    body: string;
+    version: number;
+    source: "owner" | "companion";
+    companionId?: string | null;
+  };
   companion?: CompanionInstructions;
   guideSources?: {
     kind: "project_checkpoint" | "library" | "project" | "quest" | "run";

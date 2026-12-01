@@ -208,7 +208,7 @@ test("Discover groups secondary actions while keeping the primary actions visibl
       page.getByRole("button", { name: "Keep", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Skip 7 days" }),
+      page.getByRole("button", { name: "Show again next week" }),
     ).toBeVisible();
     const more = page.getByText("More actions", { exact: true });
     await expect(more).toBeVisible();

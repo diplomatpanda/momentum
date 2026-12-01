@@ -26,6 +26,8 @@ type Detail = {
       body: string;
       kind: string;
       href?: string;
+      currentVersion?: number | null;
+      currentStatus?: "current" | "changed" | "archived" | "missing";
     }[];
     peopleContext?: {
       person: {
@@ -52,6 +54,27 @@ type Detail = {
     } | null;
   };
   artifact: { body: string; checksum: string } | null;
+  provenance?: {
+    sources: {
+      index: number;
+      id: string;
+      version: number;
+      title: string;
+      body: string;
+      checksum: string;
+      currentVersion?: number | null;
+      currentStatus?: "current" | "changed" | "archived" | "missing";
+    }[];
+    citations: {
+      marker: string;
+      offset: number;
+      sourceIndex: number;
+      sourceId: string;
+      sourceVersion: number;
+      sourceChecksum: string;
+    }[];
+    unknownMarkers: string[];
+  } | null;
   workerAvailable: boolean;
   mode?: "guide" | "briefing" | "coordinator";
   stale?: boolean;
@@ -83,16 +106,34 @@ function runWaitingCopy(detail: Detail) {
   }
 }
 
+function evidenceStatusLabel(
+  status: "current" | "changed" | "archived" | "missing" | undefined,
+) {
+  switch (status) {
+    case "archived":
+      return "Archived evidence";
+    case "missing":
+      return "Missing evidence";
+    case "changed":
+      return "Source changed since execution";
+    default:
+      return "Current source matches execution snapshot";
+  }
+}
+
 export function MovementRun({ runId }: { runId: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshAttempt, setRefreshAttempt] = useState(0);
+  const [compact, setCompact] = useState(false);
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const refresh = async () => {
       try {
         const response = await fetch(`/api/runs/${runId}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         if (!response.ok) throw new Error("Movement run unavailable.");
         const next = (await response.json()) as Detail;
@@ -124,6 +165,7 @@ export function MovementRun({ runId }: { runId: string }) {
     void poll();
     return () => {
       active = false;
+      controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [runId, refreshAttempt]);
@@ -173,6 +215,22 @@ export function MovementRun({ runId }: { runId: string }) {
         · {detail.run.status}
       </p>
       <h1 id="movement-run-title">{detail.request.question}</h1>
+      <div className="dialog-actions movement-reading-controls">
+        <button
+          className="secondary-button"
+          type="button"
+          aria-pressed={compact}
+          onClick={() => setCompact((value) => !value)}
+        >
+          {compact ? "Show request mechanics" : "Compact reading view"}
+        </button>
+        <Link
+          className="secondary-button"
+          href={`/movement?mode=guide&previousRunId=${runId}`}
+        >
+          Ask a follow-up from this evidence
+        </Link>
+      </div>
       {error && (
         <div className="empty-note">
           <p role="alert">{error} Showing the last loaded result.</p>
@@ -205,13 +263,14 @@ export function MovementRun({ runId }: { runId: string }) {
           </span>
         </p>
       )}
-      {detail.run.simulated === false && (
+      {!compact && detail.run.simulated === false && (
         <p className="form-note">
           OpenCode result · provider execution is recorded separately from
           workspace changes.
         </p>
       )}
-      {detail.run.status === "completed" &&
+      {!compact &&
+        detail.run.status === "completed" &&
         detail.run.reviewState === "pending" &&
         (detail.mode === "coordinator" ||
         detail.run.runKind === "assistant_coordinator" ? (
@@ -244,21 +303,115 @@ export function MovementRun({ runId }: { runId: string }) {
       ) : (
         <p role="status">{runWaitingCopy(detail)}</p>
       )}
+      {detail.provenance &&
+        (detail.provenance.citations.length > 0 ||
+          detail.provenance.unknownMarkers.length > 0) && (
+          <section
+            className="panel movement-sources"
+            aria-labelledby="movement-claims-title"
+          >
+            <h2 id="movement-claims-title">Claims and citations</h2>
+            {detail.provenance.citations.map((citation, index) => {
+              const source = detail.provenance?.sources.find(
+                (candidate) => candidate.id === citation.sourceId,
+              );
+              const start = Math.max(0, citation.offset - 90);
+              const excerpt = detail.artifact?.body.slice(
+                start,
+                citation.offset + 160,
+              );
+              return (
+                <article
+                  id={`movement-claim-${index + 1}`}
+                  key={`${citation.sourceId}:${citation.offset}`}
+                >
+                  <strong>
+                    {citation.marker} · {source?.title ?? "Unknown source"}
+                  </strong>
+                  <p>{excerpt ?? "Citation marker in the saved result."}</p>
+                  <div className="dialog-actions">
+                    {source ? (
+                      <a href={`#movement-source-${source.id}`}>
+                        Open cited source excerpt
+                      </a>
+                    ) : (
+                      <span className="empty-note" role="alert">
+                        Cited source is unavailable.
+                      </span>
+                    )}
+                    <a href="#movement-run-title">Back to result</a>
+                  </div>
+                </article>
+              );
+            })}
+            {detail.provenance.unknownMarkers.map((marker) => (
+              <p className="empty-note" role="alert" key={marker}>
+                Missing citation source for {marker}.
+              </p>
+            ))}
+          </section>
+        )}
       {!!detail.request.sources.length && (
         <section
           className="panel movement-sources"
           aria-labelledby="movement-sources-title"
         >
           <h2 id="movement-sources-title">Selected evidence</h2>
-          {detail.request.sources.map((source) => (
-            <article key={`${source.kind}:${source.id}`}>
-              <strong>
-                {source.title} · v{source.version}
-              </strong>
-              <p>{source.body}</p>
-              {source.href && <Link href={source.href}>Open source</Link>}
-            </article>
-          ))}
+          {detail.request.sources.map((source) =>
+            (() => {
+              const provenanceSource = detail.provenance?.sources.find(
+                (candidate) => candidate.id === source.id,
+              );
+              const currentStatus =
+                provenanceSource?.currentStatus ?? source.currentStatus;
+              const currentVersion =
+                provenanceSource?.currentVersion ?? source.currentVersion;
+              return (
+                <article
+                  id={`movement-source-${source.id}`}
+                  key={`${source.kind}:${source.id}`}
+                >
+                  <strong>
+                    <a href={`#movement-source-${source.id}`}>{source.title}</a>{" "}
+                    · execution snapshot v{source.version}
+                  </strong>
+                  <small>
+                    Snapshot used at execution; current source may have a newer
+                    version.
+                  </small>
+                  <span
+                    className={
+                      currentStatus && currentStatus !== "current"
+                        ? "empty-note"
+                        : "form-note"
+                    }
+                    role={
+                      currentStatus && currentStatus !== "current"
+                        ? "alert"
+                        : undefined
+                    }
+                  >
+                    {evidenceStatusLabel(currentStatus)}
+                    {currentVersion &&
+                      currentVersion !== source.version &&
+                      ` · current v${currentVersion}`}
+                  </span>
+                  {!source.body && (
+                    <span className="empty-note" role="alert">
+                      Evidence unavailable in this retained snapshot.
+                    </span>
+                  )}
+                  <p>{source.body}</p>
+                  <div className="dialog-actions">
+                    {source.href && (
+                      <Link href={source.href}>Open current source</Link>
+                    )}
+                    <a href="#movement-run-title">Back to result</a>
+                  </div>
+                </article>
+              );
+            })(),
+          )}
         </section>
       )}
       {detail.request.peopleContext && (

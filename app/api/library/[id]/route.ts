@@ -56,7 +56,8 @@ export async function PATCH(request: Request, context: Context) {
     "application/json"
   )
     return invalid("Send a JSON library update.");
-  const payload = await readJsonBody(request);
+  const payload = await readJsonBody(request, 8 * 1024 * 1024);
+  if (payload instanceof Response) return payload;
   const id = (await context.params).id;
   if (!isItemId(id)) return mutationNotFound("Library item not found");
   if (!payload || !Number.isInteger(payload.version) || payload.version < 1)
@@ -173,7 +174,8 @@ export async function DELETE(request: Request, context: Context) {
       request.headers.get("content-type")?.split(";")[0].trim() ===
       "application/json"
     ) {
-      const payload = await readJsonBody(request);
+      const payload = await readJsonBody(request, 8 * 1024 * 1024);
+      if (payload instanceof Response) return payload;
       if (
         payload === null ||
         (payload.version !== undefined && !Number.isInteger(payload.version))

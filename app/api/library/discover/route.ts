@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../lib/db/http";
 import {
   decideDiscoverItem,
   undoDiscoverSkip,
@@ -16,18 +17,35 @@ import {
 import {
   convertLibraryItemToQuest,
   getLibraryProjectOptions,
+  getLibraryAreaOptions,
 } from "../../../../lib/db/workspace-library";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const [item, projects] = await Promise.all([
-      getCurrentDiscoverItem(),
+    const params = new URL(request.url).searchParams;
+    const requestedProject = params.get("projectId");
+    const requestedArea = params.get("areaId");
+    if (
+      (requestedProject !== null && !isItemId(requestedProject)) ||
+      (requestedArea !== null && !isItemId(requestedArea)) ||
+      (requestedProject !== null && requestedArea !== null)
+    )
+      return Response.json(
+        { error: "Choose a valid project or area." },
+        { status: 400 },
+      );
+    const [item, projects, areas] = await Promise.all([
+      getCurrentDiscoverItem(
+        requestedProject ?? undefined,
+        requestedArea ?? undefined,
+      ),
       getLibraryProjectOptions(),
+      getLibraryAreaOptions(),
     ]);
     return Response.json(
-      { item, projects },
+      { item, projects, areas },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {
@@ -46,7 +64,8 @@ export async function POST(request: Request) {
       { error: "Send a JSON Discover decision." },
       { status: 415 },
     );
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (
     !payload ||
     !isItemId(payload.itemId) ||

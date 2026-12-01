@@ -4,6 +4,7 @@ export type ReviewCollectionDecision =
 export type ReviewCollectionMemberStatus = "active" | "removed";
 export type ReviewCollectionMemberOrigin = "manual" | "generated";
 export type ReviewCollectionManaged = "movement" | null;
+export type ReviewCollectionKind = "manual" | "generated" | "managed";
 
 export type GeneratedCollectionMetadataView = {
   collectionId: string;
@@ -54,11 +55,13 @@ export type ReviewCollectionView = {
   id: string;
   name: string;
   managed: ReviewCollectionManaged;
+  kind: ReviewCollectionKind;
   status: ReviewCollectionStatus;
   version: number;
   updatedAt: string;
   itemCount: number;
   archivedItemCount: number;
+  pendingCount: number;
   generated: GeneratedCollectionMetadataView | null;
   members: ReviewCollectionMemberView[];
 };

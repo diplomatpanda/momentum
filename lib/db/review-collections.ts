@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import { WorkspaceError } from "../workspace";
 import type {
   ReviewCollectionActionResult,
@@ -52,11 +52,18 @@ function collection(row: Row) {
       text(row.request_id) === MOVEMENT_REVIEW_COLLECTION_REQUEST_ID
         ? ("movement" as const)
         : null,
+    kind:
+      row.collection_kind === "managed"
+        ? ("managed" as const)
+        : row.collection_kind === "generated"
+          ? ("generated" as const)
+          : ("manual" as const),
     status: text(row.status) as ReviewCollectionStatus,
     version: Number(row.version),
     updatedAt: date(row.updated_at),
     itemCount: Number(row.item_count ?? 0),
     archivedItemCount: Number(row.archived_item_count ?? 0),
+    pendingCount: Number(row.pending_count ?? 0),
   };
 }
 
@@ -106,12 +113,20 @@ export async function readCollection(
     : tx``;
   const rows = await tx`
     SELECT rc.id,rc.name,rc.request_id,rc.status,rc.version,rc.updated_at,
+           CASE WHEN rc.request_id=${MOVEMENT_REVIEW_COLLECTION_REQUEST_ID} THEN 'managed'
+                WHEN EXISTS (SELECT 1 FROM review_collection_members gm
+                             WHERE gm.owner_key=rc.owner_key AND gm.collection_id=rc.id
+                               AND gm.member_status='active' AND gm.origin='generated') THEN 'generated'
+                ELSE 'manual' END AS collection_kind,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
               AND m.member_status='active') AS item_count,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
-              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count
+              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active' AND m.decision='pending') AS pending_count
            ${metadataSql}
     FROM review_collections rc
     WHERE rc.owner_key=${OWNER} AND rc.id=${id}${lockSql}
@@ -142,12 +157,20 @@ export async function listReviewCollections() {
   const { sql } = getDb();
   const rows = await sql`
     SELECT rc.id,rc.name,rc.request_id,rc.status,rc.version,rc.updated_at,
+           CASE WHEN rc.request_id=${MOVEMENT_REVIEW_COLLECTION_REQUEST_ID} THEN 'managed'
+                WHEN EXISTS (SELECT 1 FROM review_collection_members gm
+                             WHERE gm.owner_key=rc.owner_key AND gm.collection_id=rc.id
+                               AND gm.member_status='active' AND gm.origin='generated') THEN 'generated'
+                ELSE 'manual' END AS collection_kind,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
               AND m.member_status='active') AS item_count,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
-              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count
+              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active' AND m.decision='pending') AS pending_count
     FROM review_collections rc
     WHERE rc.owner_key=${OWNER}
     ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC,id
@@ -398,7 +421,7 @@ export async function createReviewCollection(input: {
     if (replay) return replayResult(tx, replay);
     if (!payload.name)
       throw new WorkspaceError("Collection name is required.", 400);
-    const id = crypto.randomUUID();
+    const id = newEntityId("collection", input.requestId);
     await tx`
       INSERT INTO review_collections(id,owner_key,request_id,name)
       VALUES(${id},${OWNER},${input.requestId},${payload.name})

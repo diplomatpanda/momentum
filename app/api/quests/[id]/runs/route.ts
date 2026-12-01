@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../../lib/db/http";
 import { assignSimulation, getQuestRuns } from "../../../../../lib/db/runs";
 import {
   isItemId,
@@ -36,7 +37,9 @@ async function assign(request: Request, context: Context) {
   if (!isItemId(id))
     return Response.json({ error: "Quest not found." }, { status: 404 });
   try {
-    const assignment = readAssignment(await request.json().catch(() => null));
+    const json = await readJsonBody(request);
+    if (json instanceof Response) return json;
+    const assignment = readAssignment(json);
     const { run, created } = await assignSimulation(id, assignment);
     return Response.json({ run }, { status: created ? 201 : 200 });
   } catch (error) {

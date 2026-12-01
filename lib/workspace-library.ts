@@ -3,6 +3,7 @@ export type LibraryReference = {
   title: string;
   kind: string;
   status: "active" | "archived";
+  excerpt?: string;
 };
 
 export type WorkspaceLibrary = {
@@ -23,7 +24,14 @@ export type LibraryDestinationQuest = {
   source: boolean;
 };
 
+export type LibraryDestinationCollection = {
+  id: string;
+  title: string;
+  archived: boolean;
+};
+
 export type LibraryDestinations = {
   projects: LibraryDestinationProject[];
   quests: LibraryDestinationQuest[];
+  collections: LibraryDestinationCollection[];
 };

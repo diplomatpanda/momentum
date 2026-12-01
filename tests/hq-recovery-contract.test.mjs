@@ -81,6 +81,23 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
     ]).noteRelationResolutions,
     true,
   );
+  assert.equal(
+    splitReviewedImportMigrations([
+      ...prior,
+      "0054_task_archive",
+      "0055_weekly_rollover",
+      "0056_companion_default_harness",
+      "0057_agent_prompts",
+      "0058_note_relation_resolutions",
+      "0059_workflow_prompt_catalog",
+      "0060_native_source_provenance",
+      "0061_scratch_conversion_undo",
+      "0062_product_workflows",
+      "0063_workflow_prompt_extensions",
+      "0064_m17_live_scope_compatibility",
+    ]).movementScopeCompatibility,
+    true,
+  );
   assert.throws(
     () =>
       splitReviewedImportMigrations([

@@ -41,7 +41,7 @@ export type MovementReviewItem = {
 
 type ReviewAction = "note" | "task" | "project";
 
-type ReviewLane = Exclude<MovementReviewState, "kept">;
+export type ReviewLane = Exclude<MovementReviewState, "kept">;
 const laneLabels: Record<ReviewLane, string> = {
   pending: "Pending",
   deferred: "Deferred",
@@ -50,11 +50,12 @@ const laneLabels: Record<ReviewLane, string> = {
 
 type ReaderPayload = {
   reader: {
-    mode: "iframe" | "fallback";
+    mode: "iframe" | "fallback" | "native-text";
     url: string | null;
     openUrl: string | null;
     fallbackUrl: string;
   };
+  text?: string;
   preview: {
     excerpt: string | null;
     status: string;
@@ -86,12 +87,16 @@ function formatDate(value?: string | null) {
 
 export function MovementReviewWorkspace({
   initialItemId,
+  initialLane = "pending",
+  initialPosition,
 }: {
   initialItemId?: string;
+  initialLane?: ReviewLane;
+  initialPosition?: number;
 }) {
   const [items, setItems] = useState<MovementReviewItem[]>([]);
   const [index, setIndex] = useState(0);
-  const [lane, setLane] = useState<ReviewLane>("pending");
+  const [lane, setLane] = useState<ReviewLane>(initialLane);
   const [laneCounts, setLaneCounts] = useState<
     Partial<Record<ReviewLane, number>>
   >({});
@@ -99,20 +104,27 @@ export function MovementReviewWorkspace({
   const [unavailable, setUnavailable] = useState(false);
   const [conversionTarget, setConversionTarget] = useState<{
     href: string;
+    returnHref: string;
     label: string;
   } | null>(null);
   const [notice, setNotice] = useSuccessToast();
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
-    action: ReviewAction;
+    action: ReviewAction | "defer";
     title: string;
     description: string;
     target: MovementReviewItem;
+    fields: { label: string; value: string }[];
     token?: string;
+    bulkIds?: string[];
   } | null>(null);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [archivedItem, setArchivedItem] = useState<MovementReviewItem | null>(
     null,
   );
+  const [nextItemId, setNextItemId] = useState<string | null>(null);
   const [actionRequestIds, setActionRequestIds] = useState<
     Record<string, string>
   >({});
@@ -173,7 +185,9 @@ export function MovementReviewWorkspace({
       const next = loaded;
       const selectedIndex = requested
         ? next.findIndex((entry) => entry.id === requested.id)
-        : 0;
+        : initialPosition && initialPosition <= next.length
+          ? initialPosition - 1
+          : 0;
       const requestedLane =
         requested?.state === "kept" ? "pending" : requested?.state;
       if (requestedId && requested && requestedLane !== lane) {
@@ -202,7 +216,7 @@ export function MovementReviewWorkspace({
     } finally {
       if (requestNumber === listRequestRef.current) setLoading(false);
     }
-  }, [lane]);
+  }, [initialPosition, lane]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadItems(), 0);
@@ -263,6 +277,7 @@ export function MovementReviewWorkspace({
           });
           if (!active || currentItemRef.current !== currentId) return;
           setReader(cached);
+          if (cached.reader.mode === "native-text") return;
           if (
             !cached.reader.openUrl ||
             !cached.reader.openUrl.startsWith("https://") ||
@@ -303,6 +318,34 @@ export function MovementReviewWorkspace({
     setIndex(next);
   };
 
+  // Optional shortcuts keep the queue fast without hijacking text fields.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          "input, textarea, select, button, [contenteditable='true']",
+        )
+      )
+        return;
+      if (event.key === "ArrowRight" || event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        goTo(Math.min(items.length - 1, index + 1));
+      } else if (event.key === "ArrowLeft" || event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        goTo(Math.max(0, index - 1));
+      } else if (event.key.toLowerCase() === "d" && item && !applying) {
+        event.preventDefault();
+        void apply("defer");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // apply/goTo are intentionally the current queue actions; including their
+    // render identities would reinstall the listener on every state update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applying, index, item, items.length]);
+
   function requestIdFor(itemId: string, version: number, action: string) {
     const key = `${itemId}:${version}:${action}`;
     const existing = actionRequestIds[key];
@@ -321,7 +364,70 @@ export function MovementReviewWorkspace({
       title: `Make ${action}: ${item.title}`,
       description: `Confirm to create a ${action} from this review item. The original source remains preserved.`,
       target: item,
+      fields: [
+        { label: "Title", value: item.title },
+        { label: "Body", value: item.body },
+        {
+          label: "Original source",
+          value: item.sourcePath ?? "Review capture",
+        },
+      ],
     });
+  }
+
+  function prepareBulkDefer() {
+    if (!item || actionInFlight.current) return;
+    const ids = [...bulkSelectedIds];
+    if (!ids.includes(item.id)) ids.push(item.id);
+    setPreview({
+      action: "defer",
+      title: `Defer ${ids.length} review item${ids.length === 1 ? "" : "s"}`,
+      description:
+        "Review the selected records once. Each item is sent with its current version; a stale item stops the batch without hiding the remaining queue.",
+      target: item,
+      fields: [
+        { label: "Lane", value: laneLabels[lane] },
+        { label: "Selected records", value: String(ids.length) },
+      ],
+      bulkIds: ids,
+    });
+  }
+
+  async function applyBulkDefer(ids: string[]) {
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
+    setApplying(true);
+    setError(null);
+    try {
+      for (const id of ids) {
+        const selected = items.find((entry) => entry.id === id);
+        if (!selected) continue;
+        await api(`/api/movement/review/${encodeURIComponent(id)}/actions`, {
+          method: "POST",
+          body: JSON.stringify({
+            requestId: requestIdFor(id, selected.version ?? 1, "defer"),
+            itemVersion: selected.version ?? 1,
+            contentVersion: selected.itemVersion,
+            action: "defer",
+          }),
+        });
+      }
+      setNotice(
+        `Deferred ${ids.length} selected item${ids.length === 1 ? "" : "s"}.`,
+      );
+      setBulkSelectedIds(new Set());
+      setPreview(null);
+      await loadItems();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Bulk defer stopped on a stale item.",
+      );
+    } finally {
+      actionInFlight.current = false;
+      setApplying(false);
+    }
   }
 
   async function apply(
@@ -395,14 +501,25 @@ export function MovementReviewWorkspace({
       );
       if (result.target) {
         const { id, kind } = result.target;
+        const position =
+          items.findIndex((entry) => entry.id === activeItem.id) + 1;
+        const returnQuery = new URLSearchParams({
+          lane,
+          item: activeItem.id,
+          position: String(Math.max(1, position)),
+        });
         const base =
           kind === "note"
             ? "/library/"
             : kind === "project"
               ? "/quests/projects/"
-              : "/quests/";
+              : "/tasks/";
         setConversionTarget({
-          href: base + encodeURIComponent(id),
+          href:
+            base +
+            encodeURIComponent(id) +
+            `?fromReview=1&${returnQuery.toString()}`,
+          returnHref: `/movement/review?${returnQuery.toString()}`,
           label: kind === "quest" ? "Open task" : "Open " + kind,
         });
       }
@@ -419,6 +536,9 @@ export function MovementReviewWorkspace({
       );
       const removedIndex = items.findIndex(
         (entry) => entry.id === activeItem.id,
+      );
+      setNextItemId(
+        items[removedIndex + 1]?.id ?? items[removedIndex - 1]?.id ?? null,
       );
       const nextLength = Math.max(0, items.length - 1);
       setIndex((current) => {
@@ -481,6 +601,9 @@ export function MovementReviewWorkspace({
       <p className="movement-review-guide-link">
         <Link href="/movement">Review guide</Link>
       </p>
+      <p className="tiny-note" aria-label="Optional keyboard shortcuts">
+        Shortcuts: N / → next · P / ← previous · D defer
+      </p>
       {loading && (
         <p className="empty-note" role="status">
           Loading review list…
@@ -510,9 +633,7 @@ export function MovementReviewWorkspace({
           aria-labelledby="review-empty-title"
         >
           <h2 id="review-empty-title">{laneLabels[lane]} is clear</h2>
-          <p>
-            No records are in this lane. Your Obsidian source remains unchanged.
-          </p>
+          <p>No records are in this lane.</p>
           <button
             type="button"
             className="secondary-button"
@@ -529,9 +650,29 @@ export function MovementReviewWorkspace({
           {error}
         </p>
       )}
+      {nextItemId && !error && (
+        <p className="movement-review-next" role="status">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              const nextIndex = items.findIndex(
+                (entry) => entry.id === nextItemId,
+              );
+              if (nextIndex >= 0) goTo(nextIndex);
+              setNextItemId(null);
+            }}
+          >
+            Next item
+          </button>{" "}
+          The next item uses the same review lane and Library filters.
+        </p>
+      )}
       {!error && conversionTarget && (
         <p className="movement-review-conversion-link">
           <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
+          {" · "}
+          <Link href={conversionTarget.returnHref}>Return to review</Link>
         </p>
       )}
       {!item && !loading && archivedItem && (
@@ -572,13 +713,24 @@ export function MovementReviewWorkspace({
               {item.canonicalSourceItemId ? (
                 <Link
                   href={
-                    "/library/" + encodeURIComponent(item.canonicalSourceItemId)
+                    "/library/" +
+                    encodeURIComponent(item.canonicalSourceItemId) +
+                    `?fromReview=1&lane=${encodeURIComponent(lane)}&item=${encodeURIComponent(item.id)}&position=${index + 1}`
                   }
                 >
                   Open Library source
                 </Link>
               ) : (
                 <span>Review capture</span>
+              )}
+              {reader?.reader.openUrl && (
+                <a
+                  href={reader.reader.openUrl}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  Open saved link
+                </a>
               )}
               {item.unresolvedReference && <span>Unresolved reference</span>}
               {item.createdAt && (
@@ -596,12 +748,29 @@ export function MovementReviewWorkspace({
             </div>
 
             <p className="movement-review-body" aria-live="polite">
-              {readerLoading && !reader?.preview?.excerpt
-                ? "Loading text preview from the linked page…"
+              {readerLoading && !reader?.text
+                ? "Loading native review text…"
                 : reader?.preview?.status === "ready" && reader.preview.excerpt
                   ? reader.preview.excerpt
                   : item.body}
             </p>
+            {showConversions && (
+              <label className="movement-review-bulk-select">
+                <input
+                  type="checkbox"
+                  checked={bulkSelectedIds.has(item.id)}
+                  onChange={() =>
+                    setBulkSelectedIds((current) => {
+                      const next = new Set(current);
+                      if (next.has(item.id)) next.delete(item.id);
+                      else next.add(item.id);
+                      return next;
+                    })
+                  }
+                />
+                Select for bulk defer
+              </label>
+            )}
           </article>
 
           {preview && (
@@ -614,6 +783,14 @@ export function MovementReviewWorkspace({
                 <h2 id="review-preview-title">{preview.title}</h2>
                 <p>{preview.description}</p>
               </div>
+              <dl className="movement-review-preview-fields">
+                {preview.fields.map((field) => (
+                  <div key={field.label}>
+                    <dt>{field.label}</dt>
+                    <dd>{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
             </section>
           )}
 
@@ -629,7 +806,11 @@ export function MovementReviewWorkspace({
                     type="button"
                     className="primary-button"
                     disabled={applying}
-                    onClick={() => void apply(preview.action, preview.target)}
+                    onClick={() =>
+                      preview.bulkIds
+                        ? void applyBulkDefer(preview.bulkIds)
+                        : void apply(preview.action, preview.target)
+                    }
                   >
                     Confirm {preview.action}
                   </button>
@@ -654,6 +835,16 @@ export function MovementReviewWorkspace({
                           onClick={() => void apply("defer")}
                         >
                           Defer
+                        </button>
+                      )}
+                      {bulkSelectedIds.size > 0 && lane === "pending" && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={applying}
+                          onClick={prepareBulkDefer}
+                        >
+                          Preview defer ({bulkSelectedIds.size})
                         </button>
                       )}
                       <button

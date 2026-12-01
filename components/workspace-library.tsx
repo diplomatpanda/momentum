@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { searchExcerpt } from "../lib/search-excerpt";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -117,6 +118,7 @@ export function WorkspaceLibraryLinks({
       )}
       {picker && links && (
         <LibraryPicker
+          scope={{ kind, destinationId }}
           opener={picker}
           onClose={close}
           excluded={[links.source?.id, ...links.items.map(({ id }) => id)]}
@@ -142,6 +144,7 @@ type PickerResult = {
 };
 
 function LibraryPicker({
+  scope,
   opener,
   onClose,
   onLink,
@@ -151,11 +154,30 @@ function LibraryPicker({
   onClose: () => void;
   onLink: (id: string) => Promise<void>;
   excluded: (string | undefined)[];
+  scope: { kind: string; destinationId: string };
 }) {
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState("");
   const [result, setResult] = useState<PickerResult | null>(null);
   const [retry, setRetry] = useState(0);
+  const [recent, setRecent] = useState<LibraryReference[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      kind: scope.kind,
+      destinationId: scope.destinationId,
+      recent: "true",
+    });
+    void fetch(linksEndpoint + "?" + params, { signal: controller.signal })
+      .then(async (r) => {
+        if (r.ok) {
+          const body = await r.json();
+          if (!controller.signal.aborted) setRecent(body.items);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [scope.kind, scope.destinationId]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -167,9 +189,19 @@ function LibraryPicker({
           if (!response.ok)
             throw new Error("Library items could not be loaded.");
           const { items } = (await response.json()) as {
-            items: LibraryReference[];
+            items: Array<
+              LibraryReference & { body?: string; userComment?: string | null }
+            >;
           };
-          if (!controller.signal.aborted) setResult({ query, items });
+          const withExcerpts = items.map((item) => ({
+            ...item,
+            excerpt:
+              searchExcerpt(item.userComment, query) ??
+              searchExcerpt(item.body, query) ??
+              (item.userComment || item.body || "").trim().slice(0, 240),
+          }));
+          if (!controller.signal.aborted)
+            setResult({ query, items: withExcerpts });
         })
         .catch(() => {
           if (!controller.signal.aborted)
@@ -189,7 +221,13 @@ function LibraryPicker({
   const current = result?.query === query ? result : null;
   const options =
     current?.items.filter((item) => !excluded.includes(item.id)) ?? [];
-  const visible = options.slice(0, 30);
+  const projectRecent = query.trim() ? [] : recent;
+  const visible = [
+    ...projectRecent,
+    ...(current?.items ?? []).filter(
+      (x) => !projectRecent.some((r) => r.id === x.id),
+    ),
+  ].slice(0, 30);
   return (
     <WorkspaceForm
       title="Link a Library item"
@@ -238,12 +276,24 @@ function LibraryPicker({
                 type="radio"
                 name="itemId"
                 value={item.id}
+                disabled={excluded.includes(item.id)}
                 checked={selection === item.id}
                 onChange={() => setSelection(item.id)}
               />
               <span>
                 {item.title}
-                <small>{item.kind}</small>
+                <small>
+                  {item.kind}
+                  {projectRecent.some((r) => r.id === item.id)
+                    ? " · Recent in project"
+                    : ""}
+                  {excluded.includes(item.id) ? " · Linked here" : ""}
+                </small>
+                {item.excerpt && (
+                  <small className="workspace-library-match">
+                    {item.excerpt}
+                  </small>
+                )}
               </span>
             </label>
           ))}
@@ -264,7 +314,7 @@ export function LibraryItemLinks({
   projects,
   canConvert = true,
 }: {
-  item: Pick<LibraryReference, "id" | "title" | "status">;
+  item: Pick<LibraryReference, "id" | "title" | "status"> & { body?: string };
   destinations: LibraryDestinations | null;
   projects: ProjectOption[];
   canConvert?: boolean;
@@ -274,7 +324,9 @@ export function LibraryItemLinks({
   const close = useCallback(() => setOpener(null), []);
   const converted = destinations?.quests.find((quest) => quest.source);
   const hasUses = Boolean(
-    destinations?.projects.length || destinations?.quests.length,
+    destinations?.projects.length ||
+    destinations?.quests.length ||
+    destinations?.collections.length,
   );
   return (
     <section
@@ -308,7 +360,7 @@ export function LibraryItemLinks({
         </p>
       )}
       {destinations && !hasUses && (
-        <p>No projects or quests use this item yet.</p>
+        <p>No projects, quests, or collections use this item yet.</p>
       )}
       {hasUses && (
         <ul className="workspace-library-list">
@@ -331,11 +383,21 @@ export function LibraryItemLinks({
               </span>
             </li>
           ))}
+          {destinations?.collections.map((collection) => (
+            <li key={collection.id}>
+              <Link href={`/collections/${collection.id}`}>
+                {collection.title}
+              </Link>
+              <span className="workspace-archived-label">
+                {collection.archived ? "Archived collection" : "Collection"}
+              </span>
+            </li>
+          ))}
         </ul>
       )}
       {opener && (
         <SourceQuestForm
-          sourceItem={{ id: item.id, title: item.title }}
+          sourceItem={item}
           projects={projects}
           opener={opener}
           onClose={close}

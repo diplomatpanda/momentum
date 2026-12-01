@@ -27,6 +27,7 @@ export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const body = await readJsonBody(request);
+  if (body instanceof Response) return body;
   if (
     !isItemId(body?.requestId) ||
     typeof body.title !== "string" ||

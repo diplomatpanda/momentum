@@ -2,7 +2,7 @@
 
 Begin M26-01 with the baseline pilot manifest. It exercises identity, task links, alias ambiguity and one attachment. Use the family decisions and synthetic scenarios to extend the checks before importing corresponding personal content. [Baseline pilot manifest](../vault-audit/pilot.json) · [M8 coverage matrix](../vault-audit/workflow-map.md) · [Synthetic scenarios](../vault-audit/scenarios.md)
 
-After accepting a batch, the owner can resume its projects and find the original notes, links and attachments in Momentum. The original vault stays intact. M8 supplies the family map, preservation rules and pilot manifest. Families with unresolved product requirements can stay in Obsidian while other batches move.
+After accepting a batch, the owner can resume its projects and find the original notes, links and attachments in Momentum. The verified source snapshot stays intact as recovery evidence. M8 supplies the family map, preservation rules and pilot manifest. Families with unresolved product requirements remain preserved and reviewable while native batches move.
 
 The Library already preserves captured source material and can link one item to many projects and quests. A saved item's **Make quest** conversion has a unique source relationship. A project note with several checkbox tasks therefore needs separately identified task records linked back to the same note. [Canonical references](../adr/0004-canonical-library-references.md) · [Workspace linking](../../lib/db/workspace-library.ts)
 
@@ -11,7 +11,7 @@ The Library already preserves captured source material and can link one item to 
 1. **M26-01 · First PR — local dry run.** Read an owner-selected snapshot and mapping from [M8](m08-vault-discovery.md). Emit a private manifest with batch ID, source-relative identity, checksum, content family, proposed disposition, destination, relationships and unresolved entries. Assign stable source keys. Match explicit note or block IDs when available. Flag likely renames, duplicate aliases and changed unkeyed tasks. Let the owner review exclusions and mappings before any workspace write. Run the baseline twice and compare manifests.
 2. **M26-02 · Import one representative batch.** Create an import ledger binding source keys to canonical IDs, recorded versions and batch decisions. Store exact source Markdown alongside mapped values. Copy supported attachment bytes into private managed storage, verify checksums, and retain original references and readable fallback text for unresolved embeds. Import records before resolving links. Record a pending batch and expected checksums before staging bytes in its private directory. Verify and atomically publish each file by checksum on the same volume. Commit its database references and applied ledger entry together. A retry reuses verified bytes and skips committed entries. Reconcile interrupted batches before cleanup. Reclaim a blob only after checking committed references and other pending batches under the same lock. Preserve unknown properties and query text as inert source material.
 3. **M26-03 · Reconcile, accept and undo.** Compare expected and actual counts, broken references and checksums. Open the project, one quest and its source from Momentum. Record the accepted batch and switch day-to-day editing of its records to Momentum. A repeat dry run identifies changes for review. Rollback archives untouched batch-owned records and removes only batch-owned links that are still unchanged. List edited, shared or subsequently referenced records for individual review.
-4. **M26-04 · Expand by family.** Rehearse pilot recovery in [M20](m20-portability.md) first. Run each family's acceptance check before switching its workflow. Count usable records, preserved originals and workflows still needed in Obsidian. Report unresolved items and exclusions separately. Give the owner a reconciled report and rollback point per batch.
+4. **M26-04 · Expand by family.** Rehearse pilot recovery in [M20](m20-portability.md) first. Run each family's acceptance check before switching its workflow. Count usable records, preserved originals and source-only workflows still needing review. Report unresolved items and exclusions separately. Give the owner a reconciled report and rollback point per batch.
 
 ## Dependencies
 
@@ -69,7 +69,7 @@ receipts and preservation of a later owner edit.
 The owner accepted two independent real batches. The project batch created
 one project, one quest from the reviewed task list, and two original notes.
 The media batch preserved one original note and its authored attachment
-occurrence. One short Obsidian link remains unresolved in the project batch.
+occurrence. One short source link remains unresolved in the project batch.
 The quest opens its exact Library source. Other task rows remain in the
 original note. The [M20 recovery proof](m20-portability.md#accepted-vault-pilot-recovery)
 verified both batches together through the packaged export and restore.
@@ -80,14 +80,15 @@ workflow check, and reconciliation and acceptance before switching over.
 
 ## Complete source copy
 
-The Library source copy makes every verified file available to open or
-download from Momentum, including source formats without a native workflow.
-It retains the acquired relative paths and exact bytes. Existing imported
-files open their canonical Library records from the source detail. The
-original vault stays intact.
+The complete source-copy publication was the M26 recovery boundary. Native
+source migration now carries reviewed evidence and attachments into the
+canonical Library/Review records, preserving relative paths, occurrences and
+exact checksums. Unreferenced acquired files remain recovery-only.
 
 Verify the manifest and every file on publication. Restore the complete copy
 to an isolated destination and compare file counts, checksums and canonical
 links. Confirm search, family filtering, an inert text preview and an exact
 download from the private browser. Track native conversions independently
-against the M8 matrix. [Decision record](../adr/m26-vault-source-copy.md)
+against the M8 matrix. The runtime retirement decision is recorded in
+[ADR 0042](../adr/0042-native-source-retirement.md); the historical archive
+contract remains in [ADR m26](../adr/m26-vault-source-copy.md).

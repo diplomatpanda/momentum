@@ -242,6 +242,65 @@
   text-align: center;
 }
 
+.attachment-picker {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0 28px;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 80%, var(--bg));
+}
+
+.attachment-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.attachment-picker-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.attachment-picker-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.attachment-picker .form-note {
+  margin: 0;
+}
+
+.attachment-picker-queue {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.attachment-picker-queue li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.attachment-picker-queue li span:last-child {
+  color: var(--plum);
+  text-align: right;
+}
+
 .media-gallery-thumbs button {
   min-width: 44px;
   min-height: 44px;

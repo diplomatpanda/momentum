@@ -8,6 +8,7 @@ import {
 import { isItemId } from "../../../lib/db/http";
 import { listPersonOptions } from "../../../lib/db/people";
 import { MemoryTargetPicker } from "../../../components/memory-target-picker";
+import { MemoryDateRepair } from "../../../components/memory-date-repair";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Memories" };
@@ -61,7 +62,7 @@ export default async function MemoriesPage({
     (!to || Boolean(parseMemoryDate(to))) &&
     (!from || !to || from <= to) &&
     (!tag || Boolean(normalizedTag));
-  let result = { items: [], limited: false } as Awaited<
+  let result = { items: [], limited: false, years: [] } as Awaited<
     ReturnType<typeof retrieveMemories>
   >;
   let unavailable = false;
@@ -113,6 +114,49 @@ export default async function MemoriesPage({
     return `/library/memories?${next.toString()}`;
   };
   const clearHref = "/library/memories";
+  const yearHref = (year: number) =>
+    `/library/memories?${new URLSearchParams({
+      ...(q ? { q } : {}),
+      ...(tag ? { tag } : {}),
+      ...(project ? { project } : {}),
+      ...(quest ? { quest } : {}),
+      ...(person ? { person } : {}),
+      from: `${year}-01-01`,
+      to: `${year}-12-31`,
+    }).toString()}`;
+  const relatedHref = (name: "project" | "person", id: string) => {
+    const next = new URLSearchParams(query);
+    next.set(name, id);
+    return `/library/memories?${next.toString()}`;
+  };
+  const memoryGroups = result.items.reduce<
+    Array<{ key: string; label: string; items: typeof result.items }>
+  >((groups, item) => {
+    const date = item.memoryDate ? new Date(item.memoryDate) : null;
+    const key =
+      date && !Number.isNaN(date.getTime())
+        ? `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`
+        : "undated";
+    const label =
+      key === "undated"
+        ? "Date not set"
+        : new Intl.DateTimeFormat("en", {
+            month: "long",
+            year: "numeric",
+            timeZone: "UTC",
+          }).format(date!);
+    const group = groups.find((candidate) => candidate.key === key);
+    if (group) group.items.push(item);
+    else groups.push({ key, label, items: [item] });
+    return groups;
+  }, []);
+  memoryGroups.sort((left, right) =>
+    left.key === "undated"
+      ? 1
+      : right.key === "undated"
+        ? -1
+        : right.key.localeCompare(left.key),
+  );
   return (
     <main className="memory-page">
       <div className="screen-heading">
@@ -204,6 +248,16 @@ export default async function MemoriesPage({
           Last month
         </Link>
       </nav>
+      {result.years.length > 0 && (
+        <nav className="memory-years" aria-label="Memory years">
+          <span>Years</span>
+          {result.years.map((year) => (
+            <Link key={year} href={yearHref(year)}>
+              {year}
+            </Link>
+          ))}
+        </nav>
+      )}
       {query && (
         <div
           className="memory-active-filters"
@@ -288,44 +342,102 @@ export default async function MemoriesPage({
         </p>
       )}
       <div className="memory-list">
-        {result.items.map((item) => (
-          <article className="panel memory-card" key={item.id}>
-            <div className="memory-card-heading">
-              <div>
-                <div className="eyebrow">
-                  Memory · {item.memoryDate ?? "Date not set"}
+        {memoryGroups.map((group) => (
+          <section
+            className="memory-month"
+            key={group.key}
+            aria-labelledby={`memory-month-${group.key}`}
+          >
+            <h2 id={`memory-month-${group.key}`}>{group.label}</h2>
+            {group.items.map((item) => (
+              <article className="panel memory-card" key={item.id}>
+                <div className="memory-card-heading">
+                  <div>
+                    <div className="eyebrow">
+                      Memory · {item.memoryDate ?? "Date not set"}
+                    </div>
+                    <h2>
+                      <Link href={`/library/${item.id}`}>{item.title}</Link>
+                    </h2>
+                  </div>
+                  <Link
+                    className="secondary-button"
+                    href={`/library/${item.id}`}
+                  >
+                    Open original
+                  </Link>
                 </div>
-                <h2>
-                  <Link href={`/library/${item.id}`}>{item.title}</Link>
-                </h2>
-              </div>
-              <Link className="secondary-button" href={`/library/${item.id}`}>
-                Open original
-              </Link>
-            </div>
-            {item.dateReview === "invalid-or-multiple" && (
-              <p className="workspace-notice">
-                Date needs review: multiple or invalid memory/date tags.
-              </p>
-            )}
-            <p className="memory-body">{item.body}</p>
-            {item.userComment && (
-              <p className="memory-context">
-                <strong>Original context:</strong> {item.userComment}
-              </p>
-            )}
-            {item.originalUrl && (
-              <p className="memory-context">
-                <strong>Original source:</strong>{" "}
-                <a href={item.originalUrl}>{item.originalUrl}</a>
-              </p>
-            )}
-            <ul className="memory-reasons" aria-label="Why this memory matched">
-              {item.reasons.map((reason) => (
-                <li key={`${reason.kind}:${reason.label}`}>{reason.label}</li>
-              ))}
-            </ul>
-          </article>
+                {item.dateReview === "invalid-or-multiple" && (
+                  <p className="workspace-notice">
+                    Date needs review: multiple or invalid memory/date tags.
+                  </p>
+                )}
+                {item.matchingPassage && (
+                  <details className="memory-passage">
+                    <summary>Show matching passage</summary>
+                    <p>{item.matchingPassage}</p>
+                  </details>
+                )}
+                <p className="memory-body">{item.body}</p>
+                {item.userComment && (
+                  <p className="memory-context">
+                    <strong>Original context:</strong> {item.userComment}
+                  </p>
+                )}
+                {item.originalUrl && (
+                  <p className="memory-context">
+                    <strong>Original source:</strong>{" "}
+                    <a href={item.originalUrl}>{item.originalUrl}</a>
+                  </p>
+                )}
+                {(item.relatedProjects.length > 0 ||
+                  item.relatedPeople.length > 0) && (
+                  <nav
+                    className="memory-related"
+                    aria-label="Related memory filters"
+                  >
+                    <strong>Related</strong>
+                    {item.relatedProjects.map((related) => (
+                      <Link
+                        key={`project:${related.id}`}
+                        href={relatedHref("project", related.id)}
+                      >
+                        Project: {related.name}
+                      </Link>
+                    ))}
+                    {item.relatedPeople.map((related) => (
+                      <Link
+                        key={`person:${related.id}`}
+                        href={relatedHref("person", related.id)}
+                      >
+                        Person: {related.name}
+                      </Link>
+                    ))}
+                  </nav>
+                )}
+                {item.dateReview !== "valid" && (
+                  <MemoryDateRepair
+                    id={item.id}
+                    version={item.version}
+                    title={item.title}
+                    body={item.body}
+                    context={item.userComment}
+                    tags={item.tags}
+                  />
+                )}
+                <ul
+                  className="memory-reasons"
+                  aria-label="Why this memory matched"
+                >
+                  {item.reasons.map((reason) => (
+                    <li key={`${reason.kind}:${reason.label}`}>
+                      {reason.label}
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+          </section>
         ))}
       </div>
     </main>

@@ -692,6 +692,12 @@ test("template apply replays every request identity after a lost response", asyn
         exact: true,
       })
       .click();
+    await expect(
+      reopened.getByRole("link", { name: "Open first created task" }),
+    ).toBeVisible();
+    await reopened
+      .getByRole("link", { name: "Open resulting project" })
+      .click();
     await expect(page).toHaveURL(/\/quests\/projects\/[0-9a-f-]+$/i);
     expect(applyRequests).toHaveLength(2);
     for (const key of ["requestId", "projectRequestId", "questRequestIds"]) {

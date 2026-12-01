@@ -1,4 +1,4 @@
-# Inventory an Obsidian snapshot
+# Inventory a source snapshot
 
 Use this local Node 22 tool to count and classify source files before choosing a migration batch. It reads files as data. Markdown features are lexical indicators and queries remain inert.
 
@@ -220,7 +220,7 @@ versions, fingerprints and per-entry review reasons without changing the
 batch. Keep this output with the owner's evidence.
 
 The core route uses the shipped ledger and accepted recovery profile within
-their existing bounds. The complete Obsidian vault remains the original
+their existing bounds. The complete source snapshot remains the recovery
 backup. A larger family or a new destination type needs its own verified
 admission, rollback, and recovery support before applying real records.
 
@@ -253,12 +253,29 @@ directory as a unit in private storage. Use the same restore command to
 verify a backup before publishing it at a new managed asset root. Recover
 canonical records, managed media, and import receipts with the separate M20
 profile before restoring the source copy under that asset root.
-Keep the complete Obsidian vault. The source copy does not change or remove
-its files.
+Retain the complete source snapshot as recovery evidence. The source copy
+does not change or remove its files.
 
 A valid catalog can still identify a file whose payload was damaged after
 publication. Downloads and text previews check the selected payload before
 returning it. Use `verify` for a full integrity check.
+
+## Native source migration and retirement
+
+Build a plan from a verified snapshot, its index and the workspace's reviewed import and review ledgers. Inspect the dry-run output before applying it. It includes prospective Note IDs for previously unlinked reviewed sources. Files without a reviewed reference go to the recovery directory.
+
+```sh
+node scripts/vault/native-source-migration.mjs dry-run \
+  --snapshot "$SNAPSHOT" --index "$INDEX" --acquisition "$ACQUISITION" \
+  --database "$DATABASE_URL" --output "$NATIVE_DESTINATION"
+node scripts/vault/native-source-migration.mjs apply \
+  --snapshot "$SNAPSHOT" --index "$INDEX" --acquisition "$ACQUISITION" \
+  --database "$DATABASE_URL" --assets "$MOMENTUM_ASSET_ROOT" --output "$NATIVE_DESTINATION"
+node scripts/vault/native-source-migration.mjs check \
+  --output "$NATIVE_DESTINATION" --database "$DATABASE_URL"
+```
+
+Dry-run and apply require the same inputs. To supply a manually reviewed references file, pass `--references "$REFERENCES"` to both commands. Apply verifies the source bytes, creates or links native Notes, and stores referenced attachments in the workspace asset root. Check verifies the published files and the database provenance and attachment records. The plan checksum stays stable when the same migration is replayed.
 
 If the owner process is killed during publication, an unpublished
 `.vault-source-copy-*.partial` or `.vault-restore-*.partial` directory may

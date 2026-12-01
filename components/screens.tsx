@@ -563,6 +563,9 @@ export function LibraryScreen({
   reviewResumeId,
   onRestoreLibraryCard,
   restoreLibraryCardPending = false,
+  cardsMode = "compact",
+  selectedCardIds = [],
+  onToggleCard,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onOpenLibraryCard?: (item: LibraryCard) => void;
@@ -581,6 +584,9 @@ export function LibraryScreen({
   reviewResumeId?: string | null;
   onRestoreLibraryCard?: (card: LibraryCard) => void;
   restoreLibraryCardPending?: boolean;
+  cardsMode?: "compact" | "preview";
+  selectedCardIds?: string[];
+  onToggleCard?: (id: string) => void;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -594,6 +600,7 @@ export function LibraryScreen({
 }) {
   const data = useFixtureData();
   const { libraryItems } = data;
+  const [now] = useState(() => Date.now());
   const [selectedTab, setTab] = useState<LibraryTab | null>(null);
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
@@ -694,7 +701,6 @@ export function LibraryScreen({
           <nav aria-label="More Library destinations">
             <Link href="/collections">Collections</Link>
             <Link href="/library/memories">Memories</Link>
-            <Link href="/library/vault">Obsidian originals</Link>
             <Link href="/library/relations">Unresolved note links</Link>
             <Link href="/library?view=people#next-action-title">
               Follow-ups
@@ -763,9 +769,7 @@ export function LibraryScreen({
       )}
       {tab !== "Discover" && tab !== "People" && (
         <div
-          className={
-            realOnly ? "library-grid saved-library-grid" : "library-grid"
-          }
+          className={`${realOnly ? "library-grid saved-library-grid" : "library-grid"} library-grid-${cardsMode}`}
           id="library-panel"
           role="tabpanel"
           aria-labelledby={`library-tab-${tab}`}
@@ -786,16 +790,24 @@ export function LibraryScreen({
                   Open Scratch
                 </Link>
               ) : (
-                <Link
-                  className="secondary-button"
-                  href={
-                    reviewResumeId
-                      ? `/movement/review?item=${encodeURIComponent(reviewResumeId)}`
-                      : "/movement/review"
-                  }
-                >
-                  {reviewResumeId ? "Resume review" : "Start reviewing"}
-                </Link>
+                <span className="library-review-actions">
+                  <Link
+                    className="secondary-button"
+                    href={
+                      reviewResumeId
+                        ? `/movement/review?item=${encodeURIComponent(reviewResumeId)}`
+                        : "/movement/review"
+                    }
+                  >
+                    {reviewResumeId ? "Resume review" : "Start reviewing"}
+                  </Link>
+                  <Link
+                    className="link-button"
+                    href="/movement/review?state=pending&sort=oldest"
+                  >
+                    Start with oldest
+                  </Link>
+                </span>
               )}
             </div>
           )}
@@ -898,6 +910,17 @@ export function LibraryScreen({
                 card.searchSnippet ?? readableLibraryExcerpt(card.excerpt, 360);
               return (
                 <article className="library-card-row" key={card.id}>
+                  {onToggleCard && (
+                    <label className="library-card-select">
+                      <input
+                        type="checkbox"
+                        checked={selectedCardIds.includes(card.id)}
+                        onChange={() => onToggleCard(card.id)}
+                        aria-label={`Select ${card.title}`}
+                      />
+                      <span>Select</span>
+                    </label>
+                  )}
                   <Link
                     className="library-card library-card-compact"
                     href={`/library/${encodeURIComponent(card.id)}`}
@@ -927,6 +950,23 @@ export function LibraryScreen({
                             card.archivedAt ?? card.updatedAt,
                           ).toLocaleDateString()}
                         </time>
+                      )}
+                      {card.kind === "Review" && (
+                        <>
+                          <span className="item-kind">
+                            Age{" "}
+                            {Math.max(
+                              0,
+                              Math.floor(
+                                (now - Date.parse(card.updatedAt)) / 86400000,
+                              ),
+                            )}{" "}
+                            days
+                          </span>
+                          <span className="item-kind">
+                            Decision: {card.reviewDecision ?? "not recorded"}
+                          </span>
+                        </>
                       )}
                       {card.tags.length > 0 && (
                         <span className="item-project">

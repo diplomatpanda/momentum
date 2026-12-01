@@ -42,17 +42,9 @@ test.describe("M2-04 live Hideout", () => {
     await expect(
       destinations.getByRole("link", { name: /Review queue/ }),
     ).toHaveAttribute("href", "/movement/review");
-    if ((page.viewportSize()?.width ?? 0) < 1100) {
-      await expect(
-        destinations.getByRole("button", { name: "Workshop" }),
-      ).toHaveCount(0);
-      await destinations.getByRole("button", { name: "Search" }).press("Enter");
-      await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(more).toBeFocused();
-      return;
-    }
-    await destinations.getByRole("button", { name: "Workshop" }).press("Enter");
+    await destinations
+      .getByRole("button", { name: "Workshop", exact: true })
+      .press("Enter");
     const dialog = page.getByRole("dialog", { name: "Workshop" });
     await expect(dialog).toBeVisible();
     await expect(

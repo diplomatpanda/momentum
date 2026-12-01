@@ -34,11 +34,7 @@ runner uses a separate restricted container and the structured serve API.
 - Keep adapter metadata immutable per attempt. A companion can use different compatible harnesses across quests without changing its identity or history.
 - Calculate effective permissions as the intersection of owner grants, equipped capabilities, selected scope, adapter capabilities, and execution policy. Unsupported capabilities remain unavailable.
 
-The [Obsidian source copy](docs/adr/m26-vault-source-copy.md) uses the
-existing private asset mount. The owner CLI publishes and verifies an
-immutable manifest and content-addressed originals. The web service reads
-the copy through a dedicated Library view. Provider context continues to
-come from explicitly selected canonical workspace records.
+Library notes and managed attachments hold reviewed source evidence. The migration records each source path, occurrence and SHA-256 checksum. Review reads native text and the worker receives only the records the owner selected. See [ADR 0042](docs/adr/0042-native-source-retirement.md).
 
 Review summaries can use a Momentum-owned public-search retrieval when Field
 Glass is granted. The isolated preview service calls one fixed search endpoint

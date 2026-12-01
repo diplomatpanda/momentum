@@ -10,8 +10,26 @@ import {
   captureSizeError,
 } from "../../../lib/capture-contract";
 import { parseCivilDate } from "../../../lib/weekly-shortlist";
+import { getWorkspace } from "../../../lib/db/workspace";
 
 export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  if (new URL(request.url).searchParams.get("archived") !== "1")
+    return Response.json({ tasks: [] });
+  try {
+    const workspace = await getWorkspace({ includeArchivedTasks: true });
+    return Response.json(
+      { tasks: workspace.archivedTasks ?? [] },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch {
+    return Response.json(
+      { error: "Archived tasks unavailable." },
+      { status: 503 },
+    );
+  }
+}
 
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
@@ -45,6 +63,8 @@ export async function POST(request: Request) {
         Number(body.estimateMinutes) > 2147483647)) ||
     (body.addToThisWeek !== undefined &&
       typeof body.addToThisWeek !== "boolean") ||
+    (body.previousWeekConfirmed !== undefined &&
+      typeof body.previousWeekConfirmed !== "boolean") ||
     (body.expectedWeekStart !== undefined &&
       !parseCivilDate(body.expectedWeekStart))
   ) {
@@ -68,6 +88,7 @@ export async function POST(request: Request) {
       estimateMinutes: (body.estimateMinutes ?? null) as number | null,
       blockedReason: (body.blockedReason ?? null) as string | null,
       addToThisWeek: body.addToThisWeek === true,
+      previousWeekConfirmed: body.previousWeekConfirmed === true,
       ...(body.expectedWeekStart
         ? { expectedWeekStart: body.expectedWeekStart as string }
         : {}),

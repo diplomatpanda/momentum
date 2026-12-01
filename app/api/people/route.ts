@@ -111,6 +111,7 @@ export async function POST(request: Request) {
       { status: 415 },
     );
   const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (!validPersonPayload(payload))
     return Response.json(
       { error: "Provide a request ID, display name and valid person fields." },

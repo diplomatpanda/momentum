@@ -50,7 +50,7 @@ export type QuestSimulationAssignmentProps = {
 
 export type CrewSimulationAssignmentProps = {
   agentId: string;
-  quests: { id: string; title: string; version: number }[];
+  quests: { id: string; title: string; version: number; fit?: string[] }[];
 };
 
 const capabilityNames: Record<string, string> = {
@@ -69,7 +69,7 @@ const recoveryActionText = {
     "Reconnect the runner so it can confirm cleanup. Retry will be available after cleanup is confirmed.",
   wait_for_worker: "Wait for the worker to reconnect before retrying.",
   retry: "Review the assignment and confirm a new attempt when youâ€™re ready.",
-  open_quest: "Open the quest to see its latest attempt.",
+  open_quest: "Open the task to see its latest attempt.",
 };
 
 function defaultCapabilities(agent: AgentOption, selectedItemCount: number) {
@@ -148,7 +148,7 @@ function AssignmentPreflightDetails({
           <dd>
             {approvals.scenario
               ? "Simulated approval checkpoint and owner review"
-              : "Owner review before the quest is done"}
+              : "Owner review before the task is done"}
           </dd>
         </div>
       </dl>
@@ -202,6 +202,7 @@ function AssignmentDialog({
   initialAgentId,
   quests,
   initialAssignment,
+  initialFeedback,
   requiredFeedback = false,
   commandRunId,
   commandVersion,
@@ -213,8 +214,9 @@ function AssignmentDialog({
   onClose: () => void;
   initialQuestId?: string;
   initialAgentId?: string;
-  quests?: { id: string; title: string; version: number }[];
+  quests?: { id: string; title: string; version: number; fit?: string[] }[];
   initialAssignment?: Partial<AssignmentValues>;
+  initialFeedback?: string;
   requiredFeedback?: boolean;
   commandRunId?: string;
   commandVersion?: number;
@@ -248,7 +250,7 @@ function AssignmentDialog({
   const [harnessId, setHarnessId] = useState(
     initialAssignment?.harnessId ?? "mock",
   );
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState(initialFeedback ?? "");
   const [priorArtifactMode, setPriorArtifactMode] = useState<
     "full" | "excerpt" | "omit"
   >(
@@ -345,6 +347,12 @@ function AssignmentDialog({
     (harness) => harness.id === CURSOR_HARNESS.id && !harness.available,
   );
   const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
+  const [routingFit, setRoutingFit] = useState<{
+    key: string;
+    name: string;
+    specialties: string[];
+    unavailable: string | null;
+  } | null>(null);
   const autoSelected = freshAssignment && agentId === "auto";
   const autoMode =
     autoSelected && options
@@ -356,6 +364,32 @@ function AssignmentDialog({
   const selectedHarness = options?.harnesses.find(
     (harness) => harness.id === effectiveHarnessId,
   );
+  const fitKey =
+    autoSelected && autoMode && options ? options.quest.id + "|" + goal : "";
+  const fitId = options?.quest.id;
+  useEffect(() => {
+    if (!fitKey || !fitId) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch("/api/quests/" + fitId + "/agent-fit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ goal }),
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const fit = await response.json();
+          if (!controller.signal.aborted)
+            setRoutingFit({ ...fit, key: fitKey });
+        }
+      } catch {}
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fitKey, fitId, goal]);
   const selectedItems =
     options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
   const capabilityIds =
@@ -553,13 +587,13 @@ function AssignmentDialog({
           : options?.harnesses.some(
                 (harness) => harness.available && !harness.simulated,
               )
-            ? "Assign quest"
+            ? "Assign task"
             : "Assign simulation"
       }
       opener={opener}
       onClose={onClose}
       wide
-      initialFocus={quests ? 'select[aria-label="Quest"]' : undefined}
+      initialFocus={quests ? 'select[aria-label="Task"]' : undefined}
     >
       <form className="simulation-form" onSubmit={submit}>
         {(selectedHarness?.simulated || autoMode === "simulated") && (
@@ -574,9 +608,9 @@ function AssignmentDialog({
         )}
         {!preflight && quests && !options && (
           <label className="simulation-field">
-            Quest
+            Task
             <select
-              aria-label="Quest"
+              aria-label="Task"
               value={questId}
               onChange={(event) => {
                 setQuestId(event.target.value);
@@ -586,10 +620,11 @@ function AssignmentDialog({
                 void loadOptions(event.target.value);
               }}
             >
-              <option value="">Choose a quest</option>
+              <option value="">Choose a task</option>
               {quests.map((quest) => (
                 <option key={quest.id} value={quest.id}>
                   {quest.title}
+                  {quest.fit?.length ? " · " + quest.fit.join(", ") : ""}
                 </option>
               ))}
             </select>
@@ -613,7 +648,10 @@ function AssignmentDialog({
             )}
             {freshAssignment && options.disabledReason && (
               <p className="simulation-notice" role="status">
-                {options.disabledReason}
+                {options.disabledReason}{" "}
+                <Link href={"/tasks/" + options.quest.id}>
+                  Open task and prerequisites
+                </Link>
               </p>
             )}
             {!freshAssignment && (
@@ -761,12 +799,12 @@ function AssignmentDialog({
                     setIncludeQuestNotes(event.target.checked)
                   }
                 />{" "}
-                Include quest notes
+                Include task notes
               </label>
             )}
             {!freshAssignment && includeQuestNotes && options.quest.notes && (
               <div className="simulation-context-preview">
-                <strong>Quest notes included exactly as saved</strong>
+                <strong>Task notes included exactly as saved</strong>
                 <pre>{options.quest.notes}</pre>
               </div>
             )}
@@ -795,17 +833,17 @@ function AssignmentDialog({
                   </p>
                 )}
                 {selectedItems.length > 0 && (
-                  <div className="simulation-context-preview">
-                    <strong>
+                  <details className="simulation-context-preview">
+                    <summary>
                       Selected library context Â· {selectedItems.length}/5
-                    </strong>
+                    </summary>
                     {selectedItems.map((item) => (
                       <div key={item.id}>
                         <span>{item.title}</span>
                         <pre>{item.body}</pre>
                       </div>
                     ))}
-                  </div>
+                  </details>
                 )}
               </fieldset>
             )}
@@ -834,6 +872,21 @@ function AssignmentDialog({
                 Auto matches the task goal and selected context to the best
                 eligible companion. The server confirms the final choice when
                 you start.
+              </p>
+            )}
+            {fitKey && routingFit?.key === fitKey && (
+              <p className="form-note" role="status">
+                Auto recommends {routingFit.name}
+                {routingFit.specialties?.length
+                  ? " · " + routingFit.specialties.join(", ")
+                  : " · available for this task"}
+                .{" "}
+                {routingFit.unavailable && (
+                  <>
+                    {routingFit.unavailable} is unavailable for this execution
+                    mode.
+                  </>
+                )}
               </p>
             )}
             {autoSelected && options.workerAvailable && !autoMode && (
@@ -947,6 +1000,7 @@ export function QuestSimulationAssignment({
 }: QuestSimulationAssignmentProps) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
+  const [startedRun, setStartedRun] = useState("");
   return (
     <>
       <button
@@ -960,12 +1014,13 @@ export function QuestSimulationAssignment({
         {iconOnly ? (
           <Bot size={17} aria-hidden="true" />
         ) : (
-          (label ?? (liveAvailable ? "Assign quest" : "Assign simulation"))
+          (label ?? (liveAvailable ? "Assign task" : "Assign simulation"))
         )}
       </button>
       {successMessage && (
         <span className="simulation-success-note" role="status">
-          {successMessage}
+          {successMessage}{" "}
+          {startedRun && <Link href={"/runs/" + startedRun}>Open run</Link>}
         </span>
       )}
       {disabledReason && !iconOnly && (
@@ -979,9 +1034,10 @@ export function QuestSimulationAssignment({
           onSaved={
             onSaved
               ? (runId, companionName) => {
+                  setStartedRun(runId);
                   setSuccessMessage(
                     companionName
-                      ? `Started with ${companionName}.`
+                      ? "Started with " + companionName + "."
                       : "Assignment started.",
                   );
                   onSaved(runId, companionName);
@@ -1007,11 +1063,11 @@ export function CrewSimulationAssignment({
         disabled={!quests.length}
         onClick={(event) => setOpener(event.currentTarget)}
       >
-        Assign to quest
+        Assign to task
       </button>
       {!quests.length && (
         <span className="simulation-disabled-note">
-          No ready quests available.
+          No ready tasks available.
         </span>
       )}
       {opener && (
@@ -1036,6 +1092,39 @@ function eventText(event: RunDetailPayload["events"][number]) {
   return null;
 }
 
+function PassageDifference({
+  before,
+  after,
+}: {
+  before: string;
+  after: string;
+}) {
+  const prior = before.split(/(\s+)/u),
+    next = after.split(/(\s+)/u);
+  let start = 0,
+    end = 0;
+  while (
+    start < prior.length &&
+    start < next.length &&
+    prior[start] === next[start]
+  )
+    start++;
+  while (
+    end < prior.length - start &&
+    end < next.length - start &&
+    prior[prior.length - end - 1] === next[next.length - end - 1]
+  )
+    end++;
+  return (
+    <pre className="simulation-artifact">
+      {next.slice(0, start).join("")}
+      <del>{prior.slice(start, prior.length - end).join("")}</del>{" "}
+      <ins>{next.slice(start, next.length - end).join("")}</ins>
+      {end > 0 ? next.slice(-end).join("") : ""}
+    </pre>
+  );
+}
+
 function ActionButton({
   label,
   onClick,
@@ -1058,12 +1147,23 @@ function ActionButton({
 }
 
 export function SimulationRun({
+  list,
   runId,
   onReviewed,
 }: {
   runId: string;
   onReviewed?: () => void;
+  list?: string;
 }) {
+  const nextQueue = new URLSearchParams(list);
+  nextQueue.set("lane", "review");
+  nextQueue.set("next", "1");
+  if (nextQueue.get("status") !== "completed") nextQueue.delete("status");
+  const nextDraft = (
+    <Link prefetch={false} href={"/runs?" + nextQueue}>
+      Open next waiting draft
+    </Link>
+  );
   const router = useRouter();
   const inline = Boolean(onReviewed);
   const localId = useId();
@@ -1076,6 +1176,7 @@ export function SimulationRun({
   const [commandNotice, setCommandNotice] = useState("");
   const [statusCheckRequired, setStatusCheckRequired] = useState(false);
   const [pending, setPending] = useState(false);
+  const [selectedPassage, setSelectedPassage] = useState("");
   const [revisionOpener, setRevisionOpener] = useState<HTMLElement | null>(
     null,
   );
@@ -1119,6 +1220,10 @@ export function SimulationRun({
             : "Could not load the run.";
         setError(retainedError ? `${retainedError} ${readError}` : readError);
         return null;
+      } finally {
+        if (detailRequest.current?.sequence === sequence) {
+          detailRequest.current = null;
+        }
       }
     },
     [runId],
@@ -1166,14 +1271,19 @@ export function SimulationRun({
       nextAction !== "wait_for_worker"
     )
       return;
+    const refreshVisible = () => {
+      if (!document.hidden && !commandPending.current && !detailRequest.current)
+        void load();
+    };
     const timer = window.setInterval(
-      () => {
-        if (!commandPending.current && (!inline || !document.hidden))
-          void load();
-      },
-      inline ? 15_000 : 1800,
+      refreshVisible,
+      inline || status === "awaiting_approval" ? 15_000 : 1800,
     );
-    return () => window.clearInterval(timer);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [inline, load, nextAction, status]);
 
   const refreshAfterConflict = useCallback(
@@ -1377,6 +1487,24 @@ export function SimulationRun({
   const artifactCard =
     artifact || comparison ? (
       <div
+        onMouseUp={(event) => {
+          const selection = window.getSelection();
+          setSelectedPassage(
+            selection?.anchorNode &&
+              event.currentTarget.contains(selection.anchorNode) &&
+              event.currentTarget.contains(selection.focusNode)
+              ? selection.toString()
+              : "",
+          );
+        }}
+        onKeyUp={(event) => {
+          const selection = window.getSelection();
+          if (
+            selection?.anchorNode &&
+            event.currentTarget.contains(selection.anchorNode)
+          )
+            setSelectedPassage(selection.toString());
+        }}
         className={`simulation-run-card simulation-artifact-first${isReview ? " simulation-review-preview" : ""}`}
       >
         <div className="simulation-card-heading">
@@ -1422,6 +1550,15 @@ export function SimulationRun({
             <RunArtifact {...artifact} provenance={provenance} id={run.id} />
           )
         )}
+        {comparison && artifact && (
+          <details>
+            <summary>Changed passages</summary>
+            <PassageDifference
+              before={comparison.previous.artifact.body}
+              after={artifact.body}
+            />
+          </details>
+        )}
       </div>
     ) : null;
   const approvalCard = approval && (
@@ -1455,6 +1592,31 @@ export function SimulationRun({
       )}
     </div>
   );
+  const durations = run.startedAt && (
+    <p className="simulation-muted">
+      Queued for{" "}
+      {Math.max(
+        0,
+        Math.round(
+          (Date.parse(run.startedAt) - Date.parse(run.createdAt)) / 1000,
+        ),
+      )}
+      s
+      {run.finishedAt && (
+        <>
+          {" "}
+          · Executed for{" "}
+          {Math.max(
+            0,
+            Math.round(
+              (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) / 1000,
+            ),
+          )}
+          s
+        </>
+      )}
+    </p>
+  );
   const reviewActions = isReview && (
     <div
       className={`simulation-actions simulation-run-actions${inline ? "" : " sticky-decision-bar"}`}
@@ -1467,12 +1629,16 @@ export function SimulationRun({
         />
       )}
       <ActionButton
-        label="Accept result"
+        label={"Accept result · mark " + run.questTitle + " done"}
         onClick={() => void command("accept")}
         disabled={pending || statusCheckRequired}
       />
       <ActionButton
-        label="Request changes"
+        label={
+          selectedPassage
+            ? "Request changes to selected passage"
+            : "Request changes"
+        }
         onClick={() => setRevisionOpener(document.activeElement as HTMLElement)}
         disabled={pending || statusCheckRequired}
       />
@@ -1491,6 +1657,11 @@ export function SimulationRun({
       initialAgentId={assignment.agentId}
       initialAssignment={assignment}
       requiredFeedback
+      initialFeedback={
+        selectedPassage
+          ? "Regarding this passage:\n“" + selectedPassage + "”\n\n"
+          : undefined
+      }
       commandRunId={run.id}
       commandVersion={run.version}
       commandAction="revise"
@@ -1545,6 +1716,8 @@ export function SimulationRun({
           </p>
         )}
         {reviewActions}
+        {durations}
+        {run.reviewState === "accepted" && nextDraft}
         {!isReview && statusCheckRequired && (
           <ActionButton
             label="Check status"
@@ -1564,7 +1737,7 @@ export function SimulationRun({
       aria-labelledby="simulation-run-title"
     >
       <Link href={`/tasks/${run.questId}`} className="simulation-previous-link">
-        Back to quest
+        Back to task
       </Link>
       <div className="simulation-run-heading">
         <div>
@@ -1598,6 +1771,7 @@ export function SimulationRun({
               </>
             )}
           </p>
+          {durations}
           {run.previousRunId && (
             <Link
               className="simulation-previous-link"
@@ -1667,6 +1841,7 @@ export function SimulationRun({
         </div>
       )}
       {reviewActions}
+      {run.reviewState === "accepted" && nextDraft}
       {!payload.workerAvailable && isActive && (
         <p className="simulation-notice" role="status">
           Worker unavailable. Showing the last saved status.

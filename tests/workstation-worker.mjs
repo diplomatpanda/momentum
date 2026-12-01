@@ -131,7 +131,7 @@ test(
     }),
 );
 
-async function seed(sql, assignmentPrompt) {
+async function seed(sql, assignmentPrompt, workflowPrompt) {
   const [{ id: agentId }] =
     await sql`SELECT id FROM agents WHERE template_id='scout'`;
   const questId = randomUUID();
@@ -142,7 +142,8 @@ async function seed(sql, assignmentPrompt) {
     questNotes: null,
     items: [],
     capabilityIds: ["write_draft"],
-    assignmentPrompt,
+    ...(assignmentPrompt ? { assignmentPrompt } : {}),
+    ...(workflowPrompt ? { workflowPrompt } : {}),
     companion: {
       name: "Scout",
       role: "Research companion",
@@ -356,9 +357,11 @@ test(
   { timeout: 30_000 },
   () =>
     withDatabase(async (sql, url) => {
-      const { questId, runId } = await seed(sql, {
+      const { questId, runId } = await seed(sql, undefined, {
+        key: "quest-assignment",
         body: "{{companion_name}} will draft {{quest_title}}.\n\n{{context}}\n\nReview requested.",
         version: 3,
+        source: "owner",
       });
       const adapter = new WorkstationAdapter(
         descriptor,

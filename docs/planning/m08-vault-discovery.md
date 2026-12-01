@@ -1,8 +1,8 @@
-# M8 — Understand the Obsidian vault
+# M8 — Understand the source vault
 
 **Complete.** The audit reconciles two matching scans and records the owner's workflow decisions for the [11 content families](../vault-audit/workflow-map.md#content-coverage-and-acceptance). M22–M25 own the remaining workflow capabilities. The [M26 handoff](../vault-audit/README.md) includes the baseline fixture and expanded synthetic acceptance cases.
 
-The owner can pick a migration batch knowing which workflows it carries, which information survives, and which files still need Obsidian. The verified HQ inventory counted **2,028 included files**, including **1,387 Markdown notes**. A note can appear in several content families. The audit distinguishes file indicators from the workflows the owner confirmed.
+The owner can pick a migration batch knowing which workflows it carries, which information survives, and which files need source-only preservation. The verified HQ inventory counted **2,028 included files**, including **1,387 Markdown notes**. A note can appear in several content families. The audit distinguishes file indicators from the workflows the owner confirmed.
 
 Momentum already has canonical Library records, project checkpoints, quests and source references. Its current model has no general-purpose vault importer or Dataview interpreter. Use those existing entities as the initial mapping vocabulary. [Data model](../../DATA_MODEL.md) · [Canonical references](../adr/0004-canonical-library-references.md)
 

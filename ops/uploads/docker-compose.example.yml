@@ -1,0 +1,32 @@
+services:
+  web:
+    image: momentum-web:local
+    environment:
+      MOMENTUM_ASSET_ROOT: /assets
+      MOMENTUM_ASSET_ROOT_READ_ONLY: "1"
+      MOMENTUM_UPLOAD_STAGING_ROOT: /upload-spool/incoming
+      MOMENTUM_ASSET_WRITER_SPOOL_ROOT: /upload-spool
+      MOMENTUM_ASSET_WRITER_SECRET: ${MOMENTUM_ASSET_WRITER_SECRET:?Set a private writer secret}
+    volumes:
+      - assets:/assets:ro
+      - upload-spool:/upload-spool
+
+  asset-writer:
+    build:
+      context: ../..
+      target: image-publisher
+    image: momentum-image-publisher:local
+    entrypoint: ["node", "scripts/asset-writer-spool.mjs"]
+    command: ["--watch"]
+    restart: unless-stopped
+    environment:
+      MOMENTUM_ASSET_ROOT: /assets
+      MOMENTUM_ASSET_WRITER_SPOOL_ROOT: /upload-spool
+      MOMENTUM_ASSET_WRITER_SECRET: ${MOMENTUM_ASSET_WRITER_SECRET:?Set a private writer secret}
+    volumes:
+      - assets:/assets
+      - upload-spool:/upload-spool
+
+volumes:
+  assets:
+  upload-spool:

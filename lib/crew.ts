@@ -29,7 +29,9 @@ export type AgentProfile = {
   connectionReason: string;
   simulationAvailable: boolean;
   simulationReason: string;
-  currentRun?: { id: string; status: RunStatus };
+  queuedAssignments?: number;
+  availabilityCheckedAt?: string | null;
+  currentRun?: { id: string; status: RunStatus; title?: string };
 };
 
 export const disconnectedAgentStatus = {

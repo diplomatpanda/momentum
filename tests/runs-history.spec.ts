@@ -104,7 +104,7 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     const row = page.getByRole("listitem").filter({ hasText: title });
     await expect(row).toHaveCount(1);
     await row.getByRole("link", { name: "Review result" }).click();
-    await expect(page).toHaveURL(new RegExp(latest + "$"));
+    await expect(page).toHaveURL(new RegExp(latest + "\\?list="));
     await expect(page.getByText("Latest synthetic draft")).toBeVisible();
     await expect(page.locator(".crumb strong")).toHaveText("Runs / Run detail");
     await expect(
@@ -113,11 +113,14 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     const returnToRuns = page
       .getByRole("navigation", { name: "Run navigation" })
       .getByRole("link", { name: "All runs" });
-    await expect(returnToRuns).toHaveAttribute("href", "/runs");
+    await expect(returnToRuns).toHaveAttribute("href", listPath + "&page=1");
     await page.goBack();
     await expect(page).toHaveURL(
       new RegExp("/runs\\?lane=review&harnessId=opencode-go$"),
     );
+    await page.goto(listPath + "&q=" + encodeURIComponent(title) + "&next=1");
+    await expect(page).toHaveURL(new RegExp(latest + "\\?list="));
+    await expect(returnToRuns).toHaveAttribute("href", /q=Enrichment/);
     await page.goto(`/runs/${latest}`);
     await expect(
       page.getByRole("link", { name: "Review suggestion" }),
@@ -165,6 +168,13 @@ test("keeps review results and pagination stable across the legacy status query"
         VALUES(${runId},${agentId},${crypto.randomUUID()},'draft','completed','{}','opencode-go',
         'opencode-go/deepseek-v4.1-flash','library_enrichment',${itemId},'pending',now())`;
     }
+    const history = "/runs?lane=history&agentId=" + agentId;
+    await sql`UPDATE agent_runs SET previous_run_id=${runIds[0]} WHERE id=${runIds[25]}`;
+    await page.goto(history);
+    await expect(
+      page.getByText("Earlier attempts (1)", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Older runs" })).toHaveCount(0);
     const agentFilter = `agentId=${agentId}`;
     const cleanPath = `/runs?lane=review&${agentFilter}&harnessId=opencode-go`;
     const legacyPath = `/runs?lane=review&status=completed&${agentFilter}&harnessId=opencode-go`;

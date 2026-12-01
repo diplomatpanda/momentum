@@ -25,6 +25,7 @@ export async function POST(request: Request) {
       { status: 415 },
     );
   const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   const signalId =
     payload && typeof payload.signalId === "string"
       ? payload.signalId.trim()

@@ -20,6 +20,7 @@ export type MovementSource = Required<MovementSourceRef> & {
   title: string;
   body: string;
   href: string;
+  updatedAt?: string | null;
 };
 
 export type MovementTarget =

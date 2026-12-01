@@ -93,6 +93,26 @@ test("applying confirmed suggestions preserves tags and creates one canonical li
         })
       ).status(),
     ).toBe(409);
+    const rejection = await request.post(endpoint, {
+      data: {
+        ...apply,
+        requestId: crypto.randomUUID(),
+        action: "reject-option",
+        optionKey: "tag:leave-out",
+        reason: "Too generic",
+      },
+    });
+    expect(rejection.status(), await rejection.text()).toBe(200);
+    expect(
+      (await (await request.get(itemUrl + "/suggestion")).json()).rejected,
+    ).toContain("tag:leave-out");
+    expect(
+      (
+        await request.post(endpoint, {
+          data: { ...apply, selectedTags: ["leave-out"] },
+        })
+      ).status(),
+    ).toBe(409);
     const applied = await request.post(endpoint, { data: apply });
     expect(applied.status(), await applied.text()).toBe(200);
     expect((await request.post(endpoint, { data: apply })).status()).toBe(200);
@@ -104,6 +124,27 @@ test("applying confirmed suggestions preserves tags and creates one canonical li
     const [decisions] =
       await sql`SELECT count(*)::int AS count FROM run_events WHERE run_id=${runId} AND type='suggestion_applied'`;
     expect(decisions.count).toBe(1);
+    const undo = {
+      action: "undo",
+      requestId: crypto.randomUUID(),
+      suggestionVersion: 2,
+    };
+    expect(
+      (
+        await request.post(endpoint, {
+          data: { ...undo, suggestionVersion: 1 },
+        })
+      ).status(),
+    ).toBe(409);
+    const undone = await request.post(endpoint, { data: undo });
+    expect(undone.status(), await undone.text()).toBe(200);
+    expect((await request.post(endpoint, { data: undo })).status()).toBe(200);
+    expect((await (await request.get(itemUrl)).json()).item.tags).toEqual([
+      "user-tag",
+    ]);
+    expect(
+      await sql`SELECT project_id FROM project_library_items WHERE item_id=${itemId}`,
+    ).toHaveLength(0);
   } finally {
     if (itemId) await request.delete("/api/library/" + itemId);
     await sql`DELETE FROM agent_runs WHERE id=${runId}`;

@@ -24,7 +24,7 @@ function reference(row: Row): LibraryReference {
 
 async function lockLibraryItem(tx: Tx, itemId: string) {
   const item =
-    await tx`SELECT id,title,status,kind,version FROM content_items WHERE id=${itemId} FOR UPDATE`;
+    await tx`SELECT id,title,status,kind,version,body FROM content_items WHERE id=${itemId} AND owner_key='local' FOR UPDATE`;
   if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
   return item[0];
 }
@@ -34,6 +34,34 @@ export async function getLibraryProjectOptions() {
   const rows =
     await sql`SELECT id,name AS title FROM projects WHERE state <> 'archived' ORDER BY name,id`;
   return rows.map((row) => ({ id: String(row.id), title: String(row.title) }));
+}
+
+export async function getLibraryAreaOptions() {
+  const { sql } = getDb();
+  const rows = await sql`
+    SELECT id,name AS title FROM project_areas
+    WHERE owner_key='local' AND archived_at IS NULL
+    ORDER BY name,id
+  `;
+  return rows.map((row) => ({ id: String(row.id), title: String(row.title) }));
+}
+
+export async function recentProjectSources(
+  kind: "project" | "quest",
+  id: string,
+) {
+  const { sql } = getDb();
+  return sql`WITH destination AS (
+    SELECT id FROM projects WHERE owner_key='local' AND ${kind}='project' AND id=${id}
+    UNION SELECT project_id FROM quests WHERE owner_key='local' AND ${kind}='quest' AND id=${id}
+  ), uses AS (
+    SELECT item_id,created_at FROM project_library_items WHERE project_id IN (SELECT id FROM destination)
+    UNION ALL SELECT x.item_id,x.created_at FROM quest_library_items x JOIN quests q ON q.id=x.quest_id
+      WHERE q.owner_key='local' AND q.project_id IN (SELECT id FROM destination)
+    UNION ALL SELECT source_item_id,created_at FROM quests WHERE owner_key='local' AND project_id IN (SELECT id FROM destination)
+  ) SELECT c.id,c.title,c.kind,c.status,left(c.body,240) AS excerpt,max(uses.created_at) AS last_used
+    FROM uses JOIN content_items c ON c.id=uses.item_id AND c.owner_key='local' AND c.status='active'
+    GROUP BY c.id ORDER BY last_used DESC,c.id LIMIT 8`;
 }
 
 export async function getWorkspaceLibrary(
@@ -66,9 +94,10 @@ export async function getLibraryDestinations(
   const { sql } = getDb();
   const item = await sql`SELECT id FROM content_items WHERE id=${itemId}`;
   if (!item[0]) return null;
-  const [projects, quests] = await Promise.all([
+  const [projects, quests, collections] = await Promise.all([
     sql`SELECT p.id,p.name AS title,p.state FROM project_library_items l JOIN projects p ON p.id=l.project_id WHERE l.item_id=${itemId} ORDER BY p.updated_at DESC,p.id`,
     sql`SELECT q.id,q.title,q.source_item_id,q.archived_at,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.source_item_id=${itemId} OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=q.id AND l.item_id=${itemId}) ORDER BY q.updated_at DESC,q.id`,
+    sql`SELECT c.id,c.name AS title,c.status FROM review_collection_members m JOIN review_collections c ON c.id=m.collection_id AND c.owner_key=m.owner_key WHERE m.owner_key='local' AND m.item_id=${itemId} AND m.member_status='active' ORDER BY c.updated_at DESC,c.id`,
   ]);
   return {
     projects: projects.map((row) => ({
@@ -81,6 +110,11 @@ export async function getLibraryDestinations(
       title: String(row.title),
       archived: row.archived_at != null || row.project_state === "archived",
       source: String(row.source_item_id ?? "") === itemId,
+    })),
+    collections: collections.map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      archived: row.status === "archived",
     })),
   };
 }
@@ -187,6 +221,7 @@ type ConvertLibraryItemInput = {
   projectId?: string | null;
   expectedVersion?: number;
   markDiscoverKept?: boolean;
+  passage?: string;
 };
 
 export async function convertLibraryItemToQuest(
@@ -221,11 +256,16 @@ export async function convertLibraryItemToQuestInTransaction(
       "Restore the Library item before making a quest.",
       409,
     );
+  if (input.passage && !String(item.body).includes(input.passage))
+    throw new WorkspaceError(
+      "The selected passage changed. Reopen the source and select it again.",
+      409,
+    );
   if (input.projectId) await lockDestination(tx, "project", input.projectId);
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const rows =
-    await tx`INSERT INTO quests (id,request_id,project_id,source_item_id,title,notes,created_at,updated_at) VALUES (${id},${crypto.randomUUID()},${input.projectId ?? null},${input.itemId},${input.title},'',${now},${now}) RETURNING *`;
+    await tx`INSERT INTO quests (id,request_id,project_id,source_item_id,title,notes,created_at,updated_at) VALUES (${id},${crypto.randomUUID()},${input.projectId ?? null},${input.itemId},${input.title},${input.passage ?? ""},${now},${now}) RETURNING *`;
   if (input.projectId) {
     await recordProjectEvent(
       tx,

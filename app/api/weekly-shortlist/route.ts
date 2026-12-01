@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   addWeeklyItem,
   getWeeklyShortlist,
@@ -63,8 +64,19 @@ export async function GET(request: Request) {
   const { weekStart } = resolveWeeklyRequest(request);
   if (!weekStart) return invalid("Provide a valid civil date as YYYY-MM-DD.");
   try {
-    return Response.json(await getWeeklyShortlist(weekStart), {
-      headers: { "Cache-Control": "no-store" },
+    const snapshot = await getWeeklyShortlist(weekStart);
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify(snapshot))
+      .digest("hex")
+      .slice(0, 32);
+    const etag = `W/\"${snapshot.week.weekStart}-${fingerprint}\"`;
+    if (request.headers.get("if-none-match") === etag)
+      return new Response(null, {
+        status: 304,
+        headers: { ETag: etag, "Cache-Control": "no-store" },
+      });
+    return Response.json(snapshot, {
+      headers: { ETag: etag, "Cache-Control": "no-store" },
     });
   } catch {
     return workspaceUnavailable();
@@ -75,7 +87,8 @@ export async function PUT(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { weekStart, current } = resolveWeeklyRequest(request);
-  const payload = await readJsonBody(request);
+  const payload = await readJsonBody(request, 8 * 1024 * 1024);
+  if (payload instanceof Response) return payload;
   const rawItems = payload?.items;
   const questIds = payload?.questIds;
   const items =
@@ -114,7 +127,8 @@ export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { weekStart, current } = resolveWeeklyRequest(request);
-  const payload = await readJsonBody(request);
+  const payload = await readJsonBody(request, 8 * 1024 * 1024);
+  if (payload instanceof Response) return payload;
   if (payload?.action === "outcome") {
     const { reviewItemId, requestId, position, reviewEnrollmentId, outcome } =
       payload;

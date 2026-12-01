@@ -46,6 +46,10 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
     projects: ProjectTemplate[];
     quests: QuestTemplate[];
   }>();
+  const [templateQuery, setTemplateQuery] = useState("");
+  const [templateKind, setTemplateKind] = useState<"all" | "project" | "quest">(
+    "all",
+  );
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [failedAttempt, setFailedAttempt] = useState<number>();
   const [form, setForm] = useState<OpenTemplateForm>(null);
@@ -195,64 +199,113 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
           No templates yet. Save an ordered starting point when it is useful.
         </p>
       ) : (
-        <div className="template-list">
-          {templateLists.projects.map((template) => (
-            <TemplateCard
-              key={`project-${template.id}`}
-              label="Project template"
-              title={template.name}
-              detail={`${template.quests.length} ordered quest${template.quests.length === 1 ? "" : "s"}`}
-              disabled={Boolean(
-                pendingIntent &&
-                (pendingIntent.mode !== "project" ||
-                  pendingIntent.templateId !== template.id ||
-                  pendingIntent.templateVersion !== template.version),
-              )}
-              onPreview={(opener) =>
-                setPreview({
-                  mode: "project",
-                  id: template.id,
-                  version: template.version,
-                  opener,
-                  pendingIntent:
-                    pendingIntent?.mode === "project" &&
-                    pendingIntent.templateId === template.id &&
-                    pendingIntent.templateVersion === template.version
-                      ? pendingIntent
-                      : undefined,
-                })
-              }
-            />
-          ))}
-          {templateLists.quests.map((template) => (
-            <TemplateCard
-              key={`quest-${template.id}`}
-              label="Quest template"
-              title={template.title}
-              detail="Standalone or add to an active project"
-              disabled={Boolean(
-                pendingIntent &&
-                (pendingIntent.mode !== "quest" ||
-                  pendingIntent.templateId !== template.id ||
-                  pendingIntent.templateVersion !== template.version),
-              )}
-              onPreview={(opener) =>
-                setPreview({
-                  mode: "quest",
-                  id: template.id,
-                  version: template.version,
-                  opener,
-                  pendingIntent:
-                    pendingIntent?.mode === "quest" &&
-                    pendingIntent.templateId === template.id &&
-                    pendingIntent.templateVersion === template.version
-                      ? pendingIntent
-                      : undefined,
-                })
-              }
-            />
-          ))}
-        </div>
+        <>
+          <div className="workspace-toolbar template-filters">
+            <label>
+              <span className="sr-only">Filter templates</span>
+              <input
+                type="search"
+                placeholder="Filter templates…"
+                value={templateQuery}
+                onChange={(event) =>
+                  setTemplateQuery(event.currentTarget.value)
+                }
+              />
+            </label>
+            <label>
+              <span className="sr-only">Template kind</span>
+              <select
+                value={templateKind}
+                onChange={(event) =>
+                  setTemplateKind(
+                    event.currentTarget.value as typeof templateKind,
+                  )
+                }
+              >
+                <option value="all">All work</option>
+                <option value="project">Projects</option>
+                <option value="quest">Quests</option>
+              </select>
+            </label>
+          </div>
+          <div className="template-list">
+            {templateLists.projects
+              .filter(
+                (template) =>
+                  (templateKind === "all" || templateKind === "project") &&
+                  template.name
+                    .toLocaleLowerCase()
+                    .includes(templateQuery.trim().toLocaleLowerCase()),
+              )
+              .map((template) => (
+                <TemplateCard
+                  key={`project-${template.id}`}
+                  label="Project template"
+                  title={template.name}
+                  detail={`${template.quests.length} ordered quest${template.quests.length === 1 ? "" : "s"} · ${template.quests
+                    .slice(0, 3)
+                    .map((quest) => quest.title)
+                    .join(" · ")}`}
+                  disabled={Boolean(
+                    pendingIntent &&
+                    (pendingIntent.mode !== "project" ||
+                      pendingIntent.templateId !== template.id ||
+                      pendingIntent.templateVersion !== template.version),
+                  )}
+                  onPreview={(opener) =>
+                    setPreview({
+                      mode: "project",
+                      id: template.id,
+                      version: template.version,
+                      opener,
+                      pendingIntent:
+                        pendingIntent?.mode === "project" &&
+                        pendingIntent.templateId === template.id &&
+                        pendingIntent.templateVersion === template.version
+                          ? pendingIntent
+                          : undefined,
+                    })
+                  }
+                />
+              ))}
+            {templateLists.quests
+              .filter(
+                (template) =>
+                  (templateKind === "all" || templateKind === "quest") &&
+                  template.title
+                    .toLocaleLowerCase()
+                    .includes(templateQuery.trim().toLocaleLowerCase()),
+              )
+              .map((template) => (
+                <TemplateCard
+                  key={`quest-${template.id}`}
+                  label="Quest template"
+                  title={template.title}
+                  detail={`Standalone or add to an active project · ${template.notes || "No notes"}`}
+                  disabled={Boolean(
+                    pendingIntent &&
+                    (pendingIntent.mode !== "quest" ||
+                      pendingIntent.templateId !== template.id ||
+                      pendingIntent.templateVersion !== template.version),
+                  )}
+                  onPreview={(opener) =>
+                    setPreview({
+                      mode: "quest",
+                      id: template.id,
+                      version: template.version,
+                      opener,
+                      pendingIntent:
+                        pendingIntent?.mode === "quest" &&
+                        pendingIntent.templateId === template.id &&
+                        pendingIntent.templateVersion === template.version
+                          ? pendingIntent
+                          : undefined,
+                    })
+                  }
+                />
+              ))}
+          </div>
+        </>
       )}
       {form?.kind === "project" && (
         <WorkspaceForm
@@ -262,6 +315,34 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
           onClose={closeForm}
           submitLabel="Save template"
           onSubmit={async (values, operationId) => {
+            const copyProjectId = field(values, "copyProjectId");
+            let copied: {
+              name?: string;
+              description?: string;
+              quests?: Array<{
+                title: string;
+                notes: string;
+                estimateMinutes: number | null;
+                blockedReason: string | null;
+              }>;
+            } | null = null;
+            if (copyProjectId) {
+              const response = await fetch("/api/projects/" + copyProjectId);
+              if (!response.ok)
+                throw new Error(
+                  "Completed project fields could not be loaded.",
+                );
+              const payload = (await response.json()) as {
+                project?: { name: string; description: string };
+                quests?: Array<{
+                  title: string;
+                  notes: string;
+                  estimateMinutes: number | null;
+                  blockedReason: string | null;
+                }>;
+              };
+              copied = { ...payload.project, quests: payload.quests };
+            }
             const titles = field(values, "questTitles")
               .split("\n")
               .map((title) => title.trim())
@@ -269,9 +350,10 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
             const { template }: { template: ProjectTemplate } =
               await workspaceWrite("/api/templates/projects", "POST", {
                 requestId: operationId,
-                name: field(values, "name"),
-                description: field(values, "description"),
-                quests: titles.map((title) => ({ title })),
+                name: copied?.name ?? field(values, "name"),
+                description:
+                  copied?.description ?? field(values, "description"),
+                quests: copied?.quests ?? titles.map((title) => ({ title })),
               });
             setTemplateLists(
               (lists) =>
@@ -289,6 +371,19 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
           <label>
             Template name
             <input name="name" required maxLength={200} />
+          </label>
+          <label>
+            Copy from completed project (optional)
+            <select name="copyProjectId" defaultValue="">
+              <option value="">Start from blank fields</option>
+              {projects
+                .filter((project) => project.state === "done")
+                .map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+            </select>
           </label>
           <label>
             Description
@@ -580,6 +675,10 @@ function TemplatePreview({
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [createdResult, setCreatedResult] = useState<{
+    projectId: string;
+    questId: string;
+  } | null>(null);
   const [applyFailure, setApplyFailure] = useState<
     "ambiguous" | "preview-stale" | "apply-stale" | "conflict" | null
   >(null);
@@ -664,6 +763,17 @@ function TemplatePreview({
       );
       onPendingIntent(null);
       setHasSavedIntent(false);
+      if (mode === "project" && result.projectId && result.questIds?.[0]) {
+        setCreatedResult({
+          projectId: String(result.projectId),
+          questId: String(result.questIds[0]),
+        });
+        setNotice(
+          "Template applied. Open the resulting project or first task below.",
+        );
+        setApplying(false);
+        return;
+      }
       if (mode === "project" && result.projectId)
         router.push(`/quests/projects/${result.projectId}`);
       else if (result.questIds?.[0])
@@ -887,6 +997,17 @@ function TemplatePreview({
         </div>
       )}
       {notice && <p role="status">{notice}</p>}
+      {createdResult && (
+        <p className="workspace-notice" role="status">
+          <a href={"/quests/projects/" + createdResult.projectId}>
+            Open resulting project
+          </a>
+          {" · "}
+          <a href={"/tasks/" + createdResult.questId}>
+            Open first created task
+          </a>
+        </p>
+      )}
       {body && !loading && (
         <div className="template-preview" aria-live="polite">
           <p className="workspace-subtitle">
@@ -900,6 +1021,23 @@ function TemplatePreview({
               Creates project: <strong>{body.creates.project.name}</strong>
             </p>
           )}
+          {(() => {
+            const counts = new Map<string, number>();
+            for (const quest of body.creates.quests)
+              counts.set(quest.title, (counts.get(quest.title) ?? 0) + 1);
+            const duplicates = [...counts.entries()].filter(
+              ([, count]) => count > 1,
+            );
+            return duplicates.length ? (
+              <p className="workspace-notice" role="status">
+                Duplicate titles will be created:{" "}
+                {duplicates
+                  .map(([title, count]) => title + " (" + count + ")")
+                  .join(", ")}
+                .
+              </p>
+            ) : null;
+          })()}
           <ol aria-label="Ordered quests">
             {body.creates.quests.map((quest) => (
               <li key={quest.templateId}>

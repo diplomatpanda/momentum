@@ -59,8 +59,8 @@ test("autosaved title and context survive archive and restore on the original UR
     await desktop.goto("/library");
     await desktop.getByRole("button", { name: "More", exact: true }).click();
     await desktop
+      .getByRole("group", { name: "More destinations" })
       .getByRole("button", { name: "Search", exact: true })
-      .first()
       .click();
     const search = desktop.getByRole("dialog");
     await search.locator("#search-input").fill(title);
@@ -85,8 +85,8 @@ test("autosaved title and context survive archive and restore on the original UR
     await expect(page.locator('main a[href="' + path + '"]')).toHaveCount(0);
     await page.getByRole("button", { name: "More", exact: true }).click();
     await page
+      .getByRole("group", { name: "More destinations" })
       .getByRole("button", { name: "Search", exact: true })
-      .first()
       .click();
     const archiveSearch = page.getByRole("dialog");
     await archiveSearch.locator("#search-input").fill(title);

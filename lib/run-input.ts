@@ -1,4 +1,8 @@
 import { isCapabilityId } from "./agent-policy";
+import {
+  isWorkflowPromptKey,
+  workflowPromptKeyForProductWorkflow,
+} from "./prompt-template";
 import { isHarnessId } from "./harness";
 import { isItemId } from "./db/http";
 import {
@@ -54,7 +58,11 @@ export function readAssignment(value: unknown): Assignment {
       !preflightFingerprint(input.preflightFingerprint)) ||
     (input.priorArtifactMode !== undefined &&
       (typeof input.priorArtifactMode !== "string" ||
-        !["full", "excerpt", "omit"].includes(input.priorArtifactMode)))
+        !["full", "excerpt", "omit"].includes(input.priorArtifactMode))) ||
+    (input.workflowPromptKey !== undefined &&
+      (!isWorkflowPromptKey(input.workflowPromptKey) ||
+        input.workflowPromptKey === "quest-assignment" ||
+        !workflowPromptKeyForProductWorkflow(input.workflowPromptKey)))
   )
     invalid(
       "Check the goal, selected inputs, and permissions, then try again.",
@@ -87,6 +95,9 @@ export function readAssignment(value: unknown): Assignment {
             input.priorArtifactMode as Assignment["priorArtifactMode"],
         }
       : {}),
+    ...(input.workflowPromptKey
+      ? { workflowPromptKey: input.workflowPromptKey }
+      : {}),
   };
 }
 
@@ -101,6 +112,8 @@ export type AutoPreflightRequest = {
   questVersion: number;
   goal: string;
   executionMode: AssignmentExecutionMode;
+  includeQuestNotes?: boolean;
+  workflowPromptKey?: import("./prompt-template").WorkflowPromptKey;
 };
 
 /** Read an assignment plus optional retry/revision context without mutating. */
@@ -117,6 +130,12 @@ export function readPreflightRequest(
       !goal.trim() ||
       goal.length > 2000 ||
       (executionMode !== "live" && executionMode !== "simulated") ||
+      (input.includeQuestNotes !== undefined &&
+        typeof input.includeQuestNotes !== "boolean") ||
+      (input.workflowPromptKey !== undefined &&
+        (!isWorkflowPromptKey(input.workflowPromptKey) ||
+          input.workflowPromptKey === "quest-assignment" ||
+          !workflowPromptKeyForProductWorkflow(input.workflowPromptKey))) ||
       input.action !== undefined
     )
       invalid("Check the goal and try Auto assignment again.");
@@ -126,6 +145,12 @@ export function readPreflightRequest(
       questVersion,
       goal: goal.trim(),
       executionMode,
+      ...(typeof input.includeQuestNotes === "boolean"
+        ? { includeQuestNotes: input.includeQuestNotes }
+        : {}),
+      ...(input.workflowPromptKey
+        ? { workflowPromptKey: input.workflowPromptKey }
+        : {}),
     };
   }
   const assignment = readAssignment(input);
