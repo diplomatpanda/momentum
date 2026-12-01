@@ -16,7 +16,7 @@ export async function convertScratchItem(input: {
     if (input.target === "review") await lockMovementReview(tx);
 
     const [item] = await tx`
-      SELECT title, kind, tags, status, version FROM content_items
+      SELECT title, body, user_comment, kind, tags, status, version FROM content_items
       WHERE owner_key='local' AND id=${input.itemId}
       FOR UPDATE
     `;
@@ -31,6 +31,18 @@ export async function convertScratchItem(input: {
         409,
       );
 
+    const task =
+      input.target === "task"
+        ? await convertLibraryItemToQuestInTransaction(tx, {
+            itemId: input.itemId,
+            title: String(item.title),
+            scratch: {
+              notes: [item.body, item.user_comment]
+                .filter(Boolean)
+                .join("\n\n"),
+            },
+          })
+        : null;
     const kind =
       input.target === "note" ||
       (input.target === "task" && item.kind === "Review")
@@ -38,28 +50,25 @@ export async function convertScratchItem(input: {
         : String(item.kind);
     await tx`
       UPDATE content_items
-      SET kind=${kind}, tags=array_remove(tags,${scratchTag}), version=version+1, updated_at=now()
+      SET kind=${kind}, tags=array_remove(tags,${scratchTag}),
+          status=${task ? "archived" : "active"},
+          archived_at=CASE WHEN ${task !== null} THEN now() ELSE NULL END,
+          version=version+1, updated_at=now()
       WHERE owner_key='local' AND id=${input.itemId}
     `;
 
-    let targetId: string;
-    if (input.target === "task") {
-      const { quest } = await convertLibraryItemToQuestInTransaction(tx, {
-        itemId: input.itemId,
-        title: String(item.title),
-      });
-      targetId = quest.id;
+    if (task) {
       await tx`INSERT INTO scratch_conversions
-        (id, source_item_id, source_kind, source_version, target_kind, target_id)
+        (id, source_item_id, source_kind, source_version, target_kind, target_id, task_created)
         VALUES (${crypto.randomUUID()}, ${input.itemId}, ${String(item.kind)},
-          ${Number(item.version) + 1}, 'task', ${targetId})`;
-      return { target: "task" as const, id: targetId, undoable: true };
+          ${Number(item.version) + 1}, 'task', ${task.quest.id}, ${task.created})`;
+      return { target: "task" as const, id: task.quest.id, undoable: true };
     }
     if (input.target === "review") {
       const review = await ensureMovementReviewForContentInTransaction(tx, {
         contentItemId: input.itemId,
       });
-      targetId = review.id;
+      const targetId = review.id;
       await tx`INSERT INTO scratch_conversions
         (id, source_item_id, source_kind, source_version, target_kind, target_id)
         VALUES (${crypto.randomUUID()}, ${input.itemId}, ${String(item.kind)},
@@ -88,22 +97,23 @@ export async function undoScratchConversion(input: {
     `;
     if (!receipt)
       throw new WorkspaceError("This conversion can no longer be undone.", 409);
+    const targetKind = String(receipt.target_kind);
     const [source] = await tx`
       SELECT id, kind, tags, status, version FROM content_items
       WHERE owner_key='local' AND id=${input.itemId} FOR UPDATE
     `;
     if (
       !source ||
-      source.status !== "active" ||
+      (source.status !== "active" &&
+        !(targetKind === "task" && source.status === "archived")) ||
       Number(source.version) !== input.sourceVersion
     )
       throw new WorkspaceError(
         "This item changed. Undo is no longer available.",
         409,
       );
-    const targetKind = String(receipt.target_kind);
     const targetId = receipt.target_id ? String(receipt.target_id) : null;
-    if (targetKind === "task") {
+    if (targetKind === "task" && targetId && receipt.task_created === true) {
       const [quest] = await tx`
         SELECT id FROM quests
         WHERE owner_key='local' AND id=${targetId} AND source_item_id=${input.itemId}
@@ -140,7 +150,7 @@ export async function undoScratchConversion(input: {
     }
     await tx`
       UPDATE content_items
-      SET kind=${String(receipt.source_kind)},
+      SET kind=${String(receipt.source_kind)}, status='active', archived_at=NULL,
           tags=CASE WHEN tags @> ARRAY[${scratchTag}]::text[] THEN tags ELSE array_append(tags, ${scratchTag}) END,
           version=version+1, updated_at=now()
       WHERE owner_key='local' AND id=${input.itemId} AND version=${input.sourceVersion}

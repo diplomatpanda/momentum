@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, RotateCcw, Plus, Search } from "lucide-react";
+import { ArrowLeft, RotateCcw, Plus } from "lucide-react";
 import { dataForScenario, defaultFixtureData } from "../lib/gallery-data";
 import {
   galleryScenarios,
@@ -12,7 +12,7 @@ import {
   type Scenario,
 } from "../lib/gallery-scenarios";
 import { FixtureDataContext } from "./fixture-data";
-import { CampProvider, useCamp, useSearchShortcut } from "./camp";
+import { CampProvider, useCamp } from "./camp";
 import {
   HideoutScreen,
   QuestsScreen,
@@ -212,9 +212,7 @@ function ExamplePreview({
   onAccept: () => void;
 }) {
   const [screen, setScreen] = useState<PreviewScreen>(scenario.screen);
-  const { openCapture, openSearch, showRecord, openWorkshop, captures } =
-    useCamp();
-  useSearchShortcut(openSearch);
+  const { openCapture, showRecord, openWorkshop, captures } = useCamp();
   const waiting =
     !available && (scenario.slug === "loading" || scenario.slug === "error");
   const screenNames = ["Hideout", "Quests", "Crew", "Library"] as const;
@@ -233,10 +231,6 @@ function ExamplePreview({
           ))}
         </div>
         <div className="preview-commands">
-          <button className="secondary-button" onClick={() => openSearch()}>
-            <Search size={15} aria-hidden="true" />
-            Search
-          </button>
           <button className="primary-button" onClick={openCapture}>
             <Plus size={16} aria-hidden="true" />
             Capture

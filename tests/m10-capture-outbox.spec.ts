@@ -250,6 +250,138 @@ test.describe("M10 capture outbox contract", () => {
     expect(await outboxRecords(page)).toEqual([]);
   });
 
+  test("parks a restore-required capture until retry refreshes its generation", async ({
+    page,
+  }) => {
+    await openOutboxFixture(page);
+    const generation = "77777777-7777-4777-8777-777777777777";
+    fixture.setRestoreGeneration(generation);
+    let attempts = 0;
+    let seenGeneration: string | null = null;
+    fixture.setLibraryHandler(async (request) => {
+      attempts += 1;
+      seenGeneration = request.headers.get("x-momentum-restore-generation");
+      return attempts === 1
+        ? {
+            status: 409,
+            body: {
+              error: "The workspace was restored.",
+              restoreRequired: true,
+            },
+          }
+        : { status: 201, body: { item: acknowledgedItem } };
+    });
+    const requestId = "77777777-7777-4777-8777-777777777771";
+    await page.evaluate(
+      async (record) => {
+        const api = (
+          window as unknown as { captureOutbox: CaptureOutboxModule }
+        ).captureOutbox;
+        await api.enqueueCapture(record);
+      },
+      { requestId, text: "pre-restore capture" },
+    );
+    await page.evaluate(async () => {
+      const api = (window as unknown as { captureOutbox: CaptureOutboxModule })
+        .captureOutbox;
+      return api.syncCaptureOutbox();
+    });
+    expect(attempts).toBe(1);
+    expect(await outboxRecords(page)).toMatchObject([
+      { requestId, status: "conflict", restoreRequired: true },
+    ]);
+    await page.evaluate(async (id) => {
+      const api = (window as unknown as { captureOutbox: CaptureOutboxModule })
+        .captureOutbox;
+      await api.retryCaptureFromOutbox(id);
+      return api.syncCaptureOutbox();
+    }, requestId);
+    expect(attempts).toBe(2);
+    expect(seenGeneration).toBe(generation);
+    expect(await outboxRecords(page)).toEqual([]);
+  });
+
+  test("fresh captures read the current generation without bootstrapping old queues", async ({
+    page,
+  }) => {
+    await openOutboxFixture(page);
+    const generation = "88888888-8888-4888-8888-888888888888";
+    fixture.setRestoreGeneration(generation);
+    let seenGeneration: string | null = null;
+    fixture.setLibraryHandler(async (request) => {
+      seenGeneration = request.headers.get("x-momentum-restore-generation");
+      return { status: 201, body: { item: acknowledgedItem } };
+    });
+    const result = await page.evaluate(async () => {
+      const api = (window as unknown as { captureOutbox: CaptureOutboxModule })
+        .captureOutbox;
+      return api.submitCapture({
+        requestId: "88888888-8888-4888-8888-888888888881",
+        text: "fresh post-restore capture",
+      });
+    });
+    expect(result.status).toBe("saved");
+    expect(seenGeneration).toBe(generation);
+    expect(await outboxRecords(page)).toEqual([]);
+  });
+
+  test("legacy task queue parks stale writes and re-stamps only on explicit retry", async ({
+    page,
+  }) => {
+    await openOutboxFixture(page);
+    await page.evaluate(async () => {
+      const modulePath = "/task-outbox.js";
+      (window as unknown as { taskOutbox: unknown }).taskOutbox = await import(
+        modulePath
+      );
+    });
+    const generation = "99999999-9999-4999-8999-999999999999";
+    fixture.setRestoreGeneration(generation);
+    let attempts = 0;
+    let seenGeneration: string | null = null;
+    await page.route("**/api/tasks", async (route) => {
+      attempts += 1;
+      seenGeneration =
+        route.request().headers()["x-momentum-restore-generation"] ?? null;
+      if (attempts === 1) {
+        await route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "The workspace was restored.",
+            restoreRequired: true,
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          task: { id: "task-1", title: "Queued task", notes: "", version: 1 },
+        }),
+      });
+    });
+    const requestId = "99999999-9999-4999-8999-999999999991";
+    const first = await page.evaluate(async (id) => {
+      const api = (
+        window as unknown as { taskOutbox: typeof import("../lib/task-outbox") }
+      ).taskOutbox;
+      return api.submitTaskCapture({ requestId: id, title: "Queued task" });
+    }, requestId);
+    expect(first.status).toBe("conflict");
+    expect(first.restoreRequired).toBe(true);
+    await page.evaluate(async (id) => {
+      const api = (
+        window as unknown as { taskOutbox: typeof import("../lib/task-outbox") }
+      ).taskOutbox;
+      await api.retryTaskFromOutbox(id);
+      return api.syncTaskOutbox();
+    }, requestId);
+    expect(attempts).toBe(2);
+    expect(seenGeneration).toBe(generation);
+  });
+
   test("does not lose a pending record when IndexedDB fails during sync", async ({
     page,
   }) => {

@@ -733,19 +733,19 @@ function QuickCaptureDialog({
           </label>
           <div className="compact-capture-actions">
             <button
-              type="submit"
-              className="primary-button"
-              disabled={!draft.text.trim() || Boolean(saving)}
-            >
-              {saving ? "Saving…" : "Save"}
-            </button>
-            <button
               type="button"
               className="secondary-button"
               disabled={Boolean(saving)}
               onClick={close}
             >
               Cancel
+            </button>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={!draft.text.trim() || Boolean(saving)}
+            >
+              {saving ? "Saving…" : "Save"}
             </button>
           </div>
         </div>

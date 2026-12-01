@@ -7,7 +7,20 @@ async function visibleMoreButton(page: import("@playwright/test").Page) {
 }
 
 test.describe("production More navigation", () => {
-  test("opens Review, Search, and Workshop from More", async ({ page }) => {
+  test("opens independent Settings sections from deep links", async ({
+    page,
+  }) => {
+    await page.goto("/settings#sync");
+    const sync = page.getByRole("button", { name: /Sync/ }).first();
+    const backups = page.getByRole("button", { name: /Backups/ }).first();
+    await expect(sync).toHaveAttribute("aria-expanded", "true");
+    await expect(backups).toHaveAttribute("aria-expanded", "false");
+    await backups.click();
+    await expect(sync).toHaveAttribute("aria-expanded", "true");
+    await expect(backups).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("opens Review, Settings, and Workshop from More", async ({ page }) => {
     await page.route("**/api/navigation-counts", (route) =>
       route.fulfill({ json: { pendingReview: 4, runsAwaitingReview: 2 } }),
     );
@@ -25,23 +38,14 @@ test.describe("production More navigation", () => {
     await expect(runs).toHaveAttribute("href", "/runs");
     await expect(runs).toContainText("2");
     await expect(
-      panel.getByRole("button", { name: "Search", exact: true }),
+      panel.getByRole("link", { name: "Settings", exact: true }),
     ).toBeVisible();
     const workshop = panel.getByRole("button", {
       name: "Workshop",
       exact: true,
     });
     await expect(workshop).toBeVisible();
-    await expect(
-      panel.getByRole("link", { name: "Sync & storage" }),
-    ).toHaveAttribute("href", "/offline?view=device");
-    await panel.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(
-      page.getByRole("dialog", { name: "Search", exact: true }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
 
-    await more.click();
     await workshop.click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -58,7 +62,7 @@ test.describe("production More navigation", () => {
     await expect(page.locator(".more-panel:visible")).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
-      page.locator(".more-panel:visible").getByRole("searchbox"),
+      page.locator(".more-panel:visible").getByRole("link").first(),
     ).toBeFocused();
 
     await page.keyboard.press("Escape");
@@ -106,7 +110,7 @@ test.describe("production More navigation", () => {
       panel.getByRole("link", { name: /Review queue/ }),
     ).toBeVisible();
     await expect(
-      panel.getByRole("button", { name: "Search", exact: true }),
+      panel.getByRole("link", { name: "Settings", exact: true }),
     ).toBeVisible();
     await expect(panel.getByRole("link", { name: "Crew" })).toBeVisible();
     await expect(
@@ -115,9 +119,6 @@ test.describe("production More navigation", () => {
     await expect(
       panel.getByRole("button", { name: "Workshop", exact: true }),
     ).toBeVisible();
-    await expect(
-      panel.getByRole("link", { name: "Sync & storage", exact: true }),
-    ).toHaveAttribute("href", "/offline?view=device");
     const tasks = page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Tasks", exact: true });
@@ -125,20 +126,6 @@ test.describe("production More navigation", () => {
     await tasks.click();
     await expect(page).toHaveURL("/tasks");
     await expect(tasks).toHaveAttribute("aria-current", "page");
-  });
-
-  test("returns focus to More after closing Search", async ({ page }) => {
-    await page.goto("/");
-    const more = await visibleMoreButton(page);
-    await more.click();
-    await page
-      .locator(".more-panel:visible")
-      .getByRole("button", { name: "Search", exact: true })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Search", exact: true });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Close dialog" }).click();
-    await expect(more).toBeFocused();
   });
 
   for (const width of [320, 393, 768, 1440]) {

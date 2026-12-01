@@ -1,6 +1,10 @@
 "use client";
 
 import { createBrowserRequestId } from "./browser-request-id";
+import {
+  fetchOfflineRestoreGeneration,
+  readOfflineRestoreGeneration,
+} from "./offline-restore-generation";
 
 /**
  * Workspace quick capture is intentionally kept in its own database. The
@@ -30,6 +34,8 @@ export type WorkspaceCaptureRecord = {
   createdAt: number;
   status: WorkspaceCaptureStatus;
   lastError?: string;
+  restoreGeneration?: string;
+  restoreRequired?: boolean;
 };
 
 export type WorkspaceCaptureEntity = { id: string };
@@ -68,7 +74,11 @@ type StoredWorkspaceCaptureRecord = WorkspaceCaptureRecord & {
 
 type SendResult =
   | { status: "saved"; entity: WorkspaceCaptureEntity }
-  | { status: "deferred" | "conflict" | "rejected"; message: string };
+  | {
+      status: "deferred" | "conflict" | "rejected";
+      message: string;
+      restoreRequired?: boolean;
+    };
 
 type EnqueueResult =
   | { record: StoredWorkspaceCaptureRecord; shouldSend: boolean }
@@ -144,6 +154,10 @@ function withoutLease(
     createdAt: record.createdAt,
     status: record.status,
     ...(record.lastError ? { lastError: record.lastError } : {}),
+    ...(record.restoreGeneration
+      ? { restoreGeneration: record.restoreGeneration }
+      : {}),
+    ...(record.restoreRequired ? { restoreRequired: true } : {}),
   };
 }
 
@@ -428,7 +442,12 @@ async function send(
   try {
     response = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(record.restoreGeneration
+          ? { "X-Momentum-Restore-Generation": record.restoreGeneration }
+          : {}),
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),
     });
@@ -441,6 +460,7 @@ async function send(
   const payload = (await response.json().catch(() => null)) as
     | (Partial<Record<WorkspaceCaptureType, { id?: unknown }>> & {
         error?: unknown;
+        restoreRequired?: unknown;
       })
     | null;
   const entity = payload?.[record.type];
@@ -455,8 +475,15 @@ async function send(
     typeof payload?.error === "string"
       ? payload.error
       : "Capture could not be saved.";
-  if (response.status === 409 && queue === "legacy")
-    return { status: "conflict", message };
+  if (
+    response.status === 409 &&
+    (queue === "legacy" || payload?.restoreRequired === true)
+  )
+    return {
+      status: "conflict",
+      message,
+      restoreRequired: payload?.restoreRequired === true,
+    };
   if (
     response.status === 408 ||
     response.status === 429 ||
@@ -498,6 +525,7 @@ async function attempt(
         ...current,
         status,
         lastError: result.message,
+        ...(result.restoreRequired ? { restoreRequired: true } : {}),
         leaseOwner: undefined,
         leaseUntil: undefined,
       }),
@@ -523,6 +551,45 @@ export async function listWorkspaceCaptureOutbox(
   return (await readAllRecords(queue)).map(withoutLease);
 }
 
+/** Refresh the restore fence only after the owner explicitly retries a parked item. */
+export async function retryWorkspaceCaptureFromOutbox(
+  requestId: string,
+  queue: WorkspaceCaptureQueue = "legacy",
+) {
+  const record = await readRecord(queue, requestId);
+  if (!record || record.status !== "conflict") return false;
+  const current = await fetchOfflineRestoreGeneration();
+  if (!current.available)
+    throw new Error("Momentum could not read the current restore boundary.");
+  const database = await openWorkspaceCaptureDatabase(queue);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(
+        WORKSPACE_CAPTURE_STORE_NAME,
+        "readwrite",
+      );
+      transaction.objectStore(WORKSPACE_CAPTURE_STORE_NAME).put({
+        ...record,
+        status: "pending",
+        lastError: undefined,
+        restoreRequired: undefined,
+        restoreGeneration: current.generation,
+        leaseOwner: undefined,
+        leaseUntil: undefined,
+      });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () =>
+        reject(
+          transactionError(transaction, "Workspace capture retry aborted."),
+        );
+    });
+  } finally {
+    database.close();
+  }
+  return true;
+}
+
 export async function submitWorkspaceCapture(
   input: {
     requestId: string;
@@ -536,6 +603,13 @@ export async function submitWorkspaceCapture(
   },
   queue: WorkspaceCaptureQueue = "legacy",
 ): Promise<WorkspaceCaptureSubmitResult> {
+  const existing = await readRecord(queue, input.requestId).catch(
+    () => undefined,
+  );
+  const restoreGeneration =
+    existing && existing.status !== "rejected"
+      ? existing.restoreGeneration
+      : await readOfflineRestoreGeneration({ refreshServer: true });
   const enqueueResult = await enqueue(queue, {
     requestId: input.requestId,
     originRequestId: input.originRequestId,
@@ -545,6 +619,7 @@ export async function submitWorkspaceCapture(
     projectId: input.projectId,
     projectName: input.projectName,
     addToThisWeek: input.addToThisWeek,
+    ...(restoreGeneration ? { restoreGeneration } : {}),
   });
   if ("conflict" in enqueueResult)
     return {

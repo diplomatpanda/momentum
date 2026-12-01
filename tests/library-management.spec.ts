@@ -56,15 +56,8 @@ test("autosaved title and context survive archive and restore on the original UR
   });
   try {
     const desktop = await other.newPage();
-    await desktop.goto("/library");
-    await desktop.getByRole("button", { name: "More", exact: true }).click();
-    await desktop
-      .getByRole("group", { name: "More destinations" })
-      .getByRole("button", { name: "Search", exact: true })
-      .click();
-    const search = desktop.getByRole("dialog");
-    await search.locator("#search-input").fill(title);
-    await search.getByRole("link", { name: new RegExp(title) }).click();
+    await desktop.goto("/library?q=" + encodeURIComponent(title));
+    await desktop.locator('main a[href="' + path + '"]').click();
     await expect(desktop).toHaveURL(new RegExp(path + "$"));
     await page.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(
@@ -83,15 +76,6 @@ test("autosaved title and context survive archive and restore on the original UR
     );
     await page.getByRole("tab", { name: "Browse" }).click();
     await expect(page.locator('main a[href="' + path + '"]')).toHaveCount(0);
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page
-      .getByRole("group", { name: "More destinations" })
-      .getByRole("button", { name: "Search", exact: true })
-      .click();
-    const archiveSearch = page.getByRole("dialog");
-    await archiveSearch.locator("#search-input").fill(title);
-    await expect(archiveSearch.getByText("Nothing matched.")).toBeVisible();
-    await page.keyboard.press("Escape");
     await page.getByRole("tab", { name: "Archived" }).click();
     await page.locator('main a[href="' + path + '"]').click();
     await page.getByRole("button", { name: "Restore", exact: true }).click();

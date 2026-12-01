@@ -106,6 +106,16 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
     ).toBeVisible();
   }
 
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  expect((await cancel.boundingBox())!.x).toBeLessThan(
+    (await save.boundingBox())!.x,
+  );
+  await dialog.getByLabel("Text or URL").fill("Check action order");
+  await cancel.focus();
+  await page.keyboard.press("Tab");
+  await expect(save).toBeFocused();
+
   const scan = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();

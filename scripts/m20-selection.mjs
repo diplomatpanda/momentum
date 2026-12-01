@@ -278,6 +278,8 @@ export async function supportsBundleMigrations(source) {
     "0068_offline_operation_receipts",
     "0069_attachment_upload_wire_identity",
     "0070_m17_scope_restore_qualification",
+    "0071_offline_restore_generation",
+    "0072_scratch_task_receipt_provenance",
   ]) {
     const index = expected.indexOf(migration);
     if (

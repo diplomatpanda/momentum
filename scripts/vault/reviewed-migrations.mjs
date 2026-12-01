@@ -102,6 +102,8 @@ export function splitReviewedImportMigrations(migrations) {
       ["0070_m17_scope_restore_qualification"],
       "movementScopeRestoreQualification",
     ],
+    [["0071_offline_restore_generation"], "offlineRestoreGeneration"],
+    [["0072_scratch_task_receipt_provenance"], "scratchTaskReceiptProvenance"],
   ];
   const applied = {};
   let offset = 0;

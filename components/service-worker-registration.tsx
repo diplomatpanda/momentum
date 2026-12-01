@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname } from "next/navigation";
 import { startOfflineWorkspaceClient } from "../lib/offline-workspace-client";
 import {
   ATTACHMENT_SYNC_EVENT,
@@ -24,7 +23,6 @@ export async function requestOfflineWorkspaceSync() {
 }
 
 export function ServiceWorkerRegistration() {
-  const ownerWorkspace = usePathname() !== "/presentation";
   useEffect(() => {
     const drain = () => void syncAttachmentUploads();
     drain();
@@ -43,7 +41,6 @@ export function ServiceWorkerRegistration() {
     // Do not register against Next's development HMR graph: it changes hashed
     // chunks while running and would make an offline dev reload misleading.
     if (
-      !ownerWorkspace ||
       process.env.NODE_ENV !== "production" ||
       !window.isSecureContext ||
       !("serviceWorker" in navigator)
@@ -60,6 +57,6 @@ export function ServiceWorkerRegistration() {
     return () => {
       disposed = true;
     };
-  }, [ownerWorkspace]);
+  }, []);
   return null;
 }

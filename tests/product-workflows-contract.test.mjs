@@ -19,18 +19,15 @@ test("0062 creates durable workflow, activity, and verified receipt stores", asy
   assert.match(migration, /verified = FALSE OR/);
 });
 
-test("all ten reviewed workflows have a page and API contract", async () => {
+test("remaining reviewed workflows have a page and API contract", async () => {
   const paths = [
     "weekly-closeout",
     "work-session",
     "activity",
     "handoff",
     "source-impact",
-    "getting-started",
     "outcomes",
     "review-digest",
-    "recovery",
-    "presentation",
   ];
   const component = await text("components/product-workflow.tsx");
   const activity = await text("components/activity-ledger.tsx");

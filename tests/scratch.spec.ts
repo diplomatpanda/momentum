@@ -1,5 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 
 test("lists Scratch captures and existing tagged items using their Library records", async ({
@@ -163,6 +164,7 @@ test("converts Scratch items into linked Tasks, Notes, and Review entries", asyn
   const receipt = page.getByRole("status");
   for (const { target, item } of fixtures) {
     const row = page.locator(`#scratch-${item.id}`);
+    await expect(row.getByRole("checkbox")).toHaveCount(0);
     await expect(row.getByRole("button")).toHaveText([
       "Task",
       "Note",
@@ -197,7 +199,12 @@ test("converts Scratch items into linked Tasks, Notes, and Review entries", asyn
     if (target === "Task") {
       await expect(link).toHaveAttribute("href", `/tasks/${id}`);
       const { task } = await (await request.get(`/api/tasks/${id}`)).json();
-      expect(task).toMatchObject({ title: item.title, sourceItemId: item.id });
+      expect(source.status).toBe("archived");
+      expect(task).toMatchObject({
+        title: item.title,
+        sourceItemId: item.id,
+        notes: `${item.body}\n\nContext from Scratch`,
+      });
     } else if (target === "Review") {
       await expect(link).toHaveAttribute("href", `/movement/review?item=${id}`);
       const { item: review } = await (
@@ -220,6 +227,76 @@ test("converts Scratch items into linked Tasks, Notes, and Review entries", asyn
   await page.reload();
   for (const { item } of fixtures)
     await expect(page.locator(`#scratch-${item.id}`)).toHaveCount(0);
+});
+
+test("undo restores a converted capture and only removes a task created by that conversion", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use a disposable local database.",
+  );
+  for (const mode of ["new", "reused", "legacy"] as const) {
+    const title = "Scratch Undo " + crypto.randomUUID();
+    const capture = await request.post("/api/library", {
+      data: { requestId: crypto.randomUUID(), kind: "Scratch", text: title },
+    });
+    expect(capture.status()).toBe(201);
+    const { item } = await capture.json();
+    const earlier =
+      mode !== "new"
+        ? await request.post(`/api/library/${item.id}/quest`, {
+            data: { title: "Keep this title", passage: title },
+          })
+        : null;
+    if (earlier) expect(earlier.status()).toBe(201);
+    const originalTask = earlier ? (await earlier.json()).quest : null;
+
+    await page.goto("/scratch");
+    const row = page.locator(`#scratch-${item.id}`);
+    const converted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/library/${item.id}/scratch`,
+    );
+    await row.getByRole("button", { name: "Task", exact: true }).click();
+    const result = await converted;
+    expect(result.status()).toBe(200);
+    const { id } = await result.json();
+    if (originalTask) expect(id).toBe(originalTask.id);
+    await expect(row).toHaveCount(0);
+    if (mode === "legacy") {
+      // Older receipts recorded both new and reused targets, and left the source active.
+      const sql = postgres(process.env.TEST_DATABASE_URL!);
+      try {
+        await sql`UPDATE content_items SET status='active', archived_at=NULL WHERE id=${item.id}`;
+        const [receipt] =
+          await sql`SELECT target_id, task_created FROM scratch_conversions WHERE source_item_id=${item.id}`;
+        expect(receipt).toMatchObject({ target_id: id, task_created: false });
+      } finally {
+        await sql.end();
+      }
+    }
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(row.getByRole("link", { name: title })).toBeVisible();
+    const { item: restored } = await (
+      await request.get(`/api/library/${item.id}`)
+    ).json();
+    expect(restored.status).toBe("active");
+    expect(restored.tags).toContain("scratch");
+    const taskResponse = await request.get(`/api/tasks/${id}`);
+    if (originalTask) {
+      expect(taskResponse.status()).toBe(200);
+      expect((await taskResponse.json()).task).toMatchObject({
+        title: originalTask.title,
+        notes: originalTask.notes,
+      });
+    } else expect(taskResponse.status()).toBe(404);
+  }
 });
 
 test("deletes a current Scratch capture and restores it from Archived", async ({

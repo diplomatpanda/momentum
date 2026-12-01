@@ -61,7 +61,9 @@ export function readOfflineCommand(input: unknown): OfflineCommand | null {
       (!Array.isArray(input.dependencies) ||
         input.dependencies.length > 128 ||
         !input.dependencies.every(isItemId) ||
-        input.dependencies.includes(input.requestId)))
+        input.dependencies.includes(input.requestId))) ||
+    (input.restoreGeneration !== undefined &&
+      !isItemId(input.restoreGeneration))
   )
     return null;
   const base = isFields(input.base) ? input.base : {};
@@ -74,6 +76,9 @@ export function readOfflineCommand(input: unknown): OfflineCommand | null {
     base,
     changes: isFields(input.changes) ? input.changes : {},
     dependencies: (input.dependencies ?? []) as string[],
+    ...(typeof input.restoreGeneration === "string"
+      ? { restoreGeneration: input.restoreGeneration }
+      : {}),
   };
 }
 
@@ -88,13 +93,17 @@ class CommandError extends Error {
 }
 
 export class OfflineEpochChanged extends Error {}
+export class OfflineRestoreGenerationChanged extends Error {}
 
 export async function applyOfflineCommand(
   op: OfflineCommand,
   epoch: string,
 ): Promise<OfflineResult> {
-  const requestId = op.requestId;
-  const digest = createHash("sha256").update(normalizedJson(op)).digest("hex");
+  const { restoreGeneration: queuedGeneration, ...operation } = op;
+  const { requestId } = operation;
+  const digest = createHash("sha256")
+    .update(normalizedJson(operation))
+    .digest("hex");
   const domain = domains[op.kind];
   try {
     return await withOfflineTransaction(
@@ -102,9 +111,16 @@ export async function applyOfflineCommand(
         ? { kind: domain, id: op.id, requestId }
         : undefined,
       async (sql) => {
-        const [state] =
-          await sql`SELECT epoch FROM offline_sync_state WHERE id=TRUE`;
+        const [state] = await sql`
+          SELECT epoch, restore_generation
+          FROM offline_sync_state
+          WHERE id=TRUE`;
         if (state?.epoch !== epoch) throw new OfflineEpochChanged();
+        const restoreGeneration = state?.restore_generation
+          ? String(state.restore_generation)
+          : null;
+        if (restoreGeneration && queuedGeneration !== restoreGeneration)
+          throw new OfflineRestoreGenerationChanged();
         await sql`SELECT pg_advisory_xact_lock(hashtextextended(${"offline:" + requestId},0))`;
         const [receipt] =
           await sql`SELECT operation_hash,result FROM offline_operation_receipts WHERE owner_key='local' AND request_id=${requestId}`;
@@ -201,7 +217,11 @@ export async function applyOfflineCommand(
       },
     );
   } catch (error) {
-    if (error instanceof OfflineEpochChanged) throw error;
+    if (
+      error instanceof OfflineEpochChanged ||
+      error instanceof OfflineRestoreGenerationChanged
+    )
+      throw error;
     if (error instanceof CommandError)
       return {
         requestId,

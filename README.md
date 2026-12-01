@@ -12,13 +12,13 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Delete** to move it to Archived with an Undo action. Open **More** to reach Crew and Runs.
+**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Archived with an Undo action. Open **More** to reach Crew and Runs.
 
 After converting a Scratch item to a Task, add it to This Week from Tasks or from its detail page. Hideout shows how many directly listed tasks are complete.
 
 ## Search and tag saved items
 
-Open **More → Search** or press Ctrl/Cmd+K. Library, task, project, and quest results open their saved records. Use filters for type and exact tag, or include archived items. You can search by tag with the main search field empty.
+Use the search controls in Library, Tasks, and the offline workspace to find saved records. Library results open their saved records and support filters for type and exact tag, or archived items.
 
 On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items and Archived shows items you can restore.
 
@@ -40,7 +40,7 @@ remain ordinary saved links. The reviewed migration keeps a recovery copy of fil
 Use **Library → More in Library → Unresolved note links** to inspect an authored
 reference and its known candidates before deciding how it should be mapped.
 
-Open Recovery to check verified backup contents, the last successful restore drill and captures still held on this device.
+Open **More → Settings → Backups** to check verified backup contents and the last successful restore drill. Device-only captures remain available from **Settings → Sync** until they are confirmed by the workspace.
 
 ## Review a saved collection
 
@@ -73,7 +73,7 @@ Use the private HTTPS address from the Unraid runbook and trust the verified pub
 
 ## Work offline and sync
 
-Open Momentum on its private HTTPS address while connected to prepare this browser. **More → Sync & storage** shows download progress, pending edits and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
+Open Momentum on its private HTTPS address while connected to prepare this browser. **More → Settings → Sync** shows download progress, pending edits, restore-paused captures and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
 
 The [offline workspace decision](docs/adr/0046-offline-workspace-and-images.md) describes storage, queued assignment checks and original-image recovery.
 

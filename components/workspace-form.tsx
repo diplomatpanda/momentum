@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { Dialog, requestId } from "./camp";
+import { readOfflineRestoreGeneration } from "../lib/offline-restore-generation";
 
 export function field(values: FormData, name: string) {
   return String(values.get(name) ?? "");
@@ -20,9 +21,17 @@ export async function workspaceWrite(
   method: "POST" | "PATCH" | "DELETE",
   data: object,
 ) {
+  const restoreGeneration = await readOfflineRestoreGeneration({
+    refreshServer: true,
+  }).catch(() => undefined);
   const response = await fetch(path, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(restoreGeneration
+        ? { "X-Momentum-Restore-Generation": restoreGeneration }
+        : {}),
+    },
     body: JSON.stringify(data),
   });
   const body = await response.json().catch(() => null);

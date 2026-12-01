@@ -2,6 +2,10 @@
 
 import { createBrowserRequestId } from "./browser-request-id";
 import { openCaptureDatabase, TASKS_STORE_NAME } from "./capture-storage";
+import {
+  fetchOfflineRestoreGeneration,
+  readOfflineRestoreGeneration,
+} from "./offline-restore-generation";
 
 export type TaskOutboxStatus = "pending" | "conflict" | "rejected";
 
@@ -15,6 +19,8 @@ export type TaskOutboxRecord = {
   createdAt: number;
   status: TaskOutboxStatus;
   lastError?: string;
+  restoreGeneration?: string;
+  restoreRequired?: boolean;
 };
 
 export type TaskReceipt = {
@@ -25,10 +31,17 @@ export type TaskReceipt = {
 };
 
 export type TaskSubmitResult =
-  | { status: "saved"; task: TaskReceipt; durable: boolean; requestId: string }
+  | {
+      status: "saved";
+      task: TaskReceipt;
+      durable: boolean;
+      requestId: string;
+      restoreRequired?: boolean;
+    }
   | {
       status: "deferred" | "conflict" | "rejected";
       message: string;
+      restoreRequired?: boolean;
       durable: boolean;
       requestId: string;
     };
@@ -136,7 +149,12 @@ async function send(record: TaskOutboxRecord) {
   try {
     response = await fetch("/api/tasks", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(record.restoreGeneration
+          ? { "X-Momentum-Restore-Generation": record.restoreGeneration }
+          : {}),
+      },
       body: JSON.stringify({
         requestId: record.requestId,
         title: record.title,
@@ -154,6 +172,7 @@ async function send(record: TaskOutboxRecord) {
   const body = (await response.json().catch(() => null)) as {
     task?: Partial<TaskReceipt>;
     error?: unknown;
+    restoreRequired?: unknown;
   } | null;
   if (
     response.ok &&
@@ -172,7 +191,12 @@ async function send(record: TaskOutboxRecord) {
     };
   const message =
     typeof body?.error === "string" ? body.error : "Task could not be saved.";
-  if (response.status === 409) return { status: "conflict" as const, message };
+  if (response.status === 409)
+    return {
+      status: "conflict" as const,
+      message,
+      restoreRequired: body?.restoreRequired === true,
+    };
   return {
     status:
       response.status === 408 ||
@@ -272,10 +296,15 @@ export async function submitTaskCapture(input: {
       };
     }
   }
+  const restoreGeneration =
+    existing && existing.status !== "rejected"
+      ? existing.restoreGeneration
+      : await readOfflineRestoreGeneration({ refreshServer: true });
   const record: TaskOutboxRecord = {
     ...request,
     createdAt: existing?.createdAt ?? Date.now(),
     status: "pending",
+    ...(restoreGeneration ? { restoreGeneration } : {}),
   };
   if (replacedRequestId) {
     if (!(await replaceRejected(replacedRequestId, record)))
@@ -297,6 +326,7 @@ export async function submitTaskCapture(input: {
       ...record,
       status: response.status,
       lastError: response.message,
+      ...(response.restoreRequired ? { restoreRequired: true } : {}),
     });
   return { ...response, durable: true, requestId: record.requestId };
 }
@@ -323,6 +353,7 @@ export async function syncTaskOutbox() {
           ...record,
           status: "conflict",
           lastError: response.message,
+          ...(response.restoreRequired ? { restoreRequired: true } : {}),
         }).catch(() => undefined);
       } else if (response.status === "rejected") {
         result.rejected.push(record.requestId);
@@ -343,6 +374,15 @@ export async function syncTaskOutbox() {
 export async function retryTaskFromOutbox(requestId: string) {
   const record = (await readAll()).find((item) => item.requestId === requestId);
   if (!record) return false;
-  await put({ ...record, status: "pending", lastError: undefined });
+  const current = await fetchOfflineRestoreGeneration();
+  if (!current.available)
+    throw new Error("Momentum could not read the current restore boundary.");
+  await put({
+    ...record,
+    status: "pending",
+    lastError: undefined,
+    restoreRequired: undefined,
+    restoreGeneration: current.generation,
+  });
   return true;
 }

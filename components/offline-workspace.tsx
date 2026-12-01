@@ -25,7 +25,9 @@ import type { StoredOfflineSnapshot } from "../lib/offline-snapshot-contract";
 import {
   archiveCapture,
   listCaptureOutbox,
+  retryCaptureFromOutbox,
   submitCapture,
+  syncCaptureOutbox,
   type CaptureLibraryItem,
   type CaptureOutboxRecord,
 } from "../lib/capture-outbox";
@@ -370,7 +372,8 @@ function viewFromPath(path: string): View {
 
 export function OfflineWorkspace({
   initialPath,
-}: { initialPath?: string } = {}) {
+  deviceOnly = false,
+}: { initialPath?: string; deviceOnly?: boolean } = {}) {
   const client = useMemo(() => getOfflineWorkspaceClient(), []);
   const [view, setView] = useState<View>(() =>
     viewFromPath(
@@ -408,6 +411,13 @@ export function OfflineWorkspace({
   const [deviceBusy, setDeviceBusy] = useState(false);
   const shellReadiness = useOfflineShellReady();
   const [quotaBytes, setQuotaBytes] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (deviceOnly || window.location.pathname !== "/offline") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") !== "device" || !navigator.onLine) return;
+    window.location.replace("/settings#sync");
+  }, [deviceOnly]);
 
   useEffect(() => {
     void navigator.storage
@@ -809,8 +819,138 @@ export function OfflineWorkspace({
     }
   }
 
+  async function retryDeviceCapture(capture: CaptureOutboxRecord) {
+    try {
+      if (capture.status === "conflict") {
+        await retryCaptureFromOutbox(capture.requestId);
+        const result = await syncCaptureOutbox();
+        if (result.conflicts || result.rejected.length)
+          setNotice(
+            "This capture still needs review. It remains safely queued on this device.",
+          );
+      } else {
+        const result = await submitCapture({
+          requestId: capture.requestId,
+          originRequestId: capture.originRequestId,
+          text: capture.text,
+          context: capture.context,
+          kind: capture.kind,
+          quickCapture: capture.quickCapture,
+          restoreGeneration: capture.restoreGeneration,
+        });
+        if (result.status !== "saved") setNotice(result.message);
+      }
+    } catch (cause) {
+      setNotice(
+        cause instanceof Error
+          ? cause.message
+          : "Momentum could not retry this capture yet.",
+      );
+    } finally {
+      await refresh();
+    }
+  }
+
   const title = NAV.find(([key]) => key === view)?.[1] ?? "Offline workspace";
   const isOffline = !state.online;
+  const devicePanel = (
+    <DeviceView
+      state={state}
+      shellReadiness={shellReadiness}
+      quotaBytes={quotaBytes}
+      queue={queue}
+      entries={mutationQueue}
+      captures={captures}
+      recordCount={records.length}
+      fileCount={uploads.length}
+      fileBytes={uploads.reduce(
+        (total, upload) => total + upload.packedByteSize,
+        0,
+      )}
+      busy={deviceBusy}
+      onSync={() => void client.sync().then(refresh)}
+      onPause={() => void client.pause()}
+      onResume={() => void client.resume()}
+      onClear={() => void clearDeviceData()}
+      onRetry={(entry) => void client.retryMutation(entry).then(refresh)}
+      onRetryCapture={(capture) => void retryDeviceCapture(capture)}
+      onCancel={(requestId) =>
+        void client.cancelMutation(requestId).then(refresh)
+      }
+      onResolve={(entry) =>
+        void client
+          .getConflictRecord(entry.kind, entry.id)
+          .then((server) =>
+            server
+              ? setConflict({ entry, server })
+              : setNotice("Reconnect to download the competing change."),
+          )
+      }
+    />
+  );
+  const conflictDialog = conflict && (
+    <div className={styles.modalBackdrop}>
+      <section
+        className={styles.modal}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="conflict-title"
+      >
+        <h2 id="conflict-title">Review competing changes</h2>
+        <h3>Your changes</h3>
+        <pre>{JSON.stringify(conflict.entry.changes, null, 2)}</pre>
+        <h3>Server copy</h3>
+        <pre>{JSON.stringify(conflict.server.payload, null, 2)}</pre>
+        <button
+          onClick={() =>
+            void client.cancelMutation(conflict.entry.requestId).then(() => {
+              setConflict(null);
+              return refresh();
+            })
+          }
+        >
+          Use server copy
+        </button>
+        <button
+          onClick={() =>
+            void client
+              .resolveConflict(conflict.entry.requestId, {
+                action: conflict.entry.action,
+                baseVersion: conflict.server.version,
+                base: conflict.server.payload,
+                changes: conflict.entry.changes,
+              })
+              .then(() => {
+                setConflict(null);
+                return refresh();
+              })
+          }
+        >
+          Apply my changes to this copy
+        </button>
+        <button onClick={() => setConflict(null)}>Keep pending</button>
+      </section>
+    </div>
+  );
+  if (deviceOnly)
+    return (
+      <div className={styles.main}>
+        {notice && (
+          <div className={styles.notice} role="status">
+            <strong>{notice}</strong>
+            <button
+              className={styles.quiet}
+              type="button"
+              onClick={() => setNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        {devicePanel}
+        {conflictDialog}
+      </div>
+    );
   return (
     <main className={styles.shell}>
       <header className={styles.header}>
@@ -1068,43 +1208,7 @@ export function OfflineWorkspace({
           {view === "history" && (
             <HistoryView queue={queue} records={records} />
           )}
-          {view === "device" && (
-            <DeviceView
-              state={state}
-              shellReadiness={shellReadiness}
-              quotaBytes={quotaBytes}
-              queue={queue}
-              entries={mutationQueue}
-              recordCount={records.length}
-              fileCount={uploads.length}
-              fileBytes={uploads.reduce(
-                (total, upload) => total + upload.packedByteSize,
-                0,
-              )}
-              busy={deviceBusy}
-              onSync={() => void client.sync().then(refresh)}
-              onPause={() => void client.pause()}
-              onResume={() => void client.resume()}
-              onClear={() => void clearDeviceData()}
-              onRetry={(entry) =>
-                void client.retryMutation(entry).then(refresh)
-              }
-              onCancel={(requestId) =>
-                void client.cancelMutation(requestId).then(refresh)
-              }
-              onResolve={(entry) =>
-                void client
-                  .getConflictRecord(entry.kind, entry.id)
-                  .then((server) =>
-                    server
-                      ? setConflict({ entry, server })
-                      : setNotice(
-                          "Reconnect to download the competing change.",
-                        ),
-                  )
-              }
-            />
-          )}
+          {view === "device" && devicePanel}
           {view !== "today" &&
             view !== "tasks" &&
             view !== "weekly" &&
@@ -1129,52 +1233,7 @@ export function OfflineWorkspace({
           </button>
         ))}
       </nav>
-      {conflict && (
-        <div className={styles.modalBackdrop}>
-          <section
-            className={styles.modal}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="conflict-title"
-          >
-            <h2 id="conflict-title">Review competing changes</h2>
-            <h3>Your changes</h3>
-            <pre>{JSON.stringify(conflict.entry.changes, null, 2)}</pre>
-            <h3>Server copy</h3>
-            <pre>{JSON.stringify(conflict.server.payload, null, 2)}</pre>
-            <button
-              onClick={() =>
-                void client
-                  .cancelMutation(conflict.entry.requestId)
-                  .then(() => {
-                    setConflict(null);
-                    return refresh();
-                  })
-              }
-            >
-              Use server copy
-            </button>
-            <button
-              onClick={() =>
-                void client
-                  .resolveConflict(conflict.entry.requestId, {
-                    action: conflict.entry.action,
-                    baseVersion: conflict.server.version,
-                    base: conflict.server.payload,
-                    changes: conflict.entry.changes,
-                  })
-                  .then(() => {
-                    setConflict(null);
-                    return refresh();
-                  })
-              }
-            >
-              Apply my changes to this copy
-            </button>
-            <button onClick={() => setConflict(null)}>Keep pending</button>
-          </section>
-        </div>
-      )}
+      {conflictDialog}
       {formKind && (
         <CreateDialog
           kind={formKind}
@@ -2041,6 +2100,7 @@ function DeviceView({
   quotaBytes,
   queue,
   entries,
+  captures,
   recordCount,
   fileCount,
   fileBytes,
@@ -2050,6 +2110,7 @@ function DeviceView({
   onResume,
   onClear,
   onRetry,
+  onRetryCapture,
   onCancel,
   onResolve,
 }: {
@@ -2058,6 +2119,7 @@ function DeviceView({
   quotaBytes: number | null;
   queue: QueueRow[];
   entries: OfflineOutboxEntry[];
+  captures: CaptureOutboxRecord[];
   recordCount: number;
   fileCount: number;
   fileBytes: number;
@@ -2067,6 +2129,7 @@ function DeviceView({
   onResume: () => void;
   onClear: () => void;
   onRetry: (entry: OfflineOutboxEntry) => void;
+  onRetryCapture?: (capture: CaptureOutboxRecord) => void;
   onCancel: (requestId: string) => void;
   onResolve: (entry: OfflineOutboxEntry) => void;
 }) {
@@ -2141,10 +2204,22 @@ function DeviceView({
       </section>
       <section className={styles.queue}>
         <h2>Queued and conflicted work ({queue.length})</h2>
+        {queue.some((entry) =>
+          entry.error?.toLowerCase().includes("restore"),
+        ) && (
+          <p className={styles.subtle} role="status">
+            Some queued work is paused after a workspace restore. Review it and
+            retry it here after confirming the restored workspace is current.
+          </p>
+        )}
         {queue.map((entry) => {
           const mutation = entries.find(
             (candidate) => candidate.requestId === entry.id,
           );
+          const capture =
+            entry.source === "capture"
+              ? captures.find((candidate) => candidate.requestId === entry.id)
+              : undefined;
           return (
             <div
               className={styles.queueRow}
@@ -2169,6 +2244,11 @@ function DeviceView({
                     Cancel
                   </button>
                 </>
+              )}
+              {capture && onRetryCapture && (
+                <button type="button" onClick={() => onRetryCapture(capture)}>
+                  Retry
+                </button>
               )}
               {entry.status === "conflict" && mutation && (
                 <button type="button" onClick={() => onResolve(mutation)}>

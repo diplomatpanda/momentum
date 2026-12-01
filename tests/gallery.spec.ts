@@ -111,14 +111,6 @@ test.describe("M0-03 fixture gallery", () => {
     await expect(
       page.getByRole("link", { name: /back to hideout/i }),
     ).toHaveCount(0);
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Search", exact: true })
-      .first()
-      .click();
-    const search = page.getByRole("dialog");
-    await search.locator("#search-input").fill("gallery-only capture");
-    await expect(search.getByText("Nothing matched.")).toBeVisible();
   });
 
   test("walks through offline capture recovery", async ({ page }) => {
@@ -156,19 +148,6 @@ test.describe("M0-03 fixture gallery", () => {
         exact: true,
       }),
     ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Search", exact: true })
-      .first()
-      .click();
-    const search = page.getByRole("dialog", { name: /search/i });
-    await search.locator("#search-input").fill("offline note from camp");
-    await search
-      .getByRole("button", { name: /offline note from camp/i })
-      .click();
-    const record = page.getByRole("dialog");
-    expect(await record.locator(".capture-raw").textContent()).toBe(raw);
-    await expect(record).toContainText(context.trim());
-    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(
       page.getByRole("heading", { name: /offline note from camp/ }),
@@ -352,13 +331,10 @@ test.describe("M0-03 fixture gallery", () => {
         ).toBeVisible();
         await fitViewport(page);
         await expect(
-          page.getByRole("button", { name: "Search", exact: true }).first(),
-        ).toBeVisible();
-        await expect(
           page.getByRole("button", { name: "Capture", exact: true }).first(),
         ).toBeVisible();
       }
-      for (const name of ["Search", "Capture"]) {
+      for (const name of ["Capture"]) {
         await page.getByRole("button", { name, exact: true }).first().click();
         await expect(page.getByRole("dialog")).toBeVisible();
         await fitViewport(page);

@@ -25,6 +25,11 @@ import {
   isLibraryNoteSubtype,
   type LibraryNoteSubtype,
 } from "../../../lib/library-note";
+import { getDb } from "../../../lib/db/client";
+import {
+  restoreGenerationMismatch,
+  restoreRequiredResponse,
+} from "../../../lib/db/restore-boundary";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -58,6 +63,13 @@ export async function POST(request: Request) {
 async function capture(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
+  try {
+    const { sql } = getDb();
+    if (await restoreGenerationMismatch(sql, request))
+      return restoreRequiredResponse();
+  } catch {
+    return libraryUnavailable();
+  }
   if (
     request.headers.get("content-type")?.split(";")[0].trim() !==
     "application/json"

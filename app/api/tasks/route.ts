@@ -3,6 +3,7 @@ import {
   isItemId,
   readBoundedJson,
   rejectCrossOriginWrite,
+  workspaceUnavailable,
   workspaceMutationError,
 } from "../../../lib/db/http";
 import {
@@ -11,6 +12,11 @@ import {
 } from "../../../lib/capture-contract";
 import { parseCivilDate } from "../../../lib/weekly-shortlist";
 import { getWorkspace } from "../../../lib/db/workspace";
+import { getDb } from "../../../lib/db/client";
+import {
+  restoreGenerationMismatch,
+  restoreRequiredResponse,
+} from "../../../lib/db/restore-boundary";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +40,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
+  try {
+    const { sql } = getDb();
+    if (await restoreGenerationMismatch(sql, request))
+      return restoreRequiredResponse();
+  } catch {
+    return workspaceUnavailable();
+  }
   const { payload, tooLarge } = await readBoundedJson(
     request,
     CAPTURE_REQUEST_MAX_BYTES,

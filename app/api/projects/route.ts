@@ -11,6 +11,11 @@ import {
   rejectCrossOriginWrite,
 } from "../../../lib/db/http";
 import { isPriority, isTargetWindow } from "../../../lib/portfolio";
+import { getDb } from "../../../lib/db/client";
+import {
+  restoreGenerationMismatch,
+  restoreRequiredResponse,
+} from "../../../lib/db/restore-boundary";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -30,6 +35,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
+  try {
+    const { sql } = getDb();
+    if (await restoreGenerationMismatch(sql, request))
+      return restoreRequiredResponse();
+  } catch {
+    return workspaceUnavailable();
+  }
   const payload = await readJsonBody(request);
   if (payload instanceof Response) return payload;
   if (

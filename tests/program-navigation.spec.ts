@@ -1,7 +1,5 @@
 import { test, expect } from "@playwright/test";
-test("find a destination by alias and retain one pinned destination", async ({
-  page,
-}) => {
+test("retain one pinned destination", async ({ page }) => {
   await page.goto("/");
   const more = page
     .getByRole("button", { name: "More", exact: true })
@@ -10,7 +8,6 @@ test("find a destination by alias and retain one pinned destination", async ({
   const menu = page
     .getByRole("group", { name: "More destinations" })
     .filter({ visible: true });
-  await menu.getByRole("searchbox").fill("agents");
   await expect(
     menu.getByRole("link", { name: "Crew", exact: true }),
   ).toBeVisible();
@@ -18,10 +15,7 @@ test("find a destination by alias and retain one pinned destination", async ({
   await page.keyboard.press("Escape");
   await more.click();
   await expect(menu.getByRole("heading").first()).toHaveText("Pinned");
-  await menu.getByRole("searchbox").fill("offline");
-  await expect(
-    menu.getByRole("link", { name: "Sync & storage" }),
-  ).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Settings" })).toBeVisible();
 });
 test("change the fixture surface state and reset its starting focus", async ({
   page,

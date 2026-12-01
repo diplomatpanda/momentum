@@ -22,6 +22,7 @@ import {
 import {
   discardRejectedWorkspaceCapture,
   listWorkspaceCaptureOutbox,
+  retryWorkspaceCaptureFromOutbox,
   submitWorkspaceCapture,
 } from "./workspace-capture-outbox";
 
@@ -160,6 +161,11 @@ export async function resetQuickCaptureConflict(item: QueuedQuickCapture) {
   if (item.status !== "conflict") return;
   if (libraryType(item.type)) await retryCaptureFromOutbox(item.requestId);
   if (item.type === "task") await retryTaskFromOutbox(item.requestId);
+  if (workspaceType(item.type))
+    await retryWorkspaceCaptureFromOutbox(
+      item.requestId,
+      item.recoverableProject ? "linked" : "legacy",
+    );
 }
 
 export async function saveQuickCapture(

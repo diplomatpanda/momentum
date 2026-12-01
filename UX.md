@@ -4,14 +4,14 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Search, and Crew, with Workshop and Sync & storage available on phones and desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Crew, and Settings, with Workshop and Sync available inside Settings on phones and desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
-`Ctrl/Cmd+K` opens universal search, and `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
+`Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
 ## App-wide design rules
 
 Quick Capture saves Scratch items. Show text or a URL and optional context.
-Keep Save and Cancel reachable while typing. Cancel, Escape, and Back preserve
+Keep Cancel and Save reachable in that order while typing. Cancel, Escape, and Back preserve
 the unfinished draft.
 
 Repeatable creation dialogs offer an unchecked **Create multiple** control.
@@ -49,7 +49,7 @@ field. Closing the dialog ends the batch.
 ## Scratch
 
 - List active Scratch captures newest first with their titles and optional context. Titles open the existing Library records.
-- Show Task, Note, Review, and Delete in one row on every item. A successful conversion removes the Scratch entry and offers a link to its destination. Failures leave the entry available.
+- Show Task, Note, Review, and Archive in one row on every item. A task conversion archives the capture, copies its text and context to a new task, and offers a link and Undo. Note and Review conversions offer their own destination links. Failures leave the Scratch entry available.
 - **Delete** moves the capture to Archived and offers a link to restore it from its Library record.
 
 ## Crew

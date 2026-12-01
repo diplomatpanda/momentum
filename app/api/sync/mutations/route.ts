@@ -5,6 +5,7 @@ import {
 } from "../../../../lib/db/http";
 import {
   OfflineEpochChanged,
+  OfflineRestoreGenerationChanged,
   applyOfflineCommand,
   readOfflineCommand,
 } from "../../../../lib/db/offline-mutations";
@@ -42,6 +43,16 @@ export async function POST(request: Request) {
             {
               error:
                 "The workspace has been restored. Download its current state before syncing.",
+              bootstrapRequired: true,
+            },
+            { status: 409, headers: { "Cache-Control": "no-store" } },
+          );
+        if (error instanceof OfflineRestoreGenerationChanged)
+          return Response.json(
+            {
+              error:
+                "The workspace has been restored. Review queued changes before retrying them.",
+              restoreRequired: true,
               bootstrapRequired: true,
             },
             { status: 409, headers: { "Cache-Control": "no-store" } },

@@ -7,7 +7,7 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences', '0038_generated_collection_persistence', '0039_people_followups_privacy', '0040_import_operation_proofs', '0041_reviewed_vault_import', '0042_movement_review', '0043_movement_review_assistant', '0044_project_resume_intent', '0045_task_prerequisites', '0046_quest_groups', '0047_weekly_work_items', '0048_project_hierarchy', '0049_library_note_subtypes', '0050_weekly_note_reviews', '0051_hq_migration', '0052_hq_graph', '0053_weekly_movement_review_bridge', '0054_task_archive', '0055_weekly_rollover', '0056_companion_default_harness', '0057_agent_prompts', '0058_note_relation_resolutions', '0059_workflow_prompt_catalog', '0060_native_source_provenance', '0061_scratch_conversion_undo', '0062_product_workflows', '0063_workflow_prompt_extensions', '0064_m17_live_scope_compatibility', '0065_offline_sync', '0066_image_storage_representations', '0067_attachment_upload_sessions', '0068_offline_operation_receipts', '0069_attachment_upload_wire_identity', '0070_m17_scope_restore_qualification')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences', '0038_generated_collection_persistence', '0039_people_followups_privacy', '0040_import_operation_proofs', '0041_reviewed_vault_import', '0042_movement_review', '0043_movement_review_assistant', '0044_project_resume_intent', '0045_task_prerequisites', '0046_quest_groups', '0047_weekly_work_items', '0048_project_hierarchy', '0049_library_note_subtypes', '0050_weekly_note_reviews', '0051_hq_migration', '0052_hq_graph', '0053_weekly_movement_review_bridge', '0054_task_archive', '0055_weekly_rollover', '0056_companion_default_harness', '0057_agent_prompts', '0058_note_relation_resolutions', '0059_workflow_prompt_catalog', '0060_native_source_provenance', '0061_scratch_conversion_undo', '0062_product_workflows', '0063_workflow_prompt_extensions', '0064_m17_live_scope_compatibility', '0065_offline_sync', '0066_image_storage_representations', '0067_attachment_upload_sessions', '0068_offline_operation_receipts', '0069_attachment_upload_wire_identity', '0070_m17_scope_restore_qualification', '0071_offline_restore_generation', '0072_scratch_task_receipt_provenance')`,
     );
     await db.execute(
       sql`SELECT workflow_kind, payload, version FROM product_workflows LIMIT 0`,
@@ -18,7 +18,7 @@ export async function GET() {
     await db.execute(
       sql`SELECT verified, restored_at FROM verified_backup_receipts LIMIT 0`,
     );
-    if (migration.length !== 64)
+    if (migration.length !== 66)
       throw new Error("Required migrations are not applied");
     await db.execute(sql`
       SELECT owner_key, prompt_key, companion_id, body, version, updated_at FROM agent_prompts LIMIT 0
@@ -30,7 +30,10 @@ export async function GET() {
       sql`SELECT content_item_id, source_checksum FROM native_source_provenance LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT source_item_id, source_version FROM scratch_conversions LIMIT 0`,
+      sql`SELECT epoch, restore_generation FROM offline_sync_state LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT source_item_id, source_version, task_created FROM scratch_conversions LIMIT 0`,
     );
     await db.execute(sql`
       SELECT relation_id, resolved_version, prior_target_status, prior_anchor_status,
@@ -153,6 +156,9 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, owner_key, quest_id, sequence, event_type, payload, request_id FROM quest_events LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT epoch, restore_generation FROM offline_sync_state LIMIT 0`,
     );
     await db.execute(
       sql`SELECT source_item_id, archived_at FROM quests LIMIT 0`,
