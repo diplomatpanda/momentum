@@ -2045,22 +2045,13 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
 .more-panel {
   width: min(285px, calc(100vw - 24px));
 }
-.more-panel h3 {
-  font-size: 0.8rem;
-  margin: 0.6rem 0.6rem 0.15rem;
-  color: var(--muted);
-}
 .more-panel input {
   min-height: 44px;
   min-width: 0;
   width: 100%;
 }
 .more-destination {
-  display: grid;
-  grid-template-columns: 1fr 44px;
-}
-.more-destination button[aria-pressed] {
-  justify-content: center;
+  width: 100%;
 }
 
 .note-evidence-comparison {

@@ -12,7 +12,7 @@ async function expectNoOverflow(page: Page) {
 }
 
 test.describe("M2-04 live Hideout", () => {
-  test("starts with actionable work and opens Workshop from More with keyboard focus", async ({
+  test("starts with actionable work and keeps More flat without Workshop", async ({
     page,
   }) => {
     await page.goto("/");
@@ -42,16 +42,13 @@ test.describe("M2-04 live Hideout", () => {
     await expect(
       destinations.getByRole("link", { name: /Review queue/ }),
     ).toHaveAttribute("href", "/movement/review");
-    await destinations
-      .getByRole("button", { name: "Workshop", exact: true })
-      .press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Workshop" });
-    await expect(dialog).toBeVisible();
+    await expect(destinations.getByRole("link")).toHaveCount(3);
+    await expect(destinations.locator("h3")).toHaveCount(0);
+    await expect(destinations.getByRole("button")).toHaveCount(0);
     await expect(
-      dialog.getByText("Provider: Disconnected", { exact: true }).first(),
-    ).toBeVisible();
+      destinations.getByRole("link", { name: "Workshop", exact: true }),
+    ).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
     await expect(more).toBeFocused();
   });
 

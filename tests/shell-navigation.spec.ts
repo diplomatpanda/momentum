@@ -8,7 +8,6 @@ test.describe("workspace shell navigation", () => {
       ["/collections", "Collections"],
       ["/library/memories", "Library / Memories"],
       ["/library/vault", "Library"],
-      ["/runs", "Runs"],
     ] as const;
 
     for (const [path, breadcrumb] of routes) {

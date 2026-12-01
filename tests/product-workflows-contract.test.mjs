@@ -19,16 +19,19 @@ test("0062 creates durable workflow, activity, and verified receipt stores", asy
   assert.match(migration, /verified = FALSE OR/);
 });
 
-test("remaining reviewed workflows have a page and API contract", async () => {
+test("retired workflow pages stay absent while their stored workflow APIs remain", async () => {
   const paths = ["weekly-closeout", "work-session", "activity", "handoff"];
   const component = await text("components/product-workflow.tsx");
-  const activity = await text("components/activity-ledger.tsx");
   for (const path of paths) {
-    const page = await text(`app/${path}/page.tsx`);
-    assert.match(page, /export default/);
-    if (path === "activity") assert.match(activity, /Activity ledger/);
-    else assert.match(component, new RegExp(path));
+    await assert.rejects(readFile(new URL(`app/${path}/page.tsx`, root)), {
+      code: "ENOENT",
+    });
+    if (path !== "activity") assert.match(component, new RegExp(path));
   }
+  await assert.rejects(
+    readFile(new URL("components/activity-ledger.tsx", root)),
+    { code: "ENOENT" },
+  );
   const route = await text("app/api/product-workflows/[kind]/route.ts");
   assert.match(route, /rejectCrossOriginWrite/);
   assert.match(

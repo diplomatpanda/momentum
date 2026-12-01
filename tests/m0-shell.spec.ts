@@ -22,7 +22,6 @@ const workspaceRoutes = [
   "/movement",
   "/movement/review",
   "/crew",
-  "/runs",
   "/offline",
   "/share",
 ];
@@ -51,9 +50,7 @@ async function openMore(page: Page) {
   return page.locator(".more-panel:visible");
 }
 
-test("primary navigation, More destinations and disconnected Workshop", async ({
-  page,
-}) => {
+test("primary navigation and flat More destinations", async ({ page }) => {
   await page.goto("/");
   await expect(
     page.getByRole("region", { name: "Camp navigation" }),
@@ -70,17 +67,23 @@ test("primary navigation, More destinations and disconnected Workshop", async ({
   await expect(
     panel.getByRole("link", { name: /Review queue/ }),
   ).toHaveAttribute("href", "/movement/review");
-  await panel.getByRole("button", { name: "Workshop", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /Scout/ }).click();
-  await expect(
-    dialog.getByRole("checkbox", { name: "Request Field Glass" }),
-  ).toBeVisible();
-  await expect(dialog.getByText("Web research", { exact: true })).toBeVisible();
-  await expect(
-    dialog.getByText("Provider: Disconnected", { exact: true }).first(),
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(panel.getByRole("link")).toHaveCount(3);
+  await expect(panel.locator("h3")).toHaveCount(0);
+  await expect(panel.getByRole("button")).toHaveCount(0);
+});
+
+test("Hideout camp shortcuts do not include Workshop", async ({ page }) => {
+  await page.goto("/fixtures/full");
+  const shortcuts = page.getByRole("region", { name: "Camp navigation" });
+  await expect(shortcuts).toBeVisible();
+  await expect(shortcuts.locator(".camp-button strong")).toHaveText([
+    "Quests",
+    "Crew",
+    "Library",
+  ]);
+  await expect(shortcuts.getByRole("button", { name: /Workshop/ })).toHaveCount(
+    0,
+  );
 });
 
 test("sample board and Library tabs", async ({ page }) => {
@@ -149,24 +152,14 @@ for (const width of widths) {
           })
           .toBe(true);
       }
-      for (const control of [
-        /^Capture$/,
-        ...(route === "/" && width >= 1100 ? [/^Workshop/] : []),
-      ]) {
-        if (control.test("Workshop")) {
-          const panel = await openMore(page);
-          await panel.getByRole("button", { name: control }).click();
-        } else {
-          await page
-            .locator("button:visible")
-            .filter({ hasText: /^(Capture|Quick capture)$/ })
-            .first()
-            .click();
-        }
-        await expect(page.getByRole("dialog")).toBeVisible();
-        await expectFits(page);
-        await page.keyboard.press("Escape");
-      }
+      await page
+        .locator("button:visible")
+        .filter({ hasText: /^(Capture|Quick capture)$/ })
+        .first()
+        .click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expectFits(page);
+      await page.keyboard.press("Escape");
     }
   });
 }

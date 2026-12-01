@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { createBrowserRequestId } from "../lib/browser-request-id";
 import type {
@@ -510,12 +509,6 @@ export function OfflinePlanning({ records, mutate }: Props) {
           mutate={mutate}
         />
       )}
-      <p className={styles.meta}>
-        Connected workflow pages remain available when online:{" "}
-        <Link href="/weekly-closeout">closeout</Link>,{" "}
-        <Link href="/work-session">work session</Link>, and{" "}
-        <Link href="/handoff">handoff</Link>.
-      </p>
     </section>
   );
 }

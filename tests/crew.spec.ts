@@ -26,7 +26,7 @@ test("live Crew shows truthful profiles and direct details", async ({
   ).toBeVisible();
 });
 
-test("companion profile opens its resolved history without another companion", async ({
+test("companion profile keeps its own run history without an all-runs link", async ({
   baseURL,
   page,
 }, testInfo) => {
@@ -72,28 +72,12 @@ test("companion profile opens its resolved history without another companion", a
     `;
 
     await page.goto(`/crew/${scout!.id}`);
-    const viewAll = page.getByRole("link", { name: /View all/ });
-    await expect(viewAll).toHaveAttribute(
-      "href",
-      `/runs?lane=history&agentId=${scout!.id}`,
-    );
-    await viewAll.click();
-    await expect(page).toHaveURL(
-      new RegExp(`/runs\\?lane=history&agentId=${scout!.id}$`),
-    );
+    const history = page.getByRole("list", { name: "Run history" });
     await expect(
-      page.getByRole("listitem").filter({ hasText: scoutGoal }),
-    ).toHaveCount(1);
-    await expect(
-      page.getByRole("listitem").filter({ hasText: patchGoal }),
-    ).toHaveCount(0);
-
-    await page.goto("/runs");
-    await expect(
-      page.getByRole("link", { name: "Needs review" }),
-    ).toHaveAttribute("aria-current", "page");
-    await expect(page.getByText(scoutGoal, { exact: true })).toHaveCount(0);
-    await expect(page.getByText(patchGoal, { exact: true })).toHaveCount(0);
+      history.getByRole("link", { name: new RegExp(scoutGoal) }),
+    ).toHaveAttribute("href", `/runs/${scoutRunId}`);
+    await expect(history.getByText(patchGoal)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /View all/ })).toHaveCount(0);
   } finally {
     await sql`DELETE FROM agent_runs WHERE id IN (${scoutRunId},${patchRunId})`;
     await sql`DELETE FROM quests WHERE id IN (${scoutQuestId},${patchQuestId})`;

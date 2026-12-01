@@ -573,7 +573,6 @@ const utilitySections = new Map([
   ["/crew", "Crew"],
   ["/prompts", "Crew / Prompts"],
   ["/share", "Capture"],
-  ["/runs", "Runs"],
   ["/movement", "Movement"],
   ["/movement/review", "Movement / Review"],
   ["/collections", "Collections"],
@@ -601,7 +600,7 @@ function LibraryBreadcrumb() {
 
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { openCapture, openWorkshop } = useCamp();
+  const { openCapture } = useCamp();
   const [moreOpen, setMoreOpen] = useState(false);
   const [navigationCounts, setNavigationCounts] = useState<NavigationCounts>(
     {},
@@ -617,9 +616,8 @@ export function AppChrome({ children }: { children: ReactNode }) {
     pathname.startsWith("/crew/") ||
     pathname === "/prompts";
   const reviewActive = pathname === "/movement/review";
-  const runsActive = pathname === "/runs" || pathname.startsWith("/runs/");
   const settingsActive = pathname === "/settings";
-  const moreActive = crewActive || reviewActive || runsActive || settingsActive;
+  const moreActive = crewActive || reviewActive || settingsActive;
   const section = navItems.find(({ href }) =>
     href === "/"
       ? pathname === "/"
@@ -716,11 +714,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
               id="more-desktop-destinations"
               crewActive={crewActive}
               reviewActive={reviewActive}
-              runsActive={runsActive}
               counts={navigationCounts}
               open={moreOpen}
               onClose={closeMore}
-              onWorkshop={openWorkshop}
             />
           </div>
           <button
@@ -796,11 +792,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
             id="more-mobile-destinations"
             crewActive={crewActive}
             reviewActive={reviewActive}
-            runsActive={runsActive}
             counts={navigationCounts}
             open={moreOpen}
             onClose={closeMore}
-            onWorkshop={openWorkshop}
           />
         </div>
       </nav>
@@ -808,7 +802,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
   );
 }
 
-type NavigationCounts = { pendingReview?: number; runsAwaitingReview?: number };
+type NavigationCounts = { pendingReview?: number };
 
 function NavigationCount({ count, label }: { count?: number; label: string }) {
   if (!count) return null;
@@ -828,20 +822,16 @@ function MoreMenu({
   id,
   crewActive,
   reviewActive,
-  runsActive,
   counts,
   open,
   onClose,
-  onWorkshop,
 }: {
   id: string;
   crewActive: boolean;
   reviewActive: boolean;
-  runsActive: boolean;
   counts: NavigationCounts;
   open: boolean;
   onClose: () => void;
-  onWorkshop: () => void;
 }) {
   return open ? (
     <Destinations
@@ -849,52 +839,23 @@ function MoreMenu({
       counts={counts}
       crewActive={crewActive}
       reviewActive={reviewActive}
-      runsActive={runsActive}
       onClose={onClose}
-      onWorkshop={onWorkshop}
     />
   ) : null;
 }
 
 const destinations = [
-  ["Crew and review", "Crew", "/crew", "agents companions"],
-  ["Crew and review", "Workshop", "workshop", "permissions capabilities"],
-  ["Crew and review", "Runs", "/runs", "agent drafts history"],
-  ["Crew and review", "Review queue", "/movement/review", "imported records"],
-  ["Plan and focus", "Weekly closeout", "/weekly-closeout", "carry over"],
-  ["Plan and focus", "Work session", "/work-session", "focus timer"],
-  ["Review and share", "Activity", "/activity", "ledger history"],
-  ["Review and share", "Project handoff", "/handoff", "packet"],
-  ["Workspace", "Settings", "/settings", "backups sync preferences"],
+  ["Crew", "/crew"],
+  ["Review queue", "/movement/review"],
+  ["Settings", "/settings"],
 ] as const;
 function Destinations({
   id,
   counts,
   crewActive,
   reviewActive,
-  runsActive,
   onClose,
-  onWorkshop,
 }: Omit<Parameters<typeof MoreMenu>[0], "open">) {
-  const [pinned, setPinned] = useState(() => {
-    try {
-      return window.localStorage.getItem("momentum.more.pinned") || "";
-    } catch {
-      return "";
-    }
-  });
-  function pin(value: string) {
-    setPinned(value);
-    try {
-      if (value) window.localStorage.setItem("momentum.more.pinned", value);
-      else window.localStorage.removeItem("momentum.more.pinned");
-    } catch {}
-  }
-  const groups = [
-    ...new Set(
-      destinations.map((entry) => (entry[2] === pinned ? "Pinned" : entry[0])),
-    ),
-  ].sort((a, b) => Number(b === "Pinned") - Number(a === "Pinned"));
   return (
     <div
       id={id}
@@ -902,65 +863,30 @@ function Destinations({
       role="group"
       aria-label="More destinations"
     >
-      {groups.map((group) => (
-        <section aria-label={group} key={group}>
-          <h3>{group}</h3>
-          {destinations
-            .filter(
-              (entry) => (entry[2] === pinned ? "Pinned" : entry[0]) === group,
-            )
-            .map(([, label, href]) => {
-              const count =
-                href === "/runs" ? (
-                  <NavigationCount
-                    count={counts.runsAwaitingReview}
-                    label="agent drafts to review"
-                  />
-                ) : href === "/movement/review" ? (
-                  <NavigationCount
-                    count={counts.pendingReview}
-                    label="imported records to review"
-                  />
-                ) : null;
-              const active =
-                (href === "/crew" && crewActive) ||
-                (href === "/runs" && runsActive) ||
-                (href === "/movement/review" && reviewActive);
-              return (
-                <div className="more-destination" key={href}>
-                  {href === "workshop" ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onWorkshop();
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ) : (
-                    <Link
-                      href={href}
-                      onClick={onClose}
-                      aria-current={active ? "page" : undefined}
-                    >
-                      {label}
-                      {count}
-                    </Link>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={(pinned === href ? "Unpin " : "Pin ") + label}
-                    aria-pressed={pinned === href}
-                    onClick={() => pin(pinned === href ? "" : href)}
-                  >
-                    {pinned === href ? "★" : "☆"}
-                  </button>
-                </div>
-              );
-            })}
-        </section>
-      ))}
+      {destinations.map(([label, href]) => {
+        const count =
+          href === "/movement/review" ? (
+            <NavigationCount
+              count={counts.pendingReview}
+              label="imported records to review"
+            />
+          ) : null;
+        const active =
+          (href === "/crew" && crewActive) ||
+          (href === "/movement/review" && reviewActive);
+        return (
+          <Link
+            className="more-destination"
+            key={href}
+            href={href}
+            onClick={onClose}
+            aria-current={active ? "page" : undefined}
+          >
+            {label}
+            {count}
+          </Link>
+        );
+      })}
     </div>
   );
 }

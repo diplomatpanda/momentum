@@ -15,32 +15,29 @@ const WORKSPACE_STORES = [
   "bootstrap",
 ];
 const SHELL_DOCUMENTS = ["/share", "/offline"];
-// Restrict the private device fallback to owner-facing pages. Presentation,
+// Restrict the private device fallback to owner-facing pages. Retired routes,
 // fixture, health, and API URLs must never redirect into the owner workspace.
 const WORKSPACE_ROUTES = new Set([
-  "activity",
   "capture",
   "collections",
   "crew",
   "getting-started",
-  "handoff",
   "library",
   "movement",
   "prompts",
   "quests",
   "recovery",
-  "runs",
   "scratch",
   "tasks",
-  "weekly-closeout",
-  "work-session",
 ]);
 
 function hasOfflineDocument(pathname) {
+  const route = pathname.split("/")[1];
   return (
     pathname === "/" ||
     SHELL_DOCUMENTS.includes(pathname) ||
-    WORKSPACE_ROUTES.has(pathname.split("/")[1])
+    WORKSPACE_ROUTES.has(route) ||
+    (route === "runs" && pathname !== "/runs") // Keep run details available offline.
   );
 }
 

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-test("retain one pinned destination", async ({ page }) => {
+test("More has no destination pins or section headings", async ({ page }) => {
   await page.goto("/");
   const more = page
     .getByRole("button", { name: "More", exact: true })
@@ -11,10 +11,9 @@ test("retain one pinned destination", async ({ page }) => {
   await expect(
     menu.getByRole("link", { name: "Crew", exact: true }),
   ).toBeVisible();
-  await menu.getByRole("button", { name: "Pin Crew", exact: true }).click();
-  await page.keyboard.press("Escape");
-  await more.click();
-  await expect(menu.getByRole("heading").first()).toHaveText("Pinned");
+  await expect(menu.locator("h3")).toHaveCount(0);
+  await expect(menu.getByRole("button")).toHaveCount(0);
+  await expect(menu.getByRole("link")).toHaveCount(3);
   await expect(menu.getByRole("link", { name: "Settings" })).toBeVisible();
 });
 test("change the fixture surface state and reset its starting focus", async ({

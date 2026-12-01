@@ -11,10 +11,8 @@ const destinations = [
 
 export function CampNavigation({
   onNavigate,
-  onOpenWorkshop,
 }: {
   onNavigate?: (destination: (typeof destinations)[number][0]) => void;
-  onOpenWorkshop?: () => void;
 }) {
   const router = useRouter();
   return (
@@ -38,16 +36,6 @@ export function CampNavigation({
           </span>
         </button>
       ))}
-      <button className="camp-button" type="button" onClick={onOpenWorkshop}>
-        <CampIcon name="workshop" />
-        <span>
-          <strong>Workshop</strong>
-          <small>Tools & permissions</small>
-        </span>
-        <span className="chevron" aria-hidden="true">
-          ›
-        </span>
-      </button>
     </section>
   );
 }

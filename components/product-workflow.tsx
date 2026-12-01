@@ -534,9 +534,6 @@ function Closeout({
         </div>
         <div className="workflow-actions">
           <SaveButton label="Save closeout" />
-          <Link className="secondary-button" href="/work-session">
-            Start a focused session
-          </Link>
         </div>
       </Card>
       <Card

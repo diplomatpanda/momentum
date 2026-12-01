@@ -13,15 +13,6 @@ async function checkAccessibility(page: Page) {
   ).toEqual([]);
 }
 
-async function openMore(page: Page) {
-  const more = page
-    .locator("button[aria-expanded]:visible")
-    .filter({ hasText: "More" });
-  await expect(more).toHaveCount(1);
-  await more.click();
-  return page.locator(".more-panel:visible");
-}
-
 test("pages and open dialogs pass automated accessibility checks", async ({
   page,
 }) => {
@@ -29,14 +20,9 @@ test("pages and open dialogs pass automated accessibility checks", async ({
     await page.goto(route);
     await checkAccessibility(page);
   }
-  const controls = [/^Capture$/, /^Workshop/];
+  const controls = [/^Capture$/];
   for (const control of controls) {
-    if (control.test("Workshop")) {
-      const panel = await openMore(page);
-      await panel.getByRole("button", { name: control }).click();
-    } else {
-      await page.getByRole("button", { name: control }).first().click();
-    }
+    await page.getByRole("button", { name: control }).first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await checkAccessibility(page);
     await page.keyboard.press("Escape");

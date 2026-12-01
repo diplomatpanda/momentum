@@ -20,9 +20,11 @@ test.describe("production More navigation", () => {
     await expect(backups).toHaveAttribute("aria-expanded", "true");
   });
 
-  test("opens Review, Settings, and Workshop from More", async ({ page }) => {
+  test("shows the flat Review, Crew, and Settings destination list", async ({
+    page,
+  }) => {
     await page.route("**/api/navigation-counts", (route) =>
-      route.fulfill({ json: { pendingReview: 4, runsAwaitingReview: 2 } }),
+      route.fulfill({ json: { pendingReview: 4 } }),
     );
     await page.goto("/");
     const more = await visibleMoreButton(page);
@@ -31,31 +33,30 @@ test.describe("production More navigation", () => {
 
     const panel = page.locator(".more-panel:visible");
     await expect(panel).toBeVisible();
+    await expect(panel.locator("h3")).toHaveCount(0);
+    await expect(panel.getByRole("button")).toHaveCount(0);
     for (const path of [
       "/scratch",
       "/review-digest",
       "/outcomes",
       "/source-impact",
+      "/runs",
+      "/activity",
+      "/handoff",
+      "/work-session",
+      "/weekly-closeout",
     ])
       await expect(panel.locator(`a[href="${path}"]`)).toHaveCount(0);
     const review = panel.getByRole("link", { name: /Review queue/ });
     await expect(review).toHaveAttribute("href", "/movement/review");
     await expect(review).toContainText("4");
-    const runs = panel.getByRole("link", { name: /Runs/ });
-    await expect(runs).toHaveAttribute("href", "/runs");
-    await expect(runs).toContainText("2");
     await expect(
       panel.getByRole("link", { name: "Settings", exact: true }),
     ).toBeVisible();
-    const workshop = panel.getByRole("button", {
-      name: "Workshop",
-      exact: true,
-    });
-    await expect(workshop).toBeVisible();
-
-    await workshop.click();
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await page.keyboard.press("Escape");
+    await expect(panel.getByRole("link")).toHaveCount(3);
+    await expect(
+      panel.getByRole("button", { name: "Workshop", exact: true }),
+    ).toHaveCount(0);
   });
 
   test("supports keyboard open, close, and focus on More", async ({ page }) => {
@@ -106,7 +107,7 @@ test.describe("production More navigation", () => {
     ).toHaveAttribute("aria-current", "page");
   });
 
-  test("keeps full More destinations reachable in mobile navigation", async ({
+  test("keeps the flat More destinations reachable on mobile", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 393, height: 844 });
@@ -123,9 +124,9 @@ test.describe("production More navigation", () => {
     await expect(
       panel.getByRole("link", { name: /^(Tasks|Quests|Projects)$/ }),
     ).toHaveCount(0);
-    await expect(
-      panel.getByRole("button", { name: "Workshop", exact: true }),
-    ).toBeVisible();
+    await expect(panel.locator("h3")).toHaveCount(0);
+    await expect(panel.getByRole("button")).toHaveCount(0);
+    await expect(panel.getByRole("link")).toHaveCount(3);
     const tasks = page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Tasks", exact: true });

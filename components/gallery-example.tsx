@@ -258,7 +258,6 @@ function ExamplePreview({
               onCreateProject();
               showRecord("project", defaultFixtureData.projects[0].id);
             }}
-            onOpenWorkshop={openWorkshop}
             onCapture={openCapture}
           />
         )}
