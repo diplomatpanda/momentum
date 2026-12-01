@@ -782,7 +782,7 @@ test("keeps capture usable online while a first install cannot prepare offline w
       page.getByRole("dialog", { name: "Quick capture" }),
     ).toBeVisible();
     await page.getByLabel("Text or URL").fill("online despite blocked offline");
-    await page.getByRole("button", { name: /Save to Scratch/i }).click();
+    await page.getByRole("button", { name: /^Save$/ }).click();
     await expect(
       page.getByText("Added to Scratch", { exact: true }).first(),
     ).toBeVisible();

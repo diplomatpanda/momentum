@@ -12,9 +12,9 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Search by title or text. Its action row offers **Task** to create a linked task, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Delete** to move it to Archived with an Undo action. Open **More** to reach Crew and Runs.
+**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Delete** to move it to Archived with an Undo action. Open **More** to reach Crew and Runs.
 
-After converting a Scratch item to a Task, open the task to add it to This Week. Hideout shows how many directly listed tasks are complete.
+After converting a Scratch item to a Task, add it to This Week from Tasks or from its detail page. Hideout shows how many directly listed tasks are complete.
 
 ## Search and tag saved items
 
@@ -79,13 +79,13 @@ The [offline workspace decision](docs/adr/0046-offline-workspace-and-images.md) 
 
 ## Work on tasks, quests, and projects
 
-Open **Tasks** from the main navigation. The list groups projects by area and shows their quests and tasks. Use **Search tasks** to find work and its ancestor path. The bottom action rail has **Expand all** and **Hide empty parents**, which is on by default and remembers your choice in this browser. The rail’s **+** creates an area, project, quest, or task and offers the parent choices for that type. The **+** on a project or quest creates a task within it. On a task row, **+** adds the task to This Week and **×** archives it. Use **Undo** or **Archived tasks** to restore it.
+Open **Tasks** from the main navigation. The list groups projects by area and shows their quests and tasks. Type in **Project filter** to find project names and paths, or choose a project to see its branch. Use **Search tasks** to narrow the results by task. The bottom action rail has **Expand all** and **Hide empty parents**, which is on by default and remembers your choice in this browser. The rail’s **+** creates an area, project, quest, or task and offers the parent choices for that type. Select an area or project title to open it, or use its chevron to expand the branch. Add projects from area rows, subprojects, quests, or tasks from project rows, and tasks from quest rows. On task rows, the calendar adds or removes the task from This Week and **×** archives it. Use **Undo** or **Archived tasks** to restore it.
 
 Use **Create multiple** in Quick Capture and repeatable creation dialogs to enter several records. After each save, choose the link to open the result or enter the next record. The dialog keeps its type and parent while clearing the entry fields.
 
 Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Open **Planning tools** on Tasks for templates and recurrence.
 
-Use **+** next to **Edit week** on Hideout to create a task directly in This Week. Use **Edit week** to add existing work or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
+Use **+** next to **This week** on Hideout to create a task directly in the week. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
 From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 

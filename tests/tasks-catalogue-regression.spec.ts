@@ -77,13 +77,16 @@ test("seeded task origin and checkpoint archive remain usable", async ({
     const taskHref = await page
       .getByRole("link", { name: "Open task" })
       .getAttribute("href");
-    expect(taskHref).toContain("/tasks/" + task.id);
-    expect(taskHref).toContain("?from=search");
-    const expectedReturn = new URLSearchParams({
-      taskQuery: taskTitle,
-      project: project.name,
-    }).toString();
-    expect(taskHref).toContain(encodeURIComponent("/tasks?" + expectedReturn));
+    const destination = new URL(taskHref!, page.url());
+    expect(destination.pathname).toBe("/tasks/" + task.id);
+    expect(destination.searchParams.get("from")).toBe("search");
+    const returnUrl = new URL(
+      destination.searchParams.get("return")!,
+      page.url(),
+    );
+    expect(returnUrl.pathname).toBe("/tasks");
+    expect(returnUrl.searchParams.get("taskQuery")).toBe(taskTitle);
+    expect(returnUrl.searchParams.get("project")).toBe(project.id);
 
     const checkpointHistory = await request.get(
       "/api/projects/" + project.id + "?checkpointHistory=1",

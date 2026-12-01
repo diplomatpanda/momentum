@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
 
 async function outboxCount(page: import("@playwright/test").Page) {
   return page.evaluate(

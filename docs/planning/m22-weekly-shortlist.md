@@ -66,9 +66,10 @@ at 393 and 1440 pixels. The operations pin was merged through
 Acceptance of any historical weekly-planning batch remains part of M26's
 source-preservation and reconciliation record.
 
-Hideout also offers a task form beside **Edit week**. The existing task API
-creates the task and appends it to the current week in one transaction. The
-weekly list and an open editor update after a successful save.
+## Current weekly controls
 
-Tasks, quests, and reviews can be added, carried forward, and reordered
-without a weekly count limit.
+Use the **+** beside **This week** on Hideout to create a task and append it
+to the current week in one transaction. Use the calendar on a Tasks row to
+add or remove an existing task. Expanded weekly cards offer individual
+removal. Unfinished work rolls forward automatically, and weekly membership
+has no count limit.

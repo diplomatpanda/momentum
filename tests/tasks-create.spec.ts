@@ -116,10 +116,9 @@ test("creates standalone, project, and quest tasks from the Tasks hierarchy", as
       expect((await replay.json()).task.id).toBe(task.id);
     }
   }
-  const areaToggle = tree.getByRole("button", {
-    name: `${areaName} 2 tasks`,
-    exact: true,
-  });
+  const areaToggle = tree
+    .getByRole("button", { name: `Collapse ${areaName}`, exact: true })
+    .or(tree.getByRole("button", { name: `Expand ${areaName}`, exact: true }));
   await areaToggle.press("Enter");
   await expect(areaToggle).toHaveAttribute("aria-expanded", "false");
   await expect(projectAdd).toBeHidden();
@@ -212,12 +211,12 @@ test("creates each item type from the rail and hides only branches without task 
     `${areaName} / ${projectName} / ${childName}`,
   );
   await expect(
-    tree.getByRole("button", { name: `${questTitle} 0 tasks`, exact: true }),
+    tree.getByRole("button", { name: `Expand ${questTitle}`, exact: true }),
   ).toBeVisible();
   await hide.click();
   await expect(hide).toHaveAttribute("aria-pressed", "true");
   await expect(
-    tree.getByRole("button", { name: `${areaName} 0 tasks`, exact: true }),
+    tree.getByRole("link", { name: areaName, exact: true }),
   ).toHaveCount(0);
 
   const task = await create(
@@ -229,7 +228,7 @@ test("creates each item type from the rail and hides only branches without task 
   const taskRow = tree.getByRole("button", { name: taskTitle, exact: true });
   await expect(taskRow).toBeVisible();
   await expect(
-    tree.getByRole("button", { name: `${areaName} 1 task`, exact: true }),
+    tree.getByRole("link", { name: areaName, exact: true }),
   ).toBeVisible();
   await expect(hide).toHaveAttribute("aria-pressed", "true");
   const search = page.getByRole("searchbox", { name: "Search tasks" });

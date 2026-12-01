@@ -19,11 +19,7 @@ test("Quick Capture keeps recovery actions after success feedback", async ({
   await dialog
     .getByLabel("Text or URL")
     .fill(`Synthetic capture with recovery ${crypto.randomUUID()}`);
-  await dialog
-    .getByRole("button", {
-      name: /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/,
-    })
-    .click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const toast = page.locator(".success-toast");
   const receipt = page.getByRole("link", { name: "Open Scratch" });
   await expect(toast).toBeVisible();
@@ -175,8 +171,8 @@ test("Tasks uses a second bottom rail and keeps planning tools and legacy links"
   await page.goto("/quests#weekly-shortlist");
   await expect(page).toHaveURL(/\/#weekly-shortlist$/);
   await expect(
-    page.getByRole("region", { name: "Weekly list", exact: true }),
-  ).toBeVisible();
+    page.getByRole("region", { name: "This week", exact: true }),
+  ).toHaveAttribute("id", "weekly-shortlist");
 });
 
 test("Hideout leads with actionable weekly work", async ({ baseURL, page }) => {
@@ -190,7 +186,7 @@ test("Hideout leads with actionable weekly work", async ({ baseURL, page }) => {
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Edit week", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Next task" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "At camp" })).toHaveCount(0);
   await expect(
@@ -200,15 +196,10 @@ test("Hideout leads with actionable weekly work", async ({ baseURL, page }) => {
     0,
   );
   await expect(page.getByRole("heading", { name: "Crew" })).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Edit week", exact: true }),
-  ).toBeEnabled();
-  await page.getByRole("button", { name: "Edit week", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Weekly list" })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Edit week", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Save list", exact: true }),
-  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Add task to this week", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "New task for this week" });
+  await expect(dialog.getByLabel("Task title")).toBeFocused();
+  await expect(dialog.getByLabel("Open task after creating")).toHaveCount(0);
 });

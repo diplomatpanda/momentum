@@ -6,7 +6,7 @@ import {
   previousMondayForWeekStart,
 } from "../lib/weekly-shortlist";
 
-const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
 
 async function capture(page: Page) {
   await page.getByRole("button", { name: "Capture", exact: true }).click();

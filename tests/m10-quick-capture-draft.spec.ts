@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
 
 test.describe("quick capture draft recovery", () => {
   test("keeps text and selection across a reload and clears after save", async ({

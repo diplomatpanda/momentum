@@ -43,12 +43,11 @@ test("opens the factual project overview at phone and desktop widths", async ({
     const branch = page.locator(
       `.task-tree-project:has(> .task-tree-row > [data-tree-toggle="${project.id}"])`,
     );
-    const projectToggle = branch.getByRole("button", {
-      name: `${project.name} 0 tasks`,
-      exact: true,
-    });
+    const projectToggle = branch.locator(
+      `:scope > .task-tree-row > [data-tree-toggle="${project.id}"]`,
+    );
     const projectLink = branch.getByRole("link", {
-      name: `Open project ${project.name}`,
+      name: project.name,
       exact: true,
     });
     await expect(projectToggle).toHaveAttribute("aria-expanded", "false");
@@ -186,17 +185,14 @@ test("collapses project areas without hiding the area link", async ({
     await page.goto("/tasks");
     await page.getByRole("button", { name: "Hide empty parents" }).click();
     const areaLink = page.getByRole("link", {
-      name: `Open area ${area.name}`,
+      name: area.name,
       exact: true,
     });
     const projectAction = page.getByRole("button", {
       name: `Add task to ${project.name}`,
       exact: true,
     });
-    const areaToggle = page.getByRole("button", {
-      name: `${area.name} 0 tasks`,
-      exact: true,
-    });
+    const areaToggle = page.locator(`[data-tree-toggle="${area.id}"]`);
     await expect(areaLink).toHaveAttribute("href", `/quests/areas/${area.id}`);
     await expect(projectAction).toBeVisible();
     await expect(areaToggle).toHaveAttribute("aria-expanded", "true");

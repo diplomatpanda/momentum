@@ -36,6 +36,8 @@ export default async function TasksPage({ searchParams }: PageProps) {
         : "";
   const projectFilter =
     typeof params.project === "string" ? params.project : "";
+  const projectQuery =
+    typeof params.projectQuery === "string" ? params.projectQuery : undefined;
   const sourceItemId = Array.isArray(params.sourceItemId)
     ? params.sourceItemId[0]
     : params.sourceItemId;
@@ -68,7 +70,9 @@ export default async function TasksPage({ searchParams }: PageProps) {
         ":" +
         taskQuery +
         ":" +
-        projectFilter
+        projectFilter +
+        ":" +
+        (projectQuery ?? "")
       }
       workspace={workspace}
       groups={groups}
@@ -77,6 +81,7 @@ export default async function TasksPage({ searchParams }: PageProps) {
       initialSourceIssue={sourceIssue}
       initialTaskSearch={taskQuery}
       initialProjectFilter={projectFilter}
+      initialProjectQuery={projectQuery}
     />
   );
 }

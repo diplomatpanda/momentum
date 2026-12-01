@@ -25,7 +25,7 @@ async function currentWeek(request: APIRequestContext) {
   return (await response.json()).week;
 }
 
-test("adds quests and carries quests and reviews after the first 25", async ({
+test("adds weekly quests through the task detail flow", async ({
   page,
   request,
 }) => {
@@ -86,32 +86,14 @@ test("adds quests and carries quests and reviews after the first 25", async ({
       page.getByRole("button", { name: "Added this week", exact: true }),
     ).toBeDisabled();
 
-    await page.goto("/");
-    await page.getByRole("button", { name: "Edit week", exact: true }).click();
-    const editor = page.getByRole("region", {
-      name: "Weekly list",
-      exact: true,
-    });
-    await editor.getByLabel("Add work").selectOption(`quest:${groups[26].id}`);
-    await editor.getByRole("button", { name: "Add", exact: true }).click();
-    await editor
-      .getByRole("button", { name: "Carry forward last week", exact: true })
-      .click();
-    await expect(
-      editor.getByRole("link", { name: groups[27].title, exact: true }),
-    ).toBeVisible();
-    await expect(
-      editor.getByRole("link", { name: noteTitle, exact: true }),
-    ).toBeVisible();
-    await editor
-      .getByRole("button", { name: "Save list", exact: true })
-      .click();
-    const expected = [...groupRefs, review];
-    const fixtureIds = new Set(expected.map(({ id }) => id));
+    const afterDetail = await currentWeek(request);
+    await save(currentWeeklyUrl, await currentWeek(request), [
+      ...refs(afterDetail),
+      groupRefs[26],
+    ]);
+    const expected = [...refs(afterDetail), groupRefs[26]];
     await expect
-      .poll(async () =>
-        refs(await currentWeek(request)).filter(({ id }) => fixtureIds.has(id)),
-      )
+      .poll(async () => refs(await currentWeek(request)))
       .toEqual(expected);
   } finally {
     const latestPrior = (await (await request.get(priorUrl)).json())
@@ -199,14 +181,8 @@ test("creates a task in this week with an idempotent retry", async ({
   const notes = "Notes from the weekly task form.";
   await page.goto("/");
   await expect(page.getByText(/of \d+ tasks? complete/)).toBeVisible();
-  const edit = page.getByRole("button", { name: "Edit week", exact: true });
   const add = page.getByRole("button", { name: "Add task to this week" });
-  const editBounds = (await edit.boundingBox())!;
   const addBounds = (await add.boundingBox())!;
-  expect(addBounds.y + addBounds.height / 2).toBeCloseTo(
-    editBounds.y + editBounds.height / 2,
-  );
-  expect(addBounds.x).toBeGreaterThan(editBounds.x);
   expect(addBounds.width).toBeGreaterThanOrEqual(44);
   expect(addBounds.height).toBeGreaterThanOrEqual(44);
 
@@ -221,9 +197,6 @@ test("creates a task in this week with an idempotent retry", async ({
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(add).toBeFocused();
-  await edit.click();
-  const editor = page.getByRole("region", { name: "Weekly list" });
-  await expect(editor).toBeVisible();
   await add.click();
   await titleField.fill(title);
   await dialog.getByLabel("Notes (optional)").fill(notes);
@@ -264,7 +237,6 @@ test("creates a task in this week with an idempotent retry", async ({
   await expect(
     page.getByRole("button", { name: `Mark ${title} done` }),
   ).toHaveCount(1);
-  await expect(editor.getByText(title, { exact: true })).toBeVisible();
   const createdCard = page.locator(`[data-hideout-task-id="${taskId}"]`);
   await expect(createdCard).toHaveClass(/hideout-card-highlight/);
   await expect(add).toBeFocused();
@@ -305,103 +277,6 @@ test("rejects a weekly task create when the expected week is stale", async ({
   );
 });
 
-test("filters the weekly list and supports drag and keyboard reorder", async ({
-  page,
-  request,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name === "phone",
-    "Native drag-and-drop is not supported by the touch emulation project.",
-  );
-  const firstTitle = `Searchable first ${crypto.randomUUID().slice(0, 8)}`;
-  const secondTitle = `Searchable second ${crypto.randomUUID().slice(0, 8)}`;
-  const created = await Promise.all(
-    [firstTitle, secondTitle].map((title) =>
-      request.post("/api/tasks", {
-        data: { requestId: crypto.randomUUID(), title },
-      }),
-    ),
-  );
-  await Promise.all(
-    created.map(async (response) => {
-      expect(response.status()).toBe(201);
-      await response.json();
-    }),
-  );
-  const initial = await currentWeek(request);
-  const initialRefs: WeeklyItemRef[] = initial.items.map(
-    (item: { kind: WeeklyItemRef["kind"]; id: string }) => ({
-      kind: item.kind,
-      id: item.id,
-    }),
-  );
-  try {
-    await page.goto("/");
-    await page.getByRole("button", { name: "Edit week", exact: true }).click();
-    const editor = page.getByRole("region", {
-      name: "Weekly list",
-      exact: true,
-    });
-    await editor.getByLabel("Search tasks and quests").fill("Searchable first");
-    // Native <option> elements are not exposed as visible in Chromium even
-    // when they are present in the filtered select; presence is the behavior
-    // we need to verify here.
-    await expect(editor.getByRole("option", { name: firstTitle })).toHaveCount(
-      1,
-    );
-    await expect(editor.getByRole("option", { name: secondTitle })).toHaveCount(
-      0,
-    );
-    await editor.getByLabel("Add work").selectOption({ label: firstTitle });
-    await editor.getByRole("button", { name: "Add", exact: true }).click();
-    await editor
-      .getByLabel("Search tasks and quests")
-      .fill("Searchable second");
-    await editor.getByLabel("Add work").selectOption({ label: secondTitle });
-    await editor.getByRole("button", { name: "Add", exact: true }).click();
-    const rows = editor.locator(".weekly-shortlist-item");
-    await expect(rows).toHaveCount(initial.items.length + 2);
-    const firstRow = rows.filter({ hasText: firstTitle });
-    const secondRow = rows.filter({ hasText: secondTitle });
-    await expect(firstRow).toHaveAttribute("draggable", "true");
-    const beforeKeyboard = await rows.allTextContents();
-    const firstIndex = beforeKeyboard.findIndex((text) =>
-      text.includes(firstTitle),
-    );
-    await firstRow.getByRole("button", { name: "Move down" }).press("Enter");
-    const afterKeyboard = await rows.allTextContents();
-    expect(afterKeyboard.findIndex((text) => text.includes(firstTitle))).toBe(
-      firstIndex + 1,
-    );
-    await secondRow.dragTo(firstRow, {
-      sourcePosition: { x: 8, y: 8 },
-      targetPosition: { x: 8, y: 8 },
-    });
-    await expect
-      .poll(async () => {
-        const afterDrag = await rows.allTextContents();
-        return (
-          afterDrag.findIndex((text) => text.includes(secondTitle)) -
-          afterDrag.findIndex((text) => text.includes(firstTitle))
-        );
-      })
-      .toBe(1);
-    await editor
-      .getByRole("button", { name: "Save list", exact: true })
-      .click();
-    await expect(editor.getByText("Weekly list saved.")).toBeVisible();
-  } finally {
-    const latest = await currentWeek(request);
-    await request.put(currentWeeklyUrl, {
-      data: {
-        weekStart: latest.weekStart,
-        expectedVersion: latest.version,
-        items: initialRefs,
-      },
-    });
-  }
-});
-
 test("keeps the weekly task form open for same-week repeating creates", async ({
   page,
 }) => {
@@ -428,78 +303,4 @@ test("keeps the weekly task form open for same-week repeating creates", async ({
     .click();
   await expect(dialog).toHaveCount(0);
   await expect(add).toBeFocused();
-});
-
-test("a stale editor draft requires an explicit choice before saving to a new week", async ({
-  page,
-  request,
-}) => {
-  const taskTitle = `Unsaved rollover draft ${crypto.randomUUID()}`;
-  const response = await request.post("/api/tasks", {
-    data: { requestId: crypto.randomUUID(), title: taskTitle },
-  });
-  const { task } = await response.json();
-  const next = currentWorkspaceWeek();
-  const previous = previousMondayForWeekStart(next);
-  const snapshot = (weekStart: string) => ({
-    week: { ownerKey: "local", version: 3, weekStart, items: [], quests: [] },
-    suggestions: [],
-  });
-  let obsolete = true;
-  let accepted = 0;
-  await page.route(`**${currentWeeklyUrl}`, async (route) => {
-    if (route.request().method() === "PUT") {
-      if (obsolete) {
-        obsolete = false;
-        await route.fulfill({
-          status: 409,
-          json: { ...snapshot(next), error: "A new week has started." },
-        });
-      } else {
-        const data = route.request().postDataJSON();
-        expect(data.weekStart).toBe(next);
-        expect(data.items).toEqual([{ kind: "task", id: task.id }]);
-        accepted++;
-        const saved = [
-          { kind: "task", id: task.id, title: taskTitle, status: "ready" },
-        ];
-        await route.fulfill({
-          json: {
-            ...snapshot(next),
-            week: { ...snapshot(next).week, items: saved, quests: saved },
-          },
-        });
-      }
-      return;
-    }
-    await route.fulfill({ json: snapshot(obsolete ? previous : next) });
-  });
-  await page.route("**/api/hideout/work?week=current", (route) =>
-    route.fulfill({
-      json: {
-        weekStart: previous,
-        weekVersion: 3,
-        taskProgress: { completed: 0, total: 0 },
-        items: [],
-        agents: [],
-      },
-    }),
-  );
-  await page.goto("/");
-  await page.getByRole("button", { name: "Edit week", exact: true }).click();
-  const editor = page.getByRole("region", { name: "Weekly list", exact: true });
-  await editor.getByLabel("Add work").selectOption({ label: taskTitle });
-  await editor.getByRole("button", { name: "Add", exact: true }).click();
-  const save = editor.getByRole("button", { name: "Save list", exact: true });
-  await save.click();
-  await expect(editor.getByRole("alert")).toHaveText(/A new week has started/);
-  await expect(editor.getByRole("link", { name: taskTitle })).toBeVisible();
-  await expect(save).toBeDisabled();
-  expect(accepted).toBe(0);
-  await editor
-    .getByRole("button", { name: "Keep draft for this week" })
-    .click();
-  await save.click();
-  await expect(editor.getByText("Weekly list saved.")).toBeVisible();
-  expect(accepted).toBe(1);
 });

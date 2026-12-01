@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { randomUUID } from "node:crypto";
 
-const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
 
 test.beforeEach(async ({ baseURL }) => {
   test.skip(

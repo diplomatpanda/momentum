@@ -737,8 +737,7 @@ function QuickCaptureDialog({
               className="primary-button"
               disabled={!draft.text.trim() || Boolean(saving)}
             >
-              {saving ? "Saving Scratch…" : "Save to Scratch"}{" "}
-              <span className="capture-shortcut">(Ctrl/Cmd+Enter)</span>
+              {saving ? "Saving…" : "Save"}
             </button>
             <button
               type="button"

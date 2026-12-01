@@ -9,7 +9,7 @@ The following checks exercise connected flows across catalogue sections. Each ro
 
 | Indicators | Behavior exercised | Regression checks |
 | --- | --- | --- |
-| 1e, 2, 55a–b | The initial Hideout request omits editor choices. Opening Edit Week loads the choices, and failed refreshes preserve the previous snapshot. | `program-weekly.spec.ts`, `hideout-work-db.test.mjs` |
+| 1e, 2, 55a–b | Hideout loads the weekly list directly. Failed refreshes preserve the previous snapshot. | `program-weekly.spec.ts`, `hideout-work-db.test.mjs` |
 | 4–13 | Preserving the route back from a task, checkpoint evidence and history, hierarchy filtering, template application and recurrence recovery | `tasks-catalogue-regression.spec.ts`, `task-tree-archive.spec.ts`, `m13-templates.spec.ts`, `m13-recurrence-live.spec.ts` |
 | 14–18, 55e | Scratch paging, conversion and Undo, share retries, navigation aliases, pinned destinations and scoped search | `scratch.spec.ts`, `program-navigation.spec.ts`, `unified-search.spec.ts` |
 | 19–26 | Browse and filter saved items, route Discover suggestions, and inspect or reorder individual media occurrences | `library-browse-pages.spec.ts`, `m19-discover-browser.spec.ts`, `m24-gallery-occurrences.spec.ts` |
@@ -48,7 +48,9 @@ The 1,000-record Library p95 rose from 14.64 ms to 28.22 ms and assignment p95 r
 - **1d** Show when an agent last made progress on its card so a quiet run is distinguishable from a stalled one.
 - **1e** When live refresh fails, retain the cards and show their last successful update time.
 
-## 2. Edit Week
+## 2. Edit Week (retired)
+
+These criteria describe the former bulk editor. Current weekly membership is managed from individual records.
 
 - **2a** Show a change summary before saving, such as “3 added, 1 removed, 2 reordered.”
 - **2b** Allow a selected item to move directly to a numbered position in a long week.
@@ -58,7 +60,7 @@ The 1,000-record Library p95 rose from 14.64 ms to 28.22 ms and assignment p95 r
 
 ## 3. New task for this week
 
-- **3a** Add “Create and open” for a weekly task that needs its prerequisites or attachments filled in immediately.
+- **3a** Stay on Hideout after creating a weekly task and show the saved result.
 - **3b** Offer recently used parents for a run of related weekly tasks.
 - **3c** Flag an exact title match already in this week and link to it before creation.
 - **3d** In Create multiple mode, show the titles added in this session so the user can check their place.
@@ -146,17 +148,17 @@ The 1,000-record Library p95 rose from 14.64 ms to 28.22 ms and assignment p95 r
 
 ## 14. Scratch
 
-- **14a** Give an unmatched search a “Clear search” action and distinct copy from an empty inbox.
+- **14a** Show an empty-inbox message when there are no Scratch items.
 - **14b** Extend Undo to Task, Note and Review conversions when the resulting record is still untouched.
-- **14c** Offer oldest-first triage so early captures remain discoverable.
+- **14c** List captures newest first and offer **Load more** to reach older captures.
 - **14d** Support selecting several items for the same conversion, with a count and per-item result.
 - **14e** Make Archive the visible label for the reversible delete action and keep all four actions on one line.
 
 ## 15. Quick capture
 
-- **15a** Label the primary action “Save to Scratch” so the destination is visible at the point of commitment.
+- **15a** Label the primary action **Save** and identify Scratch as the destination in the form.
 - **15b** Let the main text field use more of the fixed modal height while entering a long capture.
-- **15c** Support Ctrl/Cmd+Enter to save and show the shortcut beside the action on desktop.
+- **15c** Support Ctrl/Cmd+Enter to save.
 - **15d** In Create multiple mode, show the last saved title and a session count above the next blank field.
 - **15e** For a pasted URL already captured, offer “Open existing” and “Save another” without discarding typed context.
 

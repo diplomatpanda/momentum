@@ -4,7 +4,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 const actions = ["Scratch"] as const;
 type Action = (typeof actions)[number];
 
-const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
 
 const endpoints: Record<Action, string> = {
   Scratch: "/api/library",

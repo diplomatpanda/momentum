@@ -31,16 +31,16 @@ field. Closing the dialog ends the batch.
 
 ## Hideout
 
-1. Show the week in saved order. **Edit week** manages the list. The adjacent **+** opens a form for a task title and optional notes. Saving adds the new task to This Week immediately. Unfinished work carries into the next week automatically.
+1. Show the week in saved order. The **+** opens a form for a task title and optional notes. Saving adds the new task to This Week immediately. Unfinished work carries into the next week automatically.
 2. A Task card offers a completion checkmark and an action to delegate to Crew. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.
 3. Agent progress appears below its task and updates in place. Off-week activity has a separate section. Expand a card to see the run, proposal, or draft.
-4. Completed work goes into a collapsed section. An empty week offers the editor. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
+4. Completed work goes into a collapsed section. An empty week offers the same task creation control. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
 
 ## Tasks
 
-- Tasks shows a list of collapsible areas, projects, quests, and task details. Areas start expanded. The bottom action rail holds **+**, **Expand all**, and **Hide empty parents**. The **+** opens one form for areas, projects, quests, and tasks. Projects can belong to an area or parent project, quests to a project, and tasks to a project or quest. Project and quest rows keep their own **+** for direct task creation. Task rows offer **Add to this week** and reversible **Archive**.
+- Tasks shows a list of collapsible areas, projects, quests, and task details. Areas start expanded. The bottom action rail holds **+**, **Expand all**, and **Hide empty parents**. The **+** opens one form for areas, projects, quests, and tasks. Projects can belong to an area or parent project, quests to a project, and tasks to a project or quest. Area and project titles open their detail pages and their chevrons expand the branch. Area rows offer project creation. Project rows offer subproject, quest, and task creation. Quest rows offer task creation. Task rows offer a calendar toggle for This Week and reversible **Archive**.
 
-- Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button. Project areas start expanded and can be collapsed independently. Search reveals matching areas and projects while preserving the list's collapse state.
+- The project filter shows matching project names and paths while typing and narrows the tree at the same time. Select a suggestion to see that branch. Clearing the filter restores the list's collapse state.
 - **Hide empty parents** is on by default and removes any parent branch with no unarchived task descendants. The browser remembers an explicit override. Search reveals matching branches without changing saved expansion. A new empty parent remains reachable from its creation confirmation.
 - Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation uses the companion's effective permissions. Run details record the runner and approved scope.

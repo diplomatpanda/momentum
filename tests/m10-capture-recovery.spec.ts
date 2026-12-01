@@ -3,7 +3,7 @@ import { isLocalTestTarget } from "./local-test-target";
 
 type Page = import("@playwright/test").Page;
 
-const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
 
 async function outboxRecords(page: Page) {
   return page.evaluate(

@@ -333,7 +333,7 @@ test.describe("M10 capture outbox contract", () => {
       await dialog.locator("#capture-input").fill("true offline reload");
       await dialog
         .getByRole("button", {
-          name: /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/,
+          name: /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/,
         })
         .click();
       await expect(page.getByRole("status")).toContainText(
