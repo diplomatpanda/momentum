@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import postgres from "postgres";
 import test from "node:test";
 
 test(
   "0064 upgrades a 0033/0063 database in place and admits the current live scope",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 60_000 },
-  async () => {
+  async (t) => {
     const { createDisposableDatabase } =
       await import("./disposable-database.mjs");
     const database = await createDisposableDatabase("momentum_scope_compat", {
@@ -57,6 +60,55 @@ test(
         before.oid,
         "0064 must preserve the checked function OID",
       );
+      // Simulate a database that already applied the old unqualified 0064
+      // body before the repair migration was introduced.
+      await sql.unsafe(`
+        DO $$
+        DECLARE definition TEXT;
+        BEGIN
+          SELECT pg_get_functiondef(p.oid)
+            INTO definition
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public'
+            AND p.proname = 'm17_movement_scope_valid'
+            AND pg_get_function_identity_arguments(p.oid) = 'value jsonb, expected_kind text';
+          EXECUTE replace(
+            definition,
+            'RETURN public.m17_movement_scope_valid_legacy(',
+            'RETURN m17_movement_scope_valid_legacy('
+          );
+        END;
+        $$;
+      `);
+
+      const laterFiles = (await readdir(migrationsDir))
+        .filter(
+          (file) =>
+            file.endsWith(".sql") &&
+            file > "0064_m17_live_scope_compatibility.sql" &&
+            file <= "0070_m17_scope_restore_qualification.sql",
+        )
+        .sort();
+      for (const file of laterFiles) {
+        await sql.begin(async (tx) => {
+          await tx.unsafe(await readFile(join(migrationsDir, file), "utf8"));
+          await tx`INSERT INTO schema_migrations (id) VALUES (${file.slice(0, -4)})`;
+        });
+      }
+      const [repaired] = await sql`
+        SELECT pg_get_functiondef(p.oid) AS definition
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname = 'm17_movement_scope_valid'
+          AND pg_get_function_identity_arguments(p.oid) = 'value jsonb, expected_kind text'
+      `;
+      assert.match(
+        repaired.definition,
+        /RETURN public\.m17_movement_scope_valid_legacy\(/,
+        "0070 must qualify the legacy predicate call",
+      );
 
       const sourceId = randomUUID();
       const scope = {
@@ -88,17 +140,86 @@ test(
           companionId: null,
         },
       };
+      await sql`SET search_path TO ''`;
       const [valid] = await sql`
-        SELECT m17_movement_scope_valid(${JSON.stringify(scope)}::text::jsonb, 'assistant_guide_live') AS valid
+        SELECT public.m17_movement_scope_valid(${JSON.stringify(scope)}::text::jsonb, 'assistant_guide_live') AS valid
       `;
       assert.equal(valid.valid, true);
       await sql`
-        INSERT INTO assistant_requests
+        INSERT INTO public.assistant_requests
           (id, request_id, kind, question, scope, fingerprint, destination)
         VALUES
           (${randomUUID()}, ${randomUUID()}, 'guide_live', ${scope.goal},
            ${JSON.stringify(scope)}::text::jsonb, ${"b".repeat(64)}, 'opencode')
       `;
+
+      const pgDump = spawnSync("pg_dump", ["--version"], {
+        encoding: "utf8",
+        windowsHide: true,
+      });
+      const pgRestore = spawnSync("pg_restore", ["--version"], {
+        encoding: "utf8",
+        windowsHide: true,
+      });
+      if (pgDump.status !== 0 || pgRestore.status !== 0) {
+        t.diagnostic("pg_dump/pg_restore unavailable; logical restore check skipped");
+        return;
+      }
+      const dumpPath = join(tmpdir(), `momentum-scope-${database.name}.dump`);
+      const restoreName = `${database.name}_restore`;
+      let restored;
+      try {
+        const dump = spawnSync(
+          "pg_dump",
+          [
+            "--format=custom",
+            "--no-owner",
+            "--no-privileges",
+            "--dbname",
+            database.url,
+            "--file",
+            dumpPath,
+          ],
+          { encoding: "utf8", windowsHide: true },
+        );
+        assert.equal(dump.status, 0, dump.stderr || "pg_dump failed");
+        await database.admin.unsafe(`CREATE DATABASE "${restoreName}"`);
+        const restore = spawnSync(
+          "pg_restore",
+          [
+            "--exit-on-error",
+            "--no-owner",
+            "--no-privileges",
+            "--dbname",
+            new URL(`/${restoreName}`, database.url).href,
+            dumpPath,
+          ],
+          { encoding: "utf8", windowsHide: true },
+        );
+        assert.equal(
+          restore.status,
+          0,
+          restore.stderr || "pg_restore failed for latest schema",
+        );
+        restored = postgres(new URL(`/${restoreName}`, database.url).href, {
+          max: 1,
+          prepare: false,
+        });
+        const [record] = await restored`
+          SELECT scope, kind, destination
+          FROM public.assistant_requests
+          WHERE fingerprint = ${"b".repeat(64)}
+        `;
+        assert.deepEqual(JSON.parse(record.scope), scope);
+        assert.equal(record.kind, "guide_live");
+        assert.equal(record.destination, "opencode");
+      } finally {
+        await restored?.end({ timeout: 5 }).catch(() => {});
+        await database.admin
+          .unsafe(`DROP DATABASE IF EXISTS "${restoreName}" WITH (FORCE)`)
+          .catch(() => {});
+        await rm(dumpPath, { force: true });
+      }
     } finally {
       await database.close();
     }

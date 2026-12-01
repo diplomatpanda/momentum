@@ -410,6 +410,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0067_attachment_upload_sessions",
   "0068_offline_operation_receipts",
   "0069_attachment_upload_wire_identity",
+  "0070_m17_scope_restore_qualification",
 ]);
 
 async function sourceRevision(tx) {

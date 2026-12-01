@@ -82,7 +82,7 @@ async function removeOfflineSchema(sql) {
   await sql`DELETE FROM schema_migrations WHERE id IN (
     '0065_offline_sync', '0066_image_storage_representations',
     '0067_attachment_upload_sessions', '0068_offline_operation_receipts',
-    '0069_attachment_upload_wire_identity'
+    '0069_attachment_upload_wire_identity', '0070_m17_scope_restore_qualification'
   )`;
 }
 
