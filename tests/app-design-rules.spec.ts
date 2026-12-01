@@ -199,7 +199,7 @@ test("Hideout leads with actionable weekly work", async ({ baseURL, page }) => {
   await page
     .getByRole("button", { name: "Add task to this week", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "New task for this week" });
+  const dialog = page.getByRole("dialog", { name: "New This Week" });
   await expect(dialog.getByLabel("Task title")).toBeFocused();
   await expect(dialog.getByLabel("Open task after creating")).toHaveCount(0);
 });

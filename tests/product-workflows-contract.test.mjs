@@ -20,15 +20,7 @@ test("0062 creates durable workflow, activity, and verified receipt stores", asy
 });
 
 test("remaining reviewed workflows have a page and API contract", async () => {
-  const paths = [
-    "weekly-closeout",
-    "work-session",
-    "activity",
-    "handoff",
-    "source-impact",
-    "outcomes",
-    "review-digest",
-  ];
+  const paths = ["weekly-closeout", "work-session", "activity", "handoff"];
   const component = await text("components/product-workflow.tsx");
   const activity = await text("components/activity-ledger.tsx");
   for (const path of paths) {

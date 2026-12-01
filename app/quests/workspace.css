@@ -1007,7 +1007,6 @@ a.workspace-tree-title {
    controls reachable at phone widths. */
 .task-tree {
   --task-tree-sticky-top: 35px;
-  --task-tree-sticky-row-height: 48px;
   display: grid;
   gap: 12px;
   margin-top: 8px;
@@ -1127,24 +1126,24 @@ ul.task-tree-list,
 
 .task-tree-branch-row[data-sticky-rank] {
   position: sticky;
-  top: calc(
-    var(--task-tree-sticky-top) +
-      (var(--task-tree-sticky-row-height) * var(--task-tree-sticky-rank))
-  );
+  top: calc(var(--task-tree-sticky-top) + var(--task-tree-sticky-offset));
   z-index: calc(5 - var(--task-tree-sticky-rank));
   background: color-mix(in srgb, var(--task-tree-accent) 10%, var(--surface));
 }
 
 .task-tree-branch-row[data-sticky-rank="0"] {
   --task-tree-sticky-rank: 0;
+  --task-tree-sticky-offset: var(--task-tree-sticky-offset-0, 0px);
 }
 
 .task-tree-branch-row[data-sticky-rank="1"] {
   --task-tree-sticky-rank: 1;
+  --task-tree-sticky-offset: var(--task-tree-sticky-offset-1, 48px);
 }
 
 .task-tree-branch-row[data-sticky-rank="2"] {
   --task-tree-sticky-rank: 2;
+  --task-tree-sticky-offset: var(--task-tree-sticky-offset-2, 96px);
 }
 
 .task-tree-toggle > svg {
@@ -1668,7 +1667,6 @@ html:has(.task-action-rail) {
 @media (max-width: 640px) {
   .task-tree {
     --task-tree-sticky-top: 32px;
-    --task-tree-sticky-row-height: 48px;
   }
 
   .task-tree-list {

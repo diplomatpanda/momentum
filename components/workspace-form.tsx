@@ -168,12 +168,21 @@ function clearPendingWorkspaceIntent(storageKey: string) {
   }
 }
 
+function workspaceFormInput(fields: Iterable<[string, FormDataEntryValue]>) {
+  return JSON.stringify(
+    [...fields].sort(([left], [right]) =>
+      left < right ? -1 : left > right ? 1 : 0,
+    ),
+  );
+}
+
 export function WorkspaceForm({
   title,
   opener,
   onClose,
   onDismiss,
   children,
+  afterActions,
   submitLabel,
   submitDisabled = false,
   repeatable = false,
@@ -189,6 +198,8 @@ export function WorkspaceForm({
   onClose: () => void;
   onDismiss?: () => void;
   children: ReactNode;
+  /** Optional selectors and supplementary fields rendered below the actions. */
+  afterActions?: ReactNode;
   submitLabel: string;
   submitDisabled?: boolean;
   repeatable?: boolean;
@@ -233,7 +244,10 @@ export function WorkspaceForm({
     const pendingIntent = readPendingWorkspaceIntent(storageKey);
     if (!pendingIntent || !formRef.current) return;
     restoredIntent.current = pendingIntent;
-    operation.current = { input: pendingIntent.input, id: pendingIntent.id };
+    operation.current = {
+      input: workspaceFormInput(pendingIntent.fields),
+      id: pendingIntent.id,
+    };
     for (const [name, value] of pendingIntent.fields) {
       const control = formRef.current.elements.namedItem(name);
       if (
@@ -250,6 +264,68 @@ export function WorkspaceForm({
   const close = useCallback(() => {
     if (!saving.current) (onDismiss ?? onClose)();
   }, [onClose, onDismiss]);
+  const repeatControls = repeatable ? (
+    <>
+      <label className="repeat-create-toggle">
+        <input
+          type="checkbox"
+          checked={multiple}
+          disabled={pending}
+          onChange={(event) => setMultiple(event.target.checked)}
+        />
+        Create multiple
+      </label>
+      {multiple && (
+        <fieldset className="repeat-create-fields">
+          <legend>Repeat fields</legend>
+          <div className="repeat-create-options">
+            {repeatSelections.map((name) => (
+              <label key={name}>
+                <input
+                  type="checkbox"
+                  checked={repeatFields.includes(name)}
+                  disabled={pending}
+                  onChange={(event) =>
+                    setRepeatFields((current) =>
+                      event.currentTarget.checked
+                        ? [...new Set([...current, name])]
+                        : current.filter((fieldName) => fieldName !== name),
+                    )
+                  }
+                />
+                {repeatFieldLabels[name]}
+              </label>
+            ))}
+          </div>
+          <span className="workspace-form-note" role="status">
+            Repeats:{" "}
+            {repeatFields.length
+              ? repeatFields.map((name) => repeatFieldLabels[name]).join(", ")
+              : "none"}
+          </span>
+        </fieldset>
+      )}
+    </>
+  ) : null;
+  const actions = (
+    <div className="dialog-actions">
+      <button
+        className="secondary-button"
+        type="button"
+        disabled={pending}
+        onClick={close}
+      >
+        Cancel
+      </button>
+      <button
+        className="primary-button"
+        type="submit"
+        disabled={pending || submitDisabled}
+      >
+        {pending ? "Saving…" : submitLabel}
+      </button>
+    </div>
+  );
   return (
     <Dialog
       title={title}
@@ -270,7 +346,7 @@ export function WorkspaceForm({
           if (submitDisabled || saving.current) return;
           const form = event.currentTarget;
           const fields = new FormData(form);
-          const input = JSON.stringify([...fields]);
+          const input = workspaceFormInput(fields.entries());
           if (!operation.current || operation.current.input !== input) {
             operation.current = { input, id: requestId() };
           }
@@ -335,64 +411,18 @@ export function WorkspaceForm({
             {error}
           </p>
         )}
-        {repeatable && (
-          <label className="repeat-create-toggle">
-            <input
-              type="checkbox"
-              checked={multiple}
-              disabled={pending}
-              onChange={(event) => setMultiple(event.target.checked)}
-            />
-            Create multiple
-          </label>
+        {afterActions !== undefined ? (
+          <>
+            {actions}
+            {afterActions}
+            {repeatControls}
+          </>
+        ) : (
+          <>
+            {repeatControls}
+            {actions}
+          </>
         )}
-        {repeatable && multiple && (
-          <fieldset className="repeat-create-fields">
-            <legend>Repeat fields</legend>
-            <div className="repeat-create-options">
-              {repeatSelections.map((name) => (
-                <label key={name}>
-                  <input
-                    type="checkbox"
-                    checked={repeatFields.includes(name)}
-                    disabled={pending}
-                    onChange={(event) =>
-                      setRepeatFields((current) =>
-                        event.currentTarget.checked
-                          ? [...new Set([...current, name])]
-                          : current.filter((fieldName) => fieldName !== name),
-                      )
-                    }
-                  />
-                  {repeatFieldLabels[name]}
-                </label>
-              ))}
-            </div>
-            <span className="workspace-form-note" role="status">
-              Repeats:{" "}
-              {repeatFields.length
-                ? repeatFields.map((name) => repeatFieldLabels[name]).join(", ")
-                : "none"}
-            </span>
-          </fieldset>
-        )}
-        <div className="dialog-actions">
-          <button
-            className="secondary-button"
-            type="button"
-            disabled={pending}
-            onClick={close}
-          >
-            Cancel
-          </button>
-          <button
-            className="primary-button"
-            type="submit"
-            disabled={pending || submitDisabled}
-          >
-            {pending ? "Saving…" : submitLabel}
-          </button>
-        </div>
       </form>
     </Dialog>
   );

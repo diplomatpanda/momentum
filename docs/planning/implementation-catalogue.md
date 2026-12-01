@@ -20,7 +20,7 @@ The following checks exercise connected flows across catalogue sections. Each ro
 | 43–44 | Retaining queue filters, grouping revisions across page boundaries, source citations, changed passages and accepting a reviewed artifact | `runs-history.spec.ts`, `revision-review.spec.ts` |
 | 45–51 | Previewing a review conversion, returning to the originating queue, reviewing source availability and showing a retained run's metadata | `movement-review.spec.ts`, `m17-movement-ui.spec.ts`, `run-detail-contract.spec.ts`, `m17-rollback-compat.spec.ts` |
 | 52–54 | A changed pinned copy can be identified and refreshed. Fixture variants and reset work by keyboard. | `m11-offline-work.spec.ts`, `program-navigation.spec.ts` |
-| 57a–f, 57h–j | Replaying workflow writes, collecting due digests, displaying device-only captures, recording successful restore drills and keeping presentation navigation masked | `product-workflows-57af-db.test.mjs`, `review-digest-schedule.spec.ts`, `verified-backup-receipt.test.mjs`, `product-workflows-57gj.spec.ts` |
+| 57a–f, 57h–j | Replaying workflow writes, retiring the due-digest surface, displaying device-only captures, recording successful restore drills and keeping presentation navigation masked | `product-workflows-57af-db.test.mjs`, `review-digest-schedule.spec.ts`, `verified-backup-receipt.test.mjs`, `product-workflows-57gj.spec.ts` |
 | Native migration | Read the migrated attachment through native storage, compare its checksum, and apply the same plan again. | `native-source-migration.test.mjs` |
 
 ## Verification results
@@ -58,7 +58,7 @@ These criteria describe the former bulk editor. Current weekly membership is man
 - **2d** Show which tasks are already covered by a selected quest when searching for work.
 - **2e** After a version conflict, present the overlapping changes and let the user reapply their edits individually.
 
-## 3. New task for this week
+## 3. New This Week
 
 - **3a** Stay on Hideout after creating a weekly task and show the saved result.
 - **3b** Offer recently used parents for a run of related weekly tasks.
