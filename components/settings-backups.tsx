@@ -43,7 +43,6 @@ export function SettingsBackups() {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [createConfirmed, setCreateConfirmed] = useState(false);
-  const [operatorPassphrase, setOperatorPassphrase] = useState("");
 
   const refresh = useCallback(async () => {
     try {
@@ -80,7 +79,6 @@ export function SettingsBackups() {
     setCreateOpen(false);
     setRestoreConfirmed(false);
     setCreateConfirmed(false);
-    setOperatorPassphrase("");
   }
 
   async function submitJob(body: Record<string, unknown>) {
@@ -137,18 +135,16 @@ export function SettingsBackups() {
     setOpener(event.currentTarget);
     setSelectedBackup(backup);
     setRestoreConfirmed(false);
-    setOperatorPassphrase("");
     setError("");
   }
 
   async function restore(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedBackup || !restoreConfirmed || !operatorPassphrase) return;
+    if (!selectedBackup || !restoreConfirmed) return;
     await submitJob({
       action: "restore",
       backupId: selectedBackup.id,
       confirmBackupId: selectedBackup.id,
-      operatorPassphrase,
     });
   }
 
@@ -286,22 +282,11 @@ export function SettingsBackups() {
                 />
                 I confirm this exact backup is the one to load.
               </label>
-              <label className={styles.field}>
-                Operator passphrase
-                <input
-                  type="password"
-                  value={operatorPassphrase}
-                  autoComplete="off"
-                  onChange={(event) =>
-                    setOperatorPassphrase(event.target.value)
-                  }
-                />
-              </label>
               <div className={styles.dialogActions}>
                 <button
                   type="submit"
                   className="button button-primary"
-                  disabled={busy || !restoreConfirmed || !operatorPassphrase}
+                  disabled={busy || !restoreConfirmed}
                 >
                   {busy ? "Queueing…" : "Load backup"}
                 </button>

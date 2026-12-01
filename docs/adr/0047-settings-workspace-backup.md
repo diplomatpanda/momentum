@@ -9,11 +9,10 @@ commands, attachment copies, and the persistent Unraid schedule. Backups stay
 outside the live database and asset directories.
 
 The private HTTPS proxy authenticates the transport to the backup API. Restore
-also requires the operator passphrase and confirmation for the selected backup.
-The application compares the passphrase server-side and sends the host only a
-validated job and backup ID. The host independently validates each request
-before acting. The passphrase and job contents are excluded from operational
-logs.
+requires explicit confirmation for the selected backup. The application sends
+the host only a validated job and backup ID. The host independently validates
+each request before acting, including its maintenance and rollback checks.
+Job contents are excluded from operational logs.
 
 ## Verified replacement
 
