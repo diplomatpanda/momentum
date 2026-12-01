@@ -602,21 +602,27 @@ export function TaskTree({
   const searchTerm = searchQuery.trim().toLocaleLowerCase();
   const filterActive = Boolean(projectFilterParams);
   const temporaryScope = `${filterActive ? "project" : "search"}:${projectFilterParams}:${searchTerm}`;
-  const temporaryOverrides =
-    searchOpenScope === temporaryScope ? searchOpen : {};
-  const temporaryExpansion = filterActive
-    ? Object.fromEntries(
-        [...collectBranchKeys(nodes)].map((key) => [key, true]),
-      )
-    : {};
-  const expandedOpen =
-    searchTerm || filterActive
-      ? {
-          ...temporaryExpansion,
-          ...(searchTerm ? searchExpansion(nodes, searchTerm) : {}),
-          ...temporaryOverrides,
-        }
-      : open;
+  const expandedOpen = useMemo(() => {
+    if (!searchTerm && !filterActive) return open;
+    const temporaryExpansion = filterActive
+      ? Object.fromEntries(
+          [...collectBranchKeys(nodes)].map((key) => [key, true]),
+        )
+      : {};
+    return {
+      ...temporaryExpansion,
+      ...(searchTerm ? searchExpansion(nodes, searchTerm) : {}),
+      ...(searchOpenScope === temporaryScope ? searchOpen : {}),
+    };
+  }, [
+    filterActive,
+    nodes,
+    open,
+    searchOpen,
+    searchOpenScope,
+    searchTerm,
+    temporaryScope,
+  ]);
 
   useEffect(() => {
     let frame = 0;
@@ -669,7 +675,6 @@ export function TaskTree({
           nextKeys.every((key) => current[key] === next[key])
         )
           return current;
-        // eslint-disable-next-line react-hooks/set-state-in-effect
         return next;
       });
     };
