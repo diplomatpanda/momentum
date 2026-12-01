@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Sql } from "postgres";
 import type { HarnessDescriptor } from "../../lib/harness";
+import { crewTextInstructions } from "../../lib/crew-assignment";
 import {
   acknowledgeWorkstationOutcome,
   clearSettledWorkstationResults,
@@ -107,11 +108,20 @@ export class WorkstationAdapter implements HarnessAdapter {
             companion_role: companion.role,
           })
         : undefined;
+    const assetInstructions = crewTextInstructions(scope.crewAssets);
     const snapshot = {
-      companion,
+      companion: assetInstructions.length
+        ? {
+            ...companion,
+            instructions: [companion.instructions, ...assetInstructions].join(
+              "\n\n",
+            ),
+          }
+        : companion,
       goal: scope.goal,
       title: scope.questTitle,
       notes: scope.questNotes,
+      assignmentContext: scope.assignmentContext,
       sources: scope.items.map(({ title, body }) => ({ title, body })),
       revisionFeedback: scope.revisionNote,
       priorDraft: scope.priorArtifact

@@ -42,6 +42,13 @@ import { workflowPromptKeyForRun } from "../prompt-template";
 import { hasIncompletePrerequisites } from "./quest-prerequisites";
 import { openRunPredicate } from "./run-state";
 import { questAssignmentDisabledReason } from "./quest-eligibility";
+import {
+  CREW_LIBRARY_SEARCH,
+  readCrewAssetSnapshots,
+  type AssignmentContextSnapshot,
+  type CrewAssetSnapshot,
+} from "../crew-assignment";
+import { getCrewAssetSnapshots } from "./crew-assets";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -168,8 +175,10 @@ async function assignmentAgents(sql: Tx) {
   const rows = await sql`
     SELECT a.id,a.name,a.version,a.default_harness_id,a.template_id,a.role,a.specialties,
       ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
-        AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
-    FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled
+        AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities,
+      ARRAY(SELECT DISTINCT aa.asset_runtime_key FROM crew_agent_assets aa
+        WHERE aa.agent_id=a.id AND aa.asset_runtime_key IS NOT NULL ORDER BY aa.asset_runtime_key) AS runtime_keys
+    FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled AND a.archived_at IS NULL
     ORDER BY a.name,a.id
   `;
   return rows.map((agent) => ({
@@ -181,6 +190,7 @@ async function assignmentAgents(sql: Tx) {
     templateId: String(agent.template_id),
     role: String(agent.role),
     specialties: agent.specialties as string[],
+    crewRuntimeKeys: agent.runtime_keys as string[],
   }));
 }
 
@@ -188,19 +198,17 @@ async function assignmentOptions(
   sql: Tx,
   quest: Row,
 ): Promise<AssignmentOptions> {
+  const parent = await questContext(sql, quest, false);
   const [agents, items, { workerAvailable, harnesses }, [eligibility]] =
     await Promise.all([
       assignmentAgents(sql),
-      scopeItems(
-        sql,
-        String(quest.id),
-        quest.project_id ? String(quest.project_id) : null,
-      ),
+      scopeItems(sql, String(quest.id), parent.projectId),
       getHarnessAvailability(sql),
       sql`SELECT (${questAssignmentDisabledReason(sql, "q")}) AS disabled_reason
           FROM quests q WHERE q.id=${String(quest.id)} AND q.owner_key='local'`,
     ]);
   return {
+    context: { quest: Boolean(parent.group), project: Boolean(parent.project) },
     quest: {
       id: String(quest.id),
       title: String(quest.title),
@@ -208,12 +216,20 @@ async function assignmentOptions(
       notes: String(quest.notes),
     },
     agents: agents.map(
-      ({ id, name, version, defaultHarnessId, capabilityIds }) => ({
+      ({
         id,
         name,
         version,
         defaultHarnessId,
         capabilityIds,
+        crewRuntimeKeys,
+      }) => ({
+        id,
+        name,
+        version,
+        defaultHarnessId,
+        capabilityIds,
+        crewRuntimeKeys,
       }),
     ),
     items,
@@ -389,20 +405,79 @@ async function readQuest(tx: Tx, id: string) {
 async function questContext(tx: Tx, quest: Row | undefined, lock: boolean) {
   if (!quest) missing("Quest not found.");
   const currentQuest = quest as Row;
-  const projectId = currentQuest.project_id
-    ? String(currentQuest.project_id)
-    : null;
+  const groupId = optionalString(currentQuest.quest_group_id);
+  const [group] = groupId
+    ? await tx`SELECT id,version,title,notes,project_id FROM quest_groups
+        WHERE id=${groupId} AND owner_key='local' ${lock ? tx`FOR SHARE` : tx``}`
+    : [];
+  const projectId =
+    optionalString(currentQuest.project_id) ??
+    optionalString(group?.project_id);
   const [project] = projectId
-    ? lock
-      ? await tx`SELECT id,state,name FROM projects WHERE id=${projectId} FOR UPDATE`
-      : await tx`SELECT id,state,name FROM projects WHERE id=${projectId}`
+    ? await tx`SELECT id,version,state,name,description,checkpoint_at,last_decision,next_action
+        FROM projects WHERE id=${projectId} AND owner_key='local'
+        ${lock ? tx`FOR UPDATE` : tx``}`
     : [];
   return {
     quest: currentQuest,
     projectId,
+    group,
+    project,
     state: project?.state as string | undefined,
     projectName: optionalString(project?.name),
   };
+}
+
+function assignmentContextSnapshot(
+  { group, project }: Awaited<ReturnType<typeof questContext>>,
+  selection: NonNullable<Assignment["context"]>,
+): AssignmentContextSnapshot {
+  return {
+    version: 1,
+    selection,
+    ...(selection.quest && group
+      ? {
+          quest: {
+            id: String(group.id),
+            version: Number(group.version),
+            title: String(group.title),
+            notes: String(group.notes ?? ""),
+          },
+        }
+      : {}),
+    ...(selection.project && project
+      ? {
+          project: {
+            id: String(project.id),
+            version: Number(project.version),
+            name: String(project.name),
+            description: String(project.description ?? ""),
+            checkpoint: project.checkpoint_at
+              ? {
+                  savedAt: date(project.checkpoint_at),
+                  lastDecision: String(project.last_decision ?? ""),
+                  nextAction: String(project.next_action ?? ""),
+                }
+              : null,
+          },
+        }
+      : {}),
+  };
+}
+
+function assetError(
+  assets: CrewAssetSnapshot[],
+  harness: HarnessOption,
+  includesLibrary: boolean,
+) {
+  for (const { name, runtimeKey } of assets) {
+    if (!runtimeKey) continue;
+    if (!harness.crewRuntimeKeys?.includes(runtimeKey))
+      return `${name} is unavailable on ${harness.name}. Change the Crew loadout or runner.`;
+    if (runtimeKey === CREW_LIBRARY_SEARCH && !includesLibrary)
+      return "Add a linked Library source to use the equipped search tool.";
+  }
+  return null;
 }
 
 async function recordEvent(
@@ -477,11 +552,11 @@ async function validateScope(
   if (assignment.scenario === "approval" && !harness.features.simulatedApproval)
     conflict("This runner does not support the demo approval scenario.");
   const [agent] = lockAgent
-    ? await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id FROM agents WHERE id=${assignment.agentId}
+    ? await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id,archived_at FROM agents WHERE id=${assignment.agentId}
       AND owner_key='local' FOR UPDATE`
-    : await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id FROM agents WHERE id=${assignment.agentId}
+    : await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id,archived_at FROM agents WHERE id=${assignment.agentId}
       AND owner_key='local'`;
-  if (!agent?.enabled || agent.template_id === "movement")
+  if (!agent?.enabled || agent.archived_at || agent.template_id === "movement")
     conflict("Enable the companion before assigning a simulation.");
   if (agent.version !== assignment.agentVersion)
     conflict("The companion or its permissions changed. Refresh the preview.");
@@ -516,6 +591,12 @@ async function validateScope(
       );
     return item;
   });
+  const crewAssets = readCrewAssetSnapshots(
+    await getCrewAssetSnapshots(assignment.agentId, tx),
+  );
+  if (!crewAssets) return conflict("The Crew loadout is invalid.");
+  const assetProblem = assetError(crewAssets, harness, items.length > 0);
+  if (assetProblem) return conflict(assetProblem);
   let priorArtifact: RunScope["priorArtifact"];
   const mode = assignment.priorArtifactMode;
   if (mode && mode !== "omit") {
@@ -564,6 +645,15 @@ async function validateScope(
     goal: assignment.goal,
     questTitle: String(quest.title),
     questNotes: assignment.includeQuestNotes ? String(quest.notes) : null,
+    ...(assignment.context
+      ? {
+          assignmentContext: assignmentContextSnapshot(
+            locked,
+            assignment.context,
+          ),
+        }
+      : {}),
+    ...(crewAssets.length ? { crewAssets } : {}),
     items,
     capabilityIds: selected,
     companion: {
@@ -646,6 +736,9 @@ function buildPreflight(
     ...(evaluated.harness.model ? { model: evaluated.harness.model } : {}),
     ...(evaluated.harness.version
       ? { version: evaluated.harness.version }
+      : {}),
+    ...(evaluated.harness.crewRuntimeKeys?.length
+      ? { crewRuntimeKeys: [...evaluated.harness.crewRuntimeKeys].sort() }
       : {}),
   } satisfies HarnessOption;
   const supported = harness.capabilities;
@@ -772,35 +865,43 @@ async function readAutoFit(
   locked: Awaited<ReturnType<typeof readQuest>>,
   goal: string,
   expectedMode?: AutoPreflightRequest["executionMode"],
+  includeLibrary = false,
 ) {
   const { quest, projectId, projectName } = locked;
-  const [agents, { harnesses, workerAvailable }, [group], items] =
-    await Promise.all([
-      assignmentAgents(tx),
-      getHarnessAvailability(tx),
-      tx`SELECT g.title,p.name AS project_name FROM quest_groups g
-        LEFT JOIN projects p ON p.owner_key=g.owner_key AND p.id=g.project_id
-        WHERE g.owner_key='local' AND g.id=${optionalString(quest.quest_group_id)}`,
-      tx`SELECT c.title,c.tags ${scopedLibraryItems(tx, String(quest.id), projectId)}
+  const [agents, { harnesses, workerAvailable }, items] = await Promise.all([
+    assignmentAgents(tx),
+    getHarnessAvailability(tx),
+    tx`SELECT c.title,c.tags ${scopedLibraryItems(tx, String(quest.id), projectId)}
         ORDER BY c.title,c.id LIMIT 50`,
-    ]);
-  const mode = workerAvailable ? autoAssignmentMode(agents, harnesses) : null;
+  ]);
+  const eligibleAgents = agents.filter((agent) =>
+    includeLibrary
+      ? agent.capabilityIds.includes("read_library") &&
+        draftHarness(agent, harnesses)?.capabilities.includes("read_library")
+      : !agent.crewRuntimeKeys.includes(CREW_LIBRARY_SEARCH),
+  );
+  const mode = workerAvailable
+    ? autoAssignmentMode(eligibleAgents, harnesses)
+    : null;
   if (!mode) conflict("No available companion can write a draft.");
   if (expectedMode && mode !== expectedMode)
     conflict(
       "Available runners changed. Check the assignment and start again.",
     );
-  const candidates = agents.filter((agent) => {
+  const candidates = eligibleAgents.filter((agent) => {
     const harness = draftHarness(agent, harnesses);
-    return harness && harness.simulated === (mode === "simulated");
+    return (
+      harness &&
+      harness.simulated === (mode === "simulated") &&
+      (!includeLibrary || harness.capabilities.includes("read_library"))
+    );
   });
   const context = {
     task: [goal, quest.title].join(" "),
     notes: String(quest.notes ?? ""),
     related: [
       projectName,
-      group?.title,
-      group?.project_name,
+      locked.group?.title,
       ...items.flatMap(({ title, tags }) => [title, ...(tags as string[])]),
     ].join(" "),
   };
@@ -859,6 +960,7 @@ async function resolveAutoAssignment(
     locked,
     request.goal,
     request.executionMode,
+    Boolean(request.items?.length),
   );
   return {
     requestId: request.requestId,
@@ -868,8 +970,11 @@ async function resolveAutoAssignment(
     agentVersion: companion.version,
     harnessId: companion.defaultHarnessId,
     includeQuestNotes: request.includeQuestNotes ?? false,
-    items: [],
-    capabilityIds: ["write_draft"],
+    ...(request.context ? { context: request.context } : {}),
+    items: request.items ?? [],
+    capabilityIds: request.items?.length
+      ? ["write_draft", "read_library"]
+      : ["write_draft"],
     scenario: "draft",
     ...(request.workflowPromptKey
       ? { workflowPromptKey: request.workflowPromptKey }

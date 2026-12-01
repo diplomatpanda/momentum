@@ -3,6 +3,11 @@ import type { CompanionInstructions, HarnessOption } from "./harness";
 import type { RunComparison, RunProvenance } from "./run-provenance";
 import type { GuidePeopleContext } from "./db/people-agent-context";
 import type { WorkflowPromptKey } from "./prompt-template";
+import type {
+  AssignmentContextSelection,
+  AssignmentContextSnapshot,
+  CrewAssetSnapshot,
+} from "./crew-assignment";
 
 export const RUN_COMMANDS = [
   "approve",
@@ -53,6 +58,8 @@ export type RunScope = {
   goal: string;
   questTitle: string;
   questNotes: string | null;
+  assignmentContext?: AssignmentContextSnapshot;
+  crewAssets?: CrewAssetSnapshot[];
   items: ScopeItem[];
   capabilityIds: CapabilityId[];
   revisionNote?: string;
@@ -158,12 +165,14 @@ export type RunDetail = {
 
 export type AssignmentOptions = {
   quest: { id: string; title: string; version: number; notes: string };
+  context?: AssignmentContextSelection;
   agents: {
     id: string;
     name: string;
     version: number;
     defaultHarnessId: string;
     capabilityIds: CapabilityId[];
+    crewRuntimeKeys?: string[];
   }[];
   items: ScopeItem[];
   harnesses: HarnessOption[];
@@ -184,6 +193,7 @@ export type Assignment = {
   harnessId: string;
   goal: string;
   includeQuestNotes: boolean;
+  context?: AssignmentContextSelection;
   items: Pick<ScopeItem, "id" | "version">[];
   capabilityIds: CapabilityId[];
   scenario: RunScenario;

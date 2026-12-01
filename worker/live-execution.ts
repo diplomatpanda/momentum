@@ -738,7 +738,11 @@ export async function executeClaim(
     if (
       !connection.available ||
       connection.model !== claim.input.model ||
-      (connection.version ?? null) !== claim.expectedVersion
+      (connection.version ?? null) !== claim.expectedVersion ||
+      claim.input.scope.crewAssets?.some(
+        ({ runtimeKey }) =>
+          runtimeKey && !connection.crewRuntimeKeys?.includes(runtimeKey),
+      )
     )
       throw new ExecutionStopped(
         "blocked",

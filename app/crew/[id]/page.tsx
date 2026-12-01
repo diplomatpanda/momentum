@@ -4,10 +4,14 @@ import Link from "next/link";
 import { Avatar } from "../../../components/art";
 import { CrewSimulationAssignment } from "../../../components/simulation-run";
 import { SimulationHistory } from "../../../components/simulation-history";
-import { WorkshopButton } from "../../../components/workshop-button";
 import { CompanionHarnessSetting } from "../../../components/companion-harness-setting";
-import { CompanionInstructions } from "../../../components/companion-instructions";
+import { CrewProfileEditor } from "../../../components/crew-profile-editor";
+import { CrewGrantControls } from "../../../components/crew-grant-controls";
+import { WorkflowPromptCatalog } from "../../../components/workflow-prompt-catalog";
+import { CrewAssetCatalog } from "../../../components/crew-asset-catalog";
 import { getAgent, getCompanionHarnessChoices } from "../../../lib/db/crew";
+import { listCrewAssets } from "../../../lib/db/crew-assets";
+import { getWorkflowPromptCatalog } from "../../../lib/db/prompts";
 import { getAssignmentQuests, getCompanionRuns } from "../../../lib/db/runs";
 import { isItemId } from "../../../lib/db/http";
 
@@ -28,13 +32,18 @@ export default async function CrewProfilePage({
   let runs;
   let quests;
   let harnessChoices;
+  let promptCatalog;
+  let assets;
   try {
-    [agent, runs, quests, harnessChoices] = await Promise.all([
-      getAgent(id),
-      getCompanionRuns(id),
-      getAssignmentQuests(),
-      getCompanionHarnessChoices(),
-    ]);
+    [agent, runs, quests, harnessChoices, promptCatalog, assets] =
+      await Promise.all([
+        getAgent(id),
+        getCompanionRuns(id),
+        getAssignmentQuests(),
+        getCompanionHarnessChoices(),
+        getWorkflowPromptCatalog(id),
+        listCrewAssets(),
+      ]);
   } catch {
     return (
       <section className="library-detail">
@@ -83,9 +92,6 @@ export default async function CrewProfilePage({
         </span>
       </div>
       <div className="simulation-actions">
-        {agent.enabled && (
-          <WorkshopButton agentId={agent.id} agentName={agent.name} />
-        )}
         {agent.simulationAvailable && (
           <CrewSimulationAssignment agentId={agent.id} quests={ranked} />
         )}
@@ -108,14 +114,16 @@ export default async function CrewProfilePage({
           <span
             className={`status-pill ${agent.enabled && agent.simulationAvailable ? "status-green" : "status-purple"}`}
           >
-            {agent.enabled && agent.simulationAvailable
-              ? "Ready"
-              : "Needs attention"}
+            {agent.archived
+              ? "Archived"
+              : agent.enabled && agent.simulationAvailable
+                ? "Ready"
+                : "Needs attention"}
           </span>
         </div>
         <p>
           {agent.enabled && agent.simulationAvailable
-            ? "Choose a task to assign, or adjust permissions in Workshop."
+            ? "Choose a task to assign or adjust the profile’s permissions."
             : agent.simulationReason}
         </p>
         {runs[0] && (
@@ -146,27 +154,38 @@ export default async function CrewProfilePage({
             </ul>
           </details>
         )}
-        <CompanionInstructions agent={agent} />
-        <h2>Availability</h2>
-        <p>
-          {agent.availabilityCheckedAt ? (
-            <>
-              Last worker report{" "}
-              <time dateTime={agent.availabilityCheckedAt}>
-                {new Date(agent.availabilityCheckedAt).toLocaleString()}
-              </time>
-            </>
-          ) : (
-            "No worker report received"
-          )}{" "}
-          · <a href={"/crew/" + id}>Refresh availability</a>
-        </p>
-        {!agent.simulationAvailable && <p>{agent.simulationReason}</p>}
-        <CompanionHarnessSetting
-          key={agent.version}
-          agent={agent}
-          choices={harnessChoices}
+        <CrewProfileEditor agent={agent} assets={assets} />
+        <CrewAssetCatalog initialAssets={assets} />
+        <WorkflowPromptCatalog
+          initialPrompts={promptCatalog.filter(
+            (entry) => entry.key === "quest-assignment",
+          )}
+          companions={[{ id: agent.id, name: agent.name }]}
+          initialCompanionId={agent.id}
         />
+        <details className="crew-instructions">
+          <summary>Runner and permissions</summary>
+          <p>
+            {agent.availabilityCheckedAt ? (
+              <>
+                Last worker report{" "}
+                <time dateTime={agent.availabilityCheckedAt}>
+                  {new Date(agent.availabilityCheckedAt).toLocaleString()}
+                </time>
+              </>
+            ) : (
+              "No worker report received"
+            )}{" "}
+            · <a href={"/crew/" + id}>Refresh availability</a>
+          </p>
+          {!agent.simulationAvailable && <p>{agent.simulationReason}</p>}
+          <CompanionHarnessSetting
+            key={agent.version}
+            agent={agent}
+            choices={harnessChoices}
+          />
+          <CrewGrantControls agent={agent} />
+        </details>
         <div className="section-title">
           <h2>Runs</h2>
         </div>

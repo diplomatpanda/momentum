@@ -36,7 +36,11 @@ export function Avatar({
   size?: "sm" | "md" | "lg";
 }) {
   const assetAgent =
-    agent === "sage" ? "scout" : agent === "pip" ? "muse" : agent;
+    agent === "sage" || agent.startsWith("custom-")
+      ? "scout"
+      : agent === "pip"
+        ? "muse"
+        : agent;
   return (
     <Image
       src={`/crew/${assetAgent}.svg`}

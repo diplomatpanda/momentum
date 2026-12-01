@@ -43,7 +43,7 @@ export class AgentNotFoundError extends Error {
 
 export class AgentGrantConflictError extends Error {
   constructor(readonly currentVersion: number) {
-    super("Companion changed. Refresh the Workshop and try again.");
+    super("Companion changed. Review its permissions and try again.");
     this.name = "AgentGrantConflictError";
   }
 }

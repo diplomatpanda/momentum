@@ -5,8 +5,8 @@ import { createGoGateway } from "../ops/opencode/go-gateway.mjs";
 
 const fakeKey = "oc_sk_fixture_not_a_secret";
 
-async function fixture(t, fetcher) {
-  const gateway = createGoGateway(fakeKey, fetcher);
+async function fixture(t, fetcher, options) {
+  const gateway = createGoGateway(fakeKey, fetcher, options);
   gateway.listen(0, "127.0.0.1");
   await once(gateway, "listening");
   t.after(() => gateway.close());
@@ -110,6 +110,98 @@ test("Go gateway rejects tools, other models, invalid sessions and proxy routes"
   );
   assert.equal((await submit(base, draft, "unrelated-id")).status, 400);
   assert.equal(calls, 0);
+});
+
+test("Go gateway forwards only the reviewed search tool conversation when enabled", async (t) => {
+  let forwarded;
+  const base = await fixture(
+    t,
+    async (_url, request) => {
+      forwarded = JSON.parse(request.body);
+      return new Response("data: [DONE]\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+    { enableTools: true },
+  );
+  const tools = [
+    {
+      type: "function",
+      function: {
+        name: "search_selected_library",
+        description:
+          "Search only the approved Library snapshots supplied to this run.",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            query: { type: "string", minLength: 1, maxLength: 200 },
+          },
+          required: ["query"],
+        },
+      },
+    },
+  ];
+  const messages = [
+    { role: "user", content: "Find the note." },
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        {
+          id: "call_fixture",
+          type: "function",
+          function: {
+            name: "search_selected_library",
+            arguments: '{"query":"note"}',
+          },
+        },
+      ],
+    },
+    {
+      role: "tool",
+      tool_call_id: "call_fixture",
+      content: '[{"id":"item-1","title":"Note"}]',
+    },
+  ];
+  assert.equal((await submit(base, { ...draft, messages, tools })).status, 400);
+  assert.equal(
+    (await fetch(base + "/crew-sessions/ses_fixture", { method: "PUT" }))
+      .status,
+    204,
+  );
+  const response = await submit(base, { ...draft, messages, tools });
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.deepEqual(forwarded.tools, tools);
+  assert.deepEqual(forwarded.messages, messages);
+  assert.equal(
+    (await submit(base, { ...draft, messages, tools }, "ses_other")).status,
+    400,
+  );
+  const mismatched = [
+    ...messages.slice(0, -1),
+    { ...messages.at(-1), tool_call_id: "unexpected" },
+  ];
+  assert.equal(
+    (await submit(base, { ...draft, messages: mismatched, tools })).status,
+    400,
+  );
+});
+
+test("Go gateway rejects malformed reviewed tool conversations", async (t) => {
+  const base = await fixture(
+    t,
+    async () => {
+      throw new Error("must not forward");
+    },
+    { enableTools: true },
+  );
+  const response = await submit(base, {
+    ...draft,
+    tools: [{ type: "function", function: { name: "shell" } }],
+  });
+  assert.equal(response.status, 400);
 });
 
 test("Go gateway stops on missing secrets, unhealthy catalog or upstream errors", async (t) => {

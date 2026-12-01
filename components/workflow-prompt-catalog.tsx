@@ -12,7 +12,7 @@ import {
 
 type Companion = { id: string; name: string };
 const labels: Record<WorkflowPromptKey, string> = {
-  "quest-assignment": "Quest assignment",
+  "quest-assignment": "Task delegation",
   "movement-guide": "Movement Guide",
   "movement-briefing": "Movement Briefing",
   "movement-coordinator": "Movement Coordinator",
@@ -29,13 +29,16 @@ const labels: Record<WorkflowPromptKey, string> = {
 export function WorkflowPromptCatalog({
   initialPrompts,
   companions,
+  initialCompanionId = "",
 }: {
   initialPrompts: WorkflowPrompt[];
   companions: Companion[];
+  initialCompanionId?: string;
 }) {
-  const [selectedKey, setSelectedKey] =
-    useState<WorkflowPromptKey>("movement-guide");
-  const [companionId, setCompanionId] = useState("");
+  const [selectedKey, setSelectedKey] = useState<WorkflowPromptKey>(
+    initialCompanionId ? "quest-assignment" : "movement-guide",
+  );
+  const [companionId, setCompanionId] = useState(initialCompanionId);
   const [prompts, setPrompts] = useState(initialPrompts);
   const prompt = useMemo(
     () =>
@@ -55,7 +58,13 @@ export function WorkflowPromptCatalog({
     }>
   >([]);
   const [tasks, setTasks] = useState<
-    Array<{ id: string; title: string; version: number; status: string }>
+    Array<{
+      id: string;
+      title: string;
+      version: number;
+      status: string;
+      notes?: string;
+    }>
   >([]);
   const [taskId, setTaskId] = useState("");
   const [taskPreview, setTaskPreview] = useState("");
@@ -111,7 +120,8 @@ export function WorkflowPromptCatalog({
   }
 
   useEffect(() => {
-    if (selectedKey !== "task-preview") return;
+    if (selectedKey !== "task-preview" && selectedKey !== "quest-assignment")
+      return;
     void fetch("/api/quests", { cache: "no-store" })
       .then((response) => response.json())
       .then((body) => {
@@ -129,6 +139,7 @@ export function WorkflowPromptCatalog({
             title: string;
             version: number;
             status: string;
+            notes?: string;
           }>,
         );
         if (next[0]) setTaskId((current) => current || String(next[0].id));
@@ -139,6 +150,26 @@ export function WorkflowPromptCatalog({
   async function previewRealTask() {
     const task = tasks.find((entry) => entry.id === taskId);
     if (!task) return setError("Select a real task first.");
+    if (selectedKey === "quest-assignment") {
+      const problem = workflowPromptError(selectedKey, draft);
+      if (problem) return setError(problem);
+      const goal = task.title;
+      const companion = companions.find(({ id }) => id === companionId);
+      const parts = renderWorkflowPromptParts(draft, {
+        quest_title: task.title,
+        goal,
+        companion_name: companion?.name ?? "Companion",
+        companion_role: "Workspace helper",
+      });
+      const context = JSON.stringify(
+        { goal, task: task.title, notes: task.notes ?? "" },
+        null,
+        2,
+      );
+      setTaskPreview(parts.beforeContext + context + parts.afterContext);
+      setError("");
+      return;
+    }
     const response = await fetch(`/api/quests/${task.id}/runs/preflight`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -376,7 +407,11 @@ export function WorkflowPromptCatalog({
             }
           >
             {(Object.keys(labels) as WorkflowPromptKey[])
-              .filter((key) => key !== "quest-assignment")
+              .filter((key) =>
+                initialCompanionId
+                  ? key === "quest-assignment"
+                  : key !== "quest-assignment",
+              )
               .map((key) => (
                 <option key={key} value={key}>
                   {labels[key]}
@@ -384,7 +419,8 @@ export function WorkflowPromptCatalog({
               ))}
           </select>
         </label>
-        {selectedKey === "task-preview" && (
+        {(selectedKey === "task-preview" ||
+          selectedKey === "quest-assignment") && (
           <label>
             Real task
             <select
@@ -400,20 +436,22 @@ export function WorkflowPromptCatalog({
             </select>
           </label>
         )}
-        <label>
-          Companion override
-          <select
-            value={companionId}
-            onChange={(event) => void loadScope(event.target.value)}
-          >
-            <option value="">Owner default</option>
-            {companions.map((companion) => (
-              <option key={companion.id} value={companion.id}>
-                {companion.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!initialCompanionId && (
+          <label>
+            Companion override
+            <select
+              value={companionId}
+              onChange={(event) => void loadScope(event.target.value)}
+            >
+              <option value="">Owner default</option>
+              {companions.map((companion) => (
+                <option key={companion.id} value={companion.id}>
+                  {companion.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <h2 id="workflow-prompt-title">{labels[selectedKey]}</h2>
       <p className="form-note">
@@ -521,7 +559,8 @@ export function WorkflowPromptCatalog({
         >
           Show history
         </button>
-        {selectedKey === "task-preview" && (
+        {(selectedKey === "task-preview" ||
+          selectedKey === "quest-assignment") && (
           <button
             className="secondary-button"
             type="button"

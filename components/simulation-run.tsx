@@ -37,7 +37,9 @@ type AssignmentValues = Pick<
   | "scenario"
   | "harnessId"
   | "priorArtifactMode"
->;
+> & {
+  context?: NonNullable<Assignment["context"]>;
+};
 
 export type QuestSimulationAssignmentProps = {
   questId: string;
@@ -115,6 +117,16 @@ function AssignmentPreflightDetails({
   preflight: RunPreflight;
 }) {
   const { companion, harness, limits, approvals, scope } = preflight;
+  const assignmentContext = scope.assignmentContext;
+  const contextLabels = [
+    scope.questNotes !== null ? "task notes" : null,
+    assignmentContext?.selection.quest && assignmentContext.quest
+      ? "quest context"
+      : null,
+    assignmentContext?.selection.project && assignmentContext.project
+      ? "project context"
+      : null,
+  ].filter(Boolean);
 
   return (
     <>
@@ -135,12 +147,27 @@ function AssignmentPreflightDetails({
             {companion.name} Â· {companion.role} Â· v{companion.version}
           </dd>
         </div>
+        {harness.id === "opencode-go" && (
+          <div>
+            <dt>Destination</dt>
+            <dd>
+              OpenCode Go receives the prompt, selected context, and any Library
+              search excerpts.
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Input limits</dt>
           <dd>
             {limits.estimatedBytes.toLocaleString()} of{" "}
             {limits.maxBytes.toLocaleString()} bytes Â· {scope.items.length} of{" "}
             {limits.maxItems} Library items
+          </dd>
+        </div>
+        <div>
+          <dt>Context</dt>
+          <dd>
+            {contextLabels.length ? contextLabels.join(" · ") : "Task only"}
           </dd>
         </div>
         <div>
@@ -157,6 +184,12 @@ function AssignmentPreflightDetails({
         <pre>{scope.goal}</pre>
         <strong>Companion instructions</strong>
         <pre>{companion.instructions}</pre>
+        {(scope.workflowPrompt ?? scope.assignmentPrompt) && (
+          <details>
+            <summary>Task delegation prompt</summary>
+            <pre>{(scope.workflowPrompt ?? scope.assignmentPrompt)?.body}</pre>
+          </details>
+        )}
         {companion.specialties.length > 0 && (
           <p className="simulation-muted">
             Specialties Â· {companion.specialties.join(", ")}
@@ -182,6 +215,42 @@ function AssignmentPreflightDetails({
             <pre>{scope.questNotes || "Empty"}</pre>
           </div>
         )}
+        {assignmentContext?.selection.quest && assignmentContext.quest && (
+          <div>
+            <strong>
+              Quest context · {assignmentContext.quest.title} · v
+              {assignmentContext.quest.version}
+            </strong>
+            <pre>{assignmentContext.quest.notes || "No quest notes"}</pre>
+          </div>
+        )}
+        {assignmentContext?.selection.project && assignmentContext.project && (
+          <div>
+            <strong>
+              Project context · {assignmentContext.project.name} · v
+              {assignmentContext.project.version}
+            </strong>
+            <pre>
+              {assignmentContext.project.description ||
+                "No project description"}
+            </pre>
+            {assignmentContext.project.checkpoint && (
+              <>
+                <strong>Latest checkpoint</strong>
+                <pre>{assignmentContext.project.checkpoint.lastDecision}</pre>
+                <pre>{assignmentContext.project.checkpoint.nextAction}</pre>
+              </>
+            )}
+          </div>
+        )}
+        {scope.crewAssets?.map((asset) => (
+          <div key={`${asset.kind}-${asset.id}-${asset.version}`}>
+            <strong>
+              {asset.kind} asset · {asset.name} · v{asset.version}
+            </strong>
+            {asset.body && <pre>{asset.body}</pre>}
+          </div>
+        ))}
         {scope.items.map((item) => (
           <div key={item.id}>
             <strong>
@@ -239,8 +308,11 @@ function AssignmentDialog({
   const [goal, setGoal] = useState(initialAssignment?.goal ?? "");
   const goalEdited = useRef(Boolean(initialAssignment?.goal));
   const [includeQuestNotes, setIncludeQuestNotes] = useState(
-    initialAssignment?.includeQuestNotes ?? false,
+    initialAssignment?.includeQuestNotes ?? true,
   );
+  const [contextSelectionOverride, setContextSelection] = useState<NonNullable<
+    Assignment["context"]
+  > | null>(initialAssignment?.context ?? null);
   const [itemIds, setItemIds] = useState<string[]>(
     initialAssignment?.items?.map((item) => item.id) ?? [],
   );
@@ -392,6 +464,21 @@ function AssignmentDialog({
   }, [fitKey, fitId, goal]);
   const selectedItems =
     options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
+  const contextAvailability = options?.context ?? initialAssignment?.context;
+  const contextSelection = contextSelectionOverride ??
+    options?.context ?? {
+      quest: false,
+      project: false,
+    };
+  const hasContextControls = Boolean(contextAvailability);
+  const selectedContext = hasContextControls
+    ? {
+        quest: Boolean(contextAvailability?.quest && contextSelection.quest),
+        project: Boolean(
+          contextAvailability?.project && contextSelection.project,
+        ),
+      }
+    : undefined;
   const capabilityIds =
     selectedAgent && selectedHarness
       ? defaultCapabilities(selectedAgent, selectedItems.length).filter((id) =>
@@ -447,6 +534,7 @@ function AssignmentDialog({
             agentVersion: selectedAgent.version,
             goal: goal.trim(),
             includeQuestNotes,
+            ...(selectedContext ? { context: selectedContext } : {}),
             items: selectedItemVersions,
             scenario: effectiveScenario,
             capabilityIds,
@@ -462,6 +550,9 @@ function AssignmentDialog({
           executionMode: autoMode,
           questVersion: options.quest.version,
           goal: goal.trim(),
+          includeQuestNotes,
+          ...(selectedContext ? { context: selectedContext } : {}),
+          items: selectedItemVersions,
         }
       : assignmentBody;
     if (!preflightBody) return;
@@ -506,10 +597,6 @@ function AssignmentDialog({
                 }),
               },
             );
-        if (!freshAssignment && !preflight) {
-          setPreflight(result.preflight);
-          return;
-        }
         const resolvedAssignment = autoSelected
           ? result.assignment
           : assignmentBody;
@@ -520,7 +607,13 @@ function AssignmentDialog({
           preflightFingerprint: result.preflight.fingerprint,
         };
         // Preserve the chosen companion and fingerprint if the enqueue reply is lost.
-        if (freshAssignment) attempt.confirmed = confirmedAssignment;
+        // Every assignment pauses at this review step, including fresh runs, so
+        // the owner can inspect the exact scope before anything is queued.
+        if (!preflight) {
+          if (freshAssignment) attempt.confirmed = confirmedAssignment;
+          setPreflight(result.preflight);
+          return;
+        }
       }
       const result = await apiJson<{ run: { id: string } }>(
         commandRunId
@@ -790,7 +883,12 @@ function AssignmentDialog({
                 </p>
               </fieldset>
             )}
-            {!freshAssignment && (
+            <fieldset className="simulation-fieldset simulation-context-selection">
+              <legend>Context</legend>
+              <p className="simulation-muted">
+                The task and goal are always included. Choose notes, parent
+                context, and optional Library references for this assignment.
+              </p>
               <label className="simulation-check">
                 <input
                   type="checkbox"
@@ -801,52 +899,80 @@ function AssignmentDialog({
                 />{" "}
                 Include task notes
               </label>
-            )}
-            {!freshAssignment && includeQuestNotes && options.quest.notes && (
-              <div className="simulation-context-preview">
-                <strong>Task notes included exactly as saved</strong>
-                <pre>{options.quest.notes}</pre>
-              </div>
-            )}
-            {!freshAssignment && (
-              <fieldset className="simulation-fieldset">
-                <legend>
-                  Library context <span>(optional Â· up to 5)</span>
-                </legend>
-                {options.items.length ? (
-                  options.items.map((item) => (
-                    <label className="simulation-check" key={item.id}>
-                      <input
-                        type="checkbox"
-                        checked={itemIds.includes(item.id)}
-                        onChange={() => toggleItem(item.id)}
-                        disabled={
-                          !itemIds.includes(item.id) && itemIds.length >= 5
-                        }
-                      />{" "}
+              {contextAvailability?.quest && (
+                <label className="simulation-check">
+                  <input
+                    type="checkbox"
+                    checked={contextSelection.quest}
+                    onChange={(event) =>
+                      setContextSelection(() => ({
+                        ...contextSelection,
+                        quest: event.target.checked,
+                      }))
+                    }
+                  />{" "}
+                  Include parent quest context
+                </label>
+              )}
+              {contextAvailability?.project && (
+                <label className="simulation-check">
+                  <input
+                    type="checkbox"
+                    checked={contextSelection.project}
+                    onChange={(event) =>
+                      setContextSelection(() => ({
+                        ...contextSelection,
+                        project: event.target.checked,
+                      }))
+                    }
+                  />{" "}
+                  Include project context
+                </label>
+              )}
+              {includeQuestNotes && options.quest.notes && (
+                <div className="simulation-context-preview">
+                  <strong>Task notes included exactly as saved</strong>
+                  <pre>{options.quest.notes}</pre>
+                </div>
+              )}
+            </fieldset>
+            <fieldset className="simulation-fieldset">
+              <legend>
+                Library context <span>(optional Â· up to 5)</span>
+              </legend>
+              {options.items.length ? (
+                options.items.map((item) => (
+                  <label className="simulation-check" key={item.id}>
+                    <input
+                      type="checkbox"
+                      checked={itemIds.includes(item.id)}
+                      onChange={() => toggleItem(item.id)}
+                      disabled={
+                        !itemIds.includes(item.id) && itemIds.length >= 5
+                      }
+                    />{" "}
+                    <span>{item.title}</span>
+                  </label>
+                ))
+              ) : (
+                <p className="simulation-muted">
+                  No library context available.
+                </p>
+              )}
+              {selectedItems.length > 0 && (
+                <details className="simulation-context-preview">
+                  <summary>
+                    Selected library context Â· {selectedItems.length}/5
+                  </summary>
+                  {selectedItems.map((item) => (
+                    <div key={item.id}>
                       <span>{item.title}</span>
-                    </label>
-                  ))
-                ) : (
-                  <p className="simulation-muted">
-                    No library context available.
-                  </p>
-                )}
-                {selectedItems.length > 0 && (
-                  <details className="simulation-context-preview">
-                    <summary>
-                      Selected library context Â· {selectedItems.length}/5
-                    </summary>
-                    {selectedItems.map((item) => (
-                      <div key={item.id}>
-                        <span>{item.title}</span>
-                        <pre>{item.body}</pre>
-                      </div>
-                    ))}
-                  </details>
-                )}
-              </fieldset>
-            )}
+                      <pre>{item.body}</pre>
+                    </div>
+                  ))}
+                </details>
+              )}
+            </fieldset>
             <label className="simulation-field">
               Companion
               <select
@@ -963,8 +1089,12 @@ function AssignmentDialog({
           >
             {freshAssignment
               ? pending
-                ? "Starting…"
-                : "Start"
+                ? preflight
+                  ? "Starting…"
+                  : "Checking assignment…"
+                : preflight
+                  ? "Start"
+                  : "Review assignment"
               : pending
                 ? preflight
                   ? "Assigning…"
@@ -1389,6 +1519,7 @@ export function SimulationRun({
       agentId: payload.run.agentId,
       goal: scope.goal,
       includeQuestNotes: scope.questNotes !== null,
+      context: scope.assignmentContext?.selection,
       items: scope.items.map(({ id, version }) => ({ id, version })),
       scenario: payload.run.scenario,
       harnessId: payload.run.harnessId,
@@ -1971,6 +2102,79 @@ export function SimulationRun({
           <div className="simulation-context-preview">
             <strong>Quest notes</strong>
             <pre>{scope.questNotes}</pre>
+          </div>
+        )}
+        {scope.assignmentContext && (
+          <div className="simulation-context-preview">
+            <strong>Selected parent context</strong>
+            <p className="simulation-muted">
+              Quest context:{" "}
+              {scope.assignmentContext.selection.quest ? "included" : "omitted"}
+              {" · "}
+              Project context:{" "}
+              {scope.assignmentContext.selection.project
+                ? "included"
+                : "omitted"}
+            </p>
+            {scope.assignmentContext.quest && (
+              <div>
+                <strong>
+                  Quest · {scope.assignmentContext.quest.title} · v
+                  {scope.assignmentContext.quest.version}
+                </strong>
+                <pre>
+                  {scope.assignmentContext.quest.notes || "No quest notes"}
+                </pre>
+              </div>
+            )}
+            {scope.assignmentContext.project && (
+              <div>
+                <strong>
+                  Project · {scope.assignmentContext.project.name} · v
+                  {scope.assignmentContext.project.version}
+                </strong>
+                <pre>
+                  {scope.assignmentContext.project.description ||
+                    "No project description"}
+                </pre>
+                {scope.assignmentContext.project.checkpoint && (
+                  <p className="simulation-muted">
+                    Checkpoint ·{" "}
+                    {scope.assignmentContext.project.checkpoint.nextAction}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {scope.assignmentPrompt && (
+          <div className="simulation-context-preview">
+            <strong>
+              Task delegation prompt · v{scope.assignmentPrompt.version}
+            </strong>
+            <pre>{scope.assignmentPrompt.body}</pre>
+          </div>
+        )}
+        {scope.workflowPrompt && (
+          <div className="simulation-context-preview">
+            <strong>
+              Workflow prompt · {scope.workflowPrompt.source} · v
+              {scope.workflowPrompt.version}
+            </strong>
+            <pre>{scope.workflowPrompt.body}</pre>
+          </div>
+        )}
+        {scope.crewAssets && scope.crewAssets.length > 0 && (
+          <div className="simulation-context-preview">
+            <strong>Crew assets</strong>
+            {scope.crewAssets.map((asset) => (
+              <div key={`${asset.kind}-${asset.id}-${asset.version}`}>
+                <span>
+                  {asset.kind} · {asset.name} · v{asset.version}
+                </span>
+                {asset.body && <pre>{asset.body}</pre>}
+              </div>
+            ))}
           </div>
         )}
         {scope.priorArtifact && (

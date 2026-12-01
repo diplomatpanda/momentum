@@ -36,6 +36,28 @@ function preflightFingerprint(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
 }
 
+function readContext(value: unknown): Assignment["context"] {
+  if (value === undefined) return undefined;
+  const { quest, project } = object(value);
+  if (typeof quest !== "boolean" || typeof project !== "boolean")
+    invalid("Choose which parent context to include.");
+  return { quest, project };
+}
+
+function readItems(value: unknown): Assignment["items"] {
+  if (!Array.isArray(value) || value.length > 5)
+    invalid("Select up to five Library references.");
+  const items = value.map((item: unknown) => {
+    const { id, version } = object(item);
+    if (!isItemId(id) || !positiveVersion(version))
+      invalid("The selected references are invalid.");
+    return { id, version };
+  });
+  if (new Set(items.map(({ id }) => id)).size !== items.length)
+    invalid("Select each reference once.");
+  return items;
+}
+
 export function readAssignment(value: unknown): Assignment {
   const input = object(value);
   if (
@@ -67,14 +89,8 @@ export function readAssignment(value: unknown): Assignment {
     invalid(
       "Check the goal, selected inputs, and permissions, then try again.",
     );
-  const items = input.items.map((item: unknown) => {
-    const { id, version } = object(item);
-    if (!isItemId(id) || !positiveVersion(version))
-      invalid("The selected references are invalid.");
-    return { id, version };
-  });
-  if (new Set(items.map(({ id }) => id)).size !== items.length)
-    invalid("Select each reference once.");
+  const items = readItems(input.items);
+  const context = readContext(input.context);
   return {
     requestId: input.requestId,
     questVersion: input.questVersion,
@@ -83,6 +99,7 @@ export function readAssignment(value: unknown): Assignment {
     harnessId: String(input.harnessId ?? "mock"),
     goal: input.goal,
     includeQuestNotes: input.includeQuestNotes,
+    ...(context ? { context } : {}),
     items,
     capabilityIds: input.capabilityIds,
     scenario: input.scenario,
@@ -113,6 +130,8 @@ export type AutoPreflightRequest = {
   goal: string;
   executionMode: AssignmentExecutionMode;
   includeQuestNotes?: boolean;
+  context?: Assignment["context"];
+  items?: Assignment["items"];
   workflowPromptKey?: import("./prompt-template").WorkflowPromptKey;
 };
 
@@ -139,12 +158,17 @@ export function readPreflightRequest(
       input.action !== undefined
     )
       invalid("Check the goal and try Auto assignment again.");
+    const context = readContext(input.context);
+    const items =
+      input.items === undefined ? undefined : readItems(input.items);
     return {
       selection: "auto",
       requestId,
       questVersion,
       goal: goal.trim(),
       executionMode,
+      ...(context ? { context } : {}),
+      ...(items ? { items } : {}),
       ...(typeof input.includeQuestNotes === "boolean"
         ? { includeQuestNotes: input.includeQuestNotes }
         : {}),

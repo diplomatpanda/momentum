@@ -1,5 +1,6 @@
 {
   "enabled_providers": ["momentum"],
+  "plugin": ["file:///etc/momentum/crew-search-plugin.mjs"],
   "model": "momentum/draft",
   "small_model": "momentum/draft",
   "default_agent": "momentum",
@@ -30,7 +31,7 @@
       "models": {
         "draft": {
           "name": "Local draft model",
-          "tool_call": false,
+          "tool_call": true,
           "limit": { "context": 8192, "output": 1024 }
         }
       }

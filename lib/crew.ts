@@ -1,4 +1,5 @@
 import type { RunStatus } from "./runs";
+import type { CrewAssetSnapshot } from "./crew-assignment";
 
 export const AGENT_TEMPLATES = [
   "scout",
@@ -32,6 +33,9 @@ export type AgentProfile = {
   queuedAssignments?: number;
   availabilityCheckedAt?: string | null;
   currentRun?: { id: string; status: RunStatus; title?: string };
+  assetRefs?: CrewAssetSnapshot[];
+  profileKind?: "built_in" | "custom";
+  archived: boolean;
 };
 
 export const disconnectedAgentStatus = {

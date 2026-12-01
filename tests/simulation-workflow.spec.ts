@@ -14,6 +14,7 @@ type Agent = {
 };
 type AssignmentOptions = {
   quest: { id: string; title: string; version: number; notes: string };
+  context?: { quest: boolean; project: boolean };
   agents: Agent[];
   items: Item[];
   workerAvailable: boolean;
@@ -82,6 +83,63 @@ async function createFixture(request: APIRequestContext, withItem = false) {
     expect(linked.ok()).toBeTruthy();
   }
   return { project, quest, item };
+}
+
+async function createGroupedFixture(
+  request: APIRequestContext,
+  withItem = false,
+) {
+  const projectResponse = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `Grouped run workflow ${crypto.randomUUID()}`,
+    },
+  });
+  expect(projectResponse.status()).toBe(201);
+  const project = (await projectResponse.json()).project as Project;
+  const groupResponse = await request.post("/api/quest-groups", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title: `Parent quest ${crypto.randomUUID()}`,
+      notes: "Parent context for delegation review.",
+      projectId: project.id,
+    },
+  });
+  expect(groupResponse.status()).toBe(201);
+  const group = (await groupResponse.json()).quest as {
+    id: string;
+  };
+  const taskResponse = await request.post("/api/tasks", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title: `Grouped simulation task ${crypto.randomUUID()}`,
+      notes: "Keep this task context visible in the review.",
+      projectId: project.id,
+      questGroupId: group.id,
+    },
+  });
+  expect(taskResponse.status()).toBe(201);
+  const quest = (await taskResponse.json()).task as Quest;
+  let item: Item | null = null;
+  if (withItem) {
+    const itemResponse = await request.post("/api/library", {
+      data: {
+        requestId: crypto.randomUUID(),
+        text: "A fixture note approved as task context.",
+      },
+    });
+    expect(itemResponse.status()).toBe(201);
+    item = (await itemResponse.json()).item as Item;
+    const linked = await request.post("/api/workspace-links", {
+      data: {
+        itemId: item.id,
+        destinationId: quest.id,
+        kind: "quest",
+      },
+    });
+    expect(linked.ok()).toBeTruthy();
+  }
+  return { project, quest, item, group };
 }
 
 async function archiveFixture(request: APIRequestContext, project: Project) {
@@ -715,7 +773,7 @@ test.describe("M3 simulation workflow", () => {
         0,
       );
       await expect(
-        dialog.getByRole("button", { name: "Review assignment" }),
+        dialog.getByRole("button", { name: "Start", exact: true }),
       ).toHaveCount(0);
       await page.setViewportSize({ width: 320, height: 844 });
       expect(
@@ -747,6 +805,24 @@ test.describe("M3 simulation workflow", () => {
         },
       );
       const start = dialog.getByRole("button", { name: "Start", exact: true });
+      const preflight = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .endsWith(`/api/quests/${fixture.quest.id}/runs/preflight`) &&
+          response.request().method() === "POST",
+      );
+      await dialog
+        .getByRole("button", { name: "Review assignment" })
+        .press("Enter");
+      await preflight;
+      await expect(
+        dialog.getByRole("heading", { name: "Review assignment" }),
+      ).toBeVisible();
+      await expect(
+        dialog.getByRole("heading", { name: "Review assignment" }),
+      ).toBeFocused();
+      expect(submissions).toEqual([]);
       await start.press("Enter");
       await expect(dialog.getByRole("alert")).toBeVisible();
       expect(submissions.map(({ status }) => status)).toEqual([201]);
@@ -823,6 +899,120 @@ test.describe("M3 simulation workflow", () => {
           },
         });
         expect(restored.ok()).toBeTruthy();
+      }
+      await archiveFixture(request, fixture.project);
+    }
+  });
+
+  test("reviews delegation scope and supports keyboard context opt-outs", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createGroupedFixture(request, true);
+    const options = await assignmentOptions(request, fixture.quest.id);
+    const companion = options.agents.find(
+      (entry) =>
+        entry.capabilityIds.includes("write_draft") &&
+        entry.capabilityIds.includes("read_library"),
+    )!;
+    expect(companion).toBeTruthy();
+    const endpoint = `/api/crew/${companion.id}`;
+    try {
+      if (companion.defaultHarnessId !== "mock") {
+        expect(
+          (
+            await request.patch(endpoint, {
+              data: { version: companion.version, defaultHarnessId: "mock" },
+            })
+          ).ok(),
+        ).toBeTruthy();
+      }
+      await page.goto(`/quests/${fixture.quest.id}`);
+      await page.getByRole("button", { name: "Assign simulation" }).click();
+      const dialog = page.getByRole("dialog", { name: "Assign simulation" });
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include task notes" }),
+      ).toBeChecked();
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include parent quest context" }),
+      ).toBeChecked();
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include project context" }),
+      ).toBeChecked();
+
+      await dialog
+        .getByRole("checkbox", { name: "Include task notes" })
+        .press("Space");
+      await dialog
+        .getByRole("checkbox", { name: "Include parent quest context" })
+        .press("Space");
+      await dialog
+        .getByRole("checkbox", { name: "Include project context" })
+        .press("Space");
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include task notes" }),
+      ).not.toBeChecked();
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include parent quest context" }),
+      ).not.toBeChecked();
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include project context" }),
+      ).not.toBeChecked();
+      await dialog
+        .getByLabel("Goal")
+        .fill("Draft a bounded delegation result.");
+      await dialog
+        .getByRole("checkbox", { name: fixture.item!.title })
+        .press("Space");
+
+      const preflight = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .endsWith(`/api/quests/${fixture.quest.id}/runs/preflight`) &&
+          response.request().method() === "POST",
+      );
+      await dialog
+        .getByRole("button", { name: "Review assignment", exact: true })
+        .press("Enter");
+      const preflightResponse = await preflight;
+      const preflightRequest = preflightResponse.request().postDataJSON();
+      expect(preflightRequest).toMatchObject({
+        includeQuestNotes: false,
+        context: { quest: false, project: false },
+        items: [{ id: fixture.item!.id, version: fixture.item!.version }],
+      });
+      await expect(
+        dialog.getByRole("heading", { name: "Review assignment" }),
+      ).toBeVisible();
+      await expect(
+        dialog.getByRole("heading", { name: "Review assignment" }),
+      ).toBeFocused();
+
+      await dialog
+        .getByRole("button", { name: "Edit assignment" })
+        .press("Enter");
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include task notes" }),
+      ).not.toBeChecked();
+      await expect(
+        dialog.getByRole("checkbox", { name: "Include parent quest context" }),
+      ).not.toBeChecked();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    } finally {
+      const { agent } = await (await request.get(endpoint)).json();
+      if (agent.defaultHarnessId !== companion.defaultHarnessId) {
+        expect(
+          (
+            await request.patch(endpoint, {
+              data: {
+                version: agent.version,
+                defaultHarnessId: companion.defaultHarnessId,
+              },
+            })
+          ).ok(),
+        ).toBeTruthy();
       }
       await archiveFixture(request, fixture.project);
     }

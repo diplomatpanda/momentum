@@ -151,7 +151,7 @@ test.describe("Cursor runner availability", () => {
       );
       const goal = dialog.getByLabel("Goal");
       const companion = dialog.getByRole("combobox", { name: "Companion" });
-      const start = dialog.getByRole("button", { name: "Start", exact: true });
+      const start = dialog.getByRole("button", { name: "Review assignment" });
       await expect(companion).toHaveValue("auto");
       await expect(start).toBeEnabled();
       await expect(

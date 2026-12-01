@@ -1,5 +1,9 @@
 import type { CompanionInstructions } from "../lib/harness";
 import type { GuidePeopleContext } from "../lib/db/people-agent-context";
+import type {
+  AssignmentContextSnapshot,
+  CrewAssetSnapshot,
+} from "../lib/crew-assignment";
 
 export type RunScenario = "draft" | "approval";
 export type RunStatus =
@@ -39,6 +43,8 @@ export type RunScope = {
   goal: string;
   questTitle: string;
   questNotes: string | null;
+  assignmentContext?: AssignmentContextSnapshot;
+  crewAssets?: CrewAssetSnapshot[];
   items: RunScopeItem[];
   capabilityIds: string[];
   revisionNote?: string;

@@ -156,10 +156,20 @@ test("OpenCode drafts, preserves revisions, and waits for acceptance", async ({
     await expect(dialog.getByLabel("Execution harness")).toHaveCount(0);
     await expect(
       dialog.getByRole("group", { name: /library context/i }),
-    ).toHaveCount(0);
+    ).toHaveCount(1);
     await mobile.screenshot({
       path: "output/playwright/m4-live/assignment-mobile.png",
     });
+    const preflight = mobile.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/quests/${quest.id}/runs/preflight`) &&
+        response.request().method() === "POST",
+    );
+    await dialog.getByRole("button", { name: "Review assignment" }).click();
+    await preflight;
+    await expect(
+      dialog.getByRole("heading", { name: "Review assignment" }),
+    ).toBeVisible();
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
     await expect(mobile).toHaveURL(/\/runs\/[0-9a-f-]+$/);
     const first = new URL(mobile.url()).pathname;
