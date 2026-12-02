@@ -60,10 +60,11 @@ field. Closing the dialog ends the batch.
 
 ## Library
 
-- The Library toolbar puts Browse, Review items, Search, Subtype, and Needs filing on one row. Saved links to Notes, Discover, and People still open those views.
-- Review items opens the reader for pending decisions. Subtype counts match the current search and filters.
+- The Library toolbar puts Browse, Review items, Search, Subtype, Tags, and Needs filing in one bar. Saved links to Notes, Discover, and People still open those views.
+- Review items opens the reader for pending decisions below the toolbar. Subtype and tag counts match the current search and filters.
 - Saved items use preview cards with their type, source, and available excerpt.
-- Search + filters by tag/type/status, note edits with autosave, and project link picker.
+- Tags opens a searchable group list with counts and an Untagged option. Delete moves a note to Archive and offers Undo. Scratch items appear in their own list.
+- Notes display formatted Markdown. Edit supports formatting, Markdown source, autosave, and draft recovery.
 - Settings → Archive lists archived items for individual restore. Daily retention removes eligible unlinked items after 30 days.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make task / Skip / Archive.
 - Library shows the saved source passage and linked tasks. The repair queue groups unresolved links by their literal target.

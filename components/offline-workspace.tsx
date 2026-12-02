@@ -1618,7 +1618,14 @@ function LibraryView({
   onRefreshPinned: (snapshot: StoredOfflineSnapshot) => Promise<void>;
   onRemovePinned: (snapshot: StoredOfflineSnapshot) => Promise<void>;
 }) {
-  const items = records.filter((record) => record.kind === "library");
+  const items = records.filter((record) => {
+    if (record.kind !== "library") return false;
+    const tags = valueOf(record, "tags");
+    return !(
+      Array.isArray(tags) &&
+      tags.some((tag) => String(tag).trim().toLowerCase() === "scratch")
+    );
+  });
   return (
     <>
       <section className={styles.panel}>

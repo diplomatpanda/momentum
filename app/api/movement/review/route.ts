@@ -2,6 +2,7 @@ import {
   getMovementReviewByContentId,
   getMovementReviewCounts,
   getMovementReviewItem,
+  getPendingLibraryReviewItem,
   listMovementReview,
 } from "../../../../lib/db/movement-review";
 import { isItemId, workspaceUnavailable } from "../../../../lib/db/http";
@@ -13,6 +14,13 @@ export async function GET(request: Request) {
   const state = params.get("state") ?? undefined;
   const sort = params.get("sort") === "oldest" ? "oldest" : "queue";
   const itemId = params.get("item");
+  const scope = params.get("scope");
+  const libraryScope = scope === "library" || params.get("from") === "library";
+  if (scope && scope !== "library")
+    return Response.json(
+      { error: "Choose a valid Review scope." },
+      { status: 400 },
+    );
   if (
     (state && !["pending", "kept", "deferred", "deleted"].includes(state)) ||
     (itemId !== null && !isItemId(itemId))
@@ -23,25 +31,32 @@ export async function GET(request: Request) {
     );
   try {
     const selected = itemId
-      ? ((await getMovementReviewItem(itemId)) ??
-        (await getMovementReviewByContentId(itemId)))
+      ? libraryScope
+        ? await getPendingLibraryReviewItem(itemId)
+        : ((await getMovementReviewItem(itemId)) ??
+          (await getMovementReviewByContentId(itemId)))
       : null;
-    if (itemId && !selected && !state)
+    if (itemId && !selected && !state && !libraryScope)
       return Response.json(
         { error: "Review item not found." },
         { status: 404 },
       );
     const items = await listMovementReview({
-      state: state ?? selected?.state,
+      // Library Review is an explicit pending queue. Do not let a stale item
+      // or a caller-provided lane broaden that queue.
+      state: libraryScope ? "pending" : (state ?? selected?.state),
       limit: 500,
       sort,
+      excludeScratch: libraryScope,
     });
     // Keep the lane totals available for deep links and lane switches too, so
     // the archive never looks empty merely because the current lane is scoped.
-    const counts = await getMovementReviewCounts();
+    const counts = await getMovementReviewCounts({
+      excludeScratch: libraryScope,
+    });
     if (
       selected &&
-      (!state || selected.state === state) &&
+      (!state || libraryScope || selected.state === state) &&
       !items.some(({ id }) => selected.id === id)
     )
       items.push(selected);

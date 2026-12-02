@@ -112,16 +112,16 @@ export default async function LibraryItemPage({
           <blockquote>{passage}</blockquote>
         </section>
       )}
-      <LibraryReviewEntry
-        itemId={id}
-        review={item.kind === "Review"}
-        archived={item.status === "archived"}
-      />
       <LibraryItemEditor
         key={`${id}:${item.version}`}
         initialItem={editorItem}
         destinations={projects ? destinations : null}
         projects={projects ?? []}
+      />
+      <LibraryReviewEntry
+        itemId={id}
+        review={item.kind === "Review"}
+        archived={item.status === "archived"}
       />
       {item.noteSubtypes.includes("link") && item.originalUrl && (
         <LibraryItemPreview

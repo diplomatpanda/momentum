@@ -1,6 +1,7 @@
 "use client";
 
 import { Archive, ArrowLeft, ExternalLink, RotateCcw } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   useCallback,
@@ -15,6 +16,14 @@ import { libraryNoteSubtypes } from "../lib/library-note";
 import type { LibraryDestinations } from "../lib/workspace-library";
 import { LibraryItemLinks } from "./workspace-library";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
+import MarkdownNoteRenderer from "./markdown-note-renderer";
+
+const MarkdownNoteEditor = dynamic(() => import("./markdown-note-editor"), {
+  ssr: false,
+  loading: () => (
+    <div className="markdown-note-editor-loading">Loading editor…</div>
+  ),
+});
 
 export type LibraryEditorItem = {
   id: string;
@@ -91,30 +100,15 @@ function changedFieldLabels(fields: Fields, base: Fields) {
 function noteOutline(body: string) {
   return body
     .split(/\r?\n/)
-    .map((line) => line.match(/^#{1,3}\s+(.+?)\s*#*$/))
-    .filter((match): match is RegExpMatchArray => Boolean(match?.[1]))
-    .map((match, index) => ({
-      id: `note-heading-${index + 1}`,
-      label: match[1].trim(),
-    }));
-}
-
-function noteAnchors(body: string) {
-  return body
-    .split(/\r?\n/)
     .map((line, index) => {
-      const trimmed = line.trim();
-      if (!trimmed) return null;
-      const headingMatch = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
-      return {
-        id: headingMatch
-          ? `note-heading-${index + 1}`
-          : `source-line-${index + 1}`,
-        label: (headingMatch?.[1] ?? trimmed).trim(),
-        kind: headingMatch ? ("heading" as const) : ("paragraph" as const),
-      };
+      const match = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
+      return match
+        ? { id: `note-heading-${index + 1}`, label: match[1].trim() }
+        : null;
     })
-    .filter((anchor): anchor is NonNullable<typeof anchor> => Boolean(anchor));
+    .filter((heading): heading is { id: string; label: string } =>
+      Boolean(heading),
+    );
 }
 
 function parseFields(
@@ -255,7 +249,6 @@ export default function LibraryItemEditor({
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
   const [readingMode, setReadingMode] = useState(false);
-  const [copyAnchorStatus, setCopyAnchorStatus] = useState("");
   const archived = item.status === "archived";
   const defaultBackHref = archived ? "/settings/archive" : "/library";
   const backHref = useSyncExternalStore(
@@ -285,8 +278,6 @@ export default function LibraryItemEditor({
   const blocked = feedback.state === "conflict" || feedback.state === "saving";
   const conflict = feedback.state === "conflict" ? feedback.current : null;
   const outline = noteOutline(item.body);
-  const anchors = noteAnchors(item.body);
-  const bodyLines = item.body.split(/\r?\n/);
   const pendingFields = draft
     ? changedFieldLabels(draft.fields, draft.base)
     : [];
@@ -633,28 +624,95 @@ export default function LibraryItemEditor({
       </Link>
       <div className="library-editor-heading">
         <div>
-          <p className="eyebrow">
-            {archived
-              ? "Archived"
-              : review
-                ? "Review item"
-                : note
-                  ? "Saved note"
-                  : "Saved link"}
-          </p>
+          {(archived || review || !note) && (
+            <p className="eyebrow">
+              {archived ? "Archived" : review ? "Review item" : "Saved link"}
+            </p>
+          )}
           <h1 ref={heading} tabIndex={-1}>
-            {editing ? "Edit saved item" : item.title}
+            {item.title}
           </h1>
         </div>
-        {!editing && note && (
-          <button
-            type="button"
-            className="secondary-button"
-            aria-pressed={readingMode}
-            onClick={() => setReadingMode((current) => !current)}
-          >
-            {readingMode ? "Exit reading mode" : "Reading mode"}
-          </button>
+        {editing ? (
+          <div className="editor-toolbar">
+            <p className="editor-save-status" role="status">
+              {feedback.state === "saving" && "Saving…"}
+              {feedback.state === "saved" && "Saved"}
+              {feedback.state === "idle" && dirty && "Changes pending"}
+            </p>
+            <div className="editor-actions">
+              {feedback.state === "error" && (
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  disabled={invalidTitle}
+                  onClick={() => void save()}
+                >
+                  Retry
+                </button>
+              )}
+              {recovered && (
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  disabled={feedback.state === "saving"}
+                  onClick={() => loadLatest(conflict ?? item)}
+                >
+                  Discard draft
+                </button>
+              )}
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={blocked || invalidTitle || invalidReviewPriority}
+                onClick={() => void save(true)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="library-note-page-actions">
+            {!readingMode && (
+              <div className="editor-actions">
+                {!archived && (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={blocked}
+                    onClick={beginEdit}
+                  >
+                    Edit
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  disabled={blocked}
+                  onClick={() =>
+                    void changeStatus(archived ? "active" : "archived")
+                  }
+                >
+                  {archived ? (
+                    <RotateCcw size={16} aria-hidden="true" />
+                  ) : (
+                    <Archive size={16} aria-hidden="true" />
+                  )}
+                  {archived ? "Restore" : "Archive"}
+                </button>
+              </div>
+            )}
+            {note && (
+              <button
+                type="button"
+                className="secondary-button"
+                aria-pressed={readingMode}
+                onClick={() => setReadingMode((current) => !current)}
+              >
+                {readingMode ? "Exit reading mode" : "Reading mode"}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -741,11 +799,12 @@ export default function LibraryItemEditor({
           )}
           {note ? (
             <>
-              <label htmlFor="library-item-body">Note text</label>
-              <textarea
+              <span className="editor-field-label">Note text</span>
+              <MarkdownNoteEditor
                 id="library-item-body"
                 value={draft.fields.body}
-                onChange={(event) => changeField("body", event.target.value)}
+                onChange={(value) => changeField("body", value)}
+                disabled={blocked}
               />
             </>
           ) : (
@@ -862,48 +921,11 @@ export default function LibraryItemEditor({
               {tagMessage ?? "Tags are lowercase, up to 40 characters each."}
             </p>
           </div>
-          <div className="editor-toolbar">
-            <p className="editor-save-status" role="status">
-              {feedback.state === "saving" && "Saving…"}
-              {feedback.state === "saved" && "Saved"}
-              {feedback.state === "idle" && dirty && "Changes pending"}
-            </p>
-            <div className="editor-actions">
-              {feedback.state === "error" && (
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  disabled={invalidTitle}
-                  onClick={() => void save()}
-                >
-                  Retry
-                </button>
-              )}
-              {recovered && (
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  disabled={feedback.state === "saving"}
-                  onClick={() => loadLatest(conflict ?? item)}
-                >
-                  Discard draft
-                </button>
-              )}
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={blocked || invalidTitle || invalidReviewPriority}
-                onClick={() => void save(true)}
-              >
-                Done
-              </button>
-            </div>
-          </div>
         </div>
       ) : (
         <>
           {outline.length > 0 && (
-            <details className="library-note-outline" open={!readingMode}>
+            <details className="library-note-outline">
               <summary>Note outline</summary>
               <nav aria-label="Note headings">
                 <ol>
@@ -916,72 +938,18 @@ export default function LibraryItemEditor({
               </nav>
             </details>
           )}
-          {anchors.length > 0 && (
-            <nav
-              className="library-note-link-tools"
-              aria-label="Copy note links"
-            >
-              <span>Copy a direct link:</span>
-              <ul>
-                {anchors.map((anchor) => (
-                  <li key={anchor.id}>
-                    <button
-                      type="button"
-                      className="button button-ghost"
-                      onClick={() => {
-                        const url = new URL(window.location.href);
-                        url.hash = anchor.id;
-                        const copy = navigator.clipboard?.writeText(
-                          url.toString(),
-                        );
-                        if (!copy) {
-                          setCopyAnchorStatus(
-                            "Copy is unavailable. Select the link from the address bar.",
-                          );
-                          return;
-                        }
-                        void copy.then(
-                          () =>
-                            setCopyAnchorStatus(
-                              `${anchor.kind === "heading" ? "Heading" : "Paragraph"} link copied.`,
-                            ),
-                          () =>
-                            setCopyAnchorStatus(
-                              "Copy is unavailable. Select the link from the address bar.",
-                            ),
-                        );
-                      }}
-                    >
-                      Copy {anchor.kind} link: {anchor.label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {copyAnchorStatus && (
-                <span role="status">{copyAnchorStatus}</span>
-              )}
-            </nav>
-          )}
-          <pre id="note-body" className="capture-raw">
-            {bodyLines.map((line, index) => {
-              const headingMatch = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
-              return (
-                <span
-                  key={`${index}-${line}`}
-                  id={
-                    headingMatch
-                      ? `note-heading-${index + 1}`
-                      : line.trim()
-                        ? `source-line-${index + 1}`
-                        : undefined
-                  }
-                >
+          {note ? (
+            <MarkdownNoteRenderer body={item.body} />
+          ) : (
+            <pre id="note-body" className="capture-raw">
+              {item.body.split("\n").map((line, index, lines) => (
+                <span id={`source-line-${index + 1}`} key={index}>
                   {line}
-                  {index < bodyLines.length - 1 ? "\n" : ""}
+                  {index < lines.length - 1 ? "\n" : ""}
                 </span>
-              );
-            })}
-          </pre>
+              ))}
+            </pre>
+          )}
           {!readingMode && item.originalUrl && (
             <p>
               <a
@@ -1011,35 +979,6 @@ export default function LibraryItemEditor({
                 ))}
               </div>
             </section>
-          )}
-          {!readingMode && (
-            <div className="editor-actions">
-              {!archived && (
-                <button
-                  type="button"
-                  className="button button-primary"
-                  disabled={blocked}
-                  onClick={beginEdit}
-                >
-                  Edit
-                </button>
-              )}
-              <button
-                type="button"
-                className="button button-ghost"
-                disabled={blocked}
-                onClick={() =>
-                  void changeStatus(archived ? "active" : "archived")
-                }
-              >
-                {archived ? (
-                  <RotateCcw size={16} aria-hidden="true" />
-                ) : (
-                  <Archive size={16} aria-hidden="true" />
-                )}
-                {archived ? "Restore" : "Archive"}
-              </button>
-            </div>
           )}
           {feedback.state === "saved" && feedback.text && (
             <p className="form-note" role="status">

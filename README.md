@@ -18,9 +18,9 @@ After converting a Scratch item to a Task, add it to This Week from Tasks or fro
 
 ## Search and tag saved items
 
-Use the search controls in Library, Tasks, and the offline workspace to find saved records. Library results open their saved records and support filters for type and exact tag, or archived items.
+Use the search controls in Library, Tasks, and the offline workspace to find saved records. Library results open their saved records. Use the **Tags** icon to search tag groups, view counts, and open a group. Move a Scratch item to **Note** when you want it in Library.
 
-On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items. Open **Settings → Archive** to search for and restore archived items. The worker removes unlinked items after 30 days in Archive. Items with saved links, stored attachments or workflow history stay available.
+On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Select **Edit** on a note to format its Markdown and switch to source when needed. **Delete** on a note card moves it to Archive and offers Undo. Open **Settings → Archive** to search for and restore archived items. The worker removes unlinked items after 30 days in Archive. Items with saved links, stored attachments or workflow history stay available.
 
 Browse, Notes, and Archive load 25 cards at a time. Select
 **Load more** to reach older items. Returning from a saved item restores the
@@ -53,7 +53,7 @@ the filter and returns later.
 
 ## Work through a review list
 
-Open **Library → Review items** to enter the reader for pending decisions. Choose **Review** on a Scratch item to add it to the queue.
+Open **Library → Review items** to open the reader for pending decisions below the Library toolbar. Choose **Review** on a Scratch item to add it to the queue.
 
 Read the item and its inline text preview, then defer it or turn it into a
 saved note, task, or project. Open the standalone Movement Review reader to convert a deferred item.

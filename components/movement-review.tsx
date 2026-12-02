@@ -90,11 +90,14 @@ export function MovementReviewWorkspace({
   initialLane = "pending",
   initialPosition,
   pendingOnly = false,
+  embedded = false,
 }: {
   initialItemId?: string;
   initialLane?: ReviewLane;
   initialPosition?: number;
   pendingOnly?: boolean;
+  /** Render the pending queue inside the Library page rather than standalone. */
+  embedded?: boolean;
 }) {
   const [items, setItems] = useState<MovementReviewItem[]>([]);
   const [index, setIndex] = useState(0);
@@ -151,6 +154,7 @@ export function MovementReviewWorkspace({
         state: pendingOnly ? "pending" : requestedId ? "" : lane,
       });
       if (!query.get("state")) query.delete("state");
+      if (pendingOnly) query.set("scope", "library");
       if (requestedId) query.set("item", requestedId);
       const body = await api<
         | {
@@ -538,7 +542,9 @@ export function MovementReviewWorkspace({
             base +
             encodeURIComponent(id) +
             `?fromReview=1&${returnQuery.toString()}`,
-          returnHref: `/movement/review?${returnQuery.toString()}`,
+          returnHref: embedded
+            ? `/library?view=review&${returnQuery.toString()}`
+            : `/movement/review?${returnQuery.toString()}`,
           label: kind === "quest" ? "Open task" : "Open " + kind,
         });
       }
@@ -586,7 +592,11 @@ export function MovementReviewWorkspace({
   const showConversions = lane === "pending" || lane === "deferred";
 
   return (
-    <div className="movement-review" data-testid="movement-review">
+    <div
+      className={`movement-review${embedded ? " movement-review-embedded" : ""}`}
+      data-testid="movement-review"
+      data-embedded={embedded ? "true" : undefined}
+    >
       {!pendingOnly && (
         <nav className="movement-review-lanes" aria-label="Review list status">
           {(Object.keys(laneLabels) as ReviewLane[]).map((value) => (
@@ -619,9 +629,11 @@ export function MovementReviewWorkspace({
           ))}
         </nav>
       )}
-      <p className="movement-review-guide-link">
-        <Link href="/movement">Review guide</Link>
-      </p>
+      {!embedded && (
+        <p className="movement-review-guide-link">
+          <Link href="/movement">Review guide</Link>
+        </p>
+      )}
       <p className="tiny-note" aria-label="Optional keyboard shortcuts">
         Shortcuts: N / → next · P / ← previous · D defer
       </p>

@@ -3,6 +3,7 @@ import { libraryUnavailable } from "../../../../lib/db/http";
 import {
   countLibraryCards,
   countLibraryNoteSubtypes,
+  countLibraryTags,
   listLibraryCardRows,
   type ContentItemStatusFilter,
   type LibraryCardPosition,
@@ -50,6 +51,7 @@ function cursorPosition(
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const query = (params.get("q") ?? "").trim();
+  const requestedScope = params.get("scope");
   const requestedSort = params.get("sort") ?? "relevance";
   const requestedStatus = params.get("status") ?? "active";
   const requestedKind = params.get("kind");
@@ -68,6 +70,13 @@ export async function GET(request: Request) {
   const archiveMonth = params.get("archiveMonth")?.trim() || undefined;
   const outstanding = params.get("outstanding") === "true";
   const unfiled = params.get("unfiled") === "true";
+  const untagged = params.get("untagged") === "true";
+  const scope = requestedScope === "library" ? "library" : undefined;
+  if (requestedScope !== null && scope === undefined)
+    return Response.json(
+      { error: "Choose the library scope." },
+      { status: 400 },
+    );
   const kinds = new Map<string, LibraryContentKind>([
     ["note", "Note"],
     ["link", "Link"],
@@ -116,6 +125,7 @@ export async function GET(request: Request) {
     const key = createHash("sha256")
       .update(
         JSON.stringify([
+          scope,
           query,
           statusFilter,
           kind,
@@ -125,6 +135,7 @@ export async function GET(request: Request) {
           archiveMonth,
           outstanding,
           unfiled,
+          untagged,
           subtype,
           requestedSort,
         ]),
@@ -139,6 +150,7 @@ export async function GET(request: Request) {
       );
 
     const filters = {
+      excludeScratch: scope === "library",
       query,
       kind,
       statusFilter,
@@ -148,13 +160,15 @@ export async function GET(request: Request) {
       archiveMonth,
       outstanding,
       unfiled,
+      untagged,
       sort: requestedSort,
       subtype: subtype ?? undefined,
     } as const;
-    const [rows, total, subtypeCounts] = await Promise.all([
+    const [rows, total, subtypeCounts, facets] = await Promise.all([
       listLibraryCardRows(filters, after),
       after ? undefined : countLibraryCards(filters),
       after ? undefined : countLibraryNoteSubtypes(filters),
+      scope === "library" && !after ? countLibraryTags(filters) : undefined,
     ]);
     const page = rows.slice(0, 25);
     const last = rows.length > page.length ? page.at(-1) : undefined;
@@ -213,6 +227,7 @@ export async function GET(request: Request) {
         : null,
       total,
       ...(subtypeCounts ? { subtypeCounts } : {}),
+      ...(facets ?? {}),
     };
     return Response.json(response, {
       headers: { "Cache-Control": "no-store" },

@@ -23,7 +23,8 @@ test("Library keeps the icon toolbar focused and removes retired controls", asyn
   await mockLibrary(page);
   await page.goto("/library");
 
-  const views = page.getByRole("navigation", { name: "Library views" });
+  const toolbar = page.getByRole("group", { name: "Library toolbar" });
+  const views = toolbar.getByRole("navigation", { name: "Library views" });
   await expect(
     views.getByRole("link", { name: "Browse", exact: true }),
   ).toBeVisible();
@@ -37,7 +38,7 @@ test("Library keeps the icon toolbar focused and removes retired controls", asyn
     views.getByRole("link", { name: "People", exact: true }),
   ).toHaveCount(0);
 
-  for (const name of ["Search Library", "Subtype", "Needs filing"]) {
+  for (const name of ["Search Library", "Subtype", "Tags", "Needs filing"]) {
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect(
@@ -84,6 +85,7 @@ test("Library toolbar fits on a 320px viewport", async ({ page }) => {
     "Review items",
     "Search Library",
     "Subtype",
+    "Tags",
     "Needs filing",
   ]) {
     const control = page.getByRole(
@@ -102,11 +104,11 @@ test("Library toolbar fits on a 320px viewport", async ({ page }) => {
 });
 
 test("Library Review enters the pending reader directly", async ({ page }) => {
-  await page.route("**/api/movement/review?state=pending", (route) =>
+  await page.route("**/api/movement/review?**", (route) =>
     route.fulfill({ json: { counts: { pending: 0 }, items: [] } }),
   );
   await page.goto("/library?view=review");
-  await expect(page).toHaveURL(/\/movement\/review\?from=library$/);
+  await expect(page).toHaveURL(/\/library\?view=review$/);
   await expect(page.locator("[data-testid=movement-review]")).toBeVisible();
   await expect(page.getByText("No decisions are waiting.")).toBeVisible();
   await expect(
@@ -118,6 +120,20 @@ test("Library Review enters the pending reader directly", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: "Start reviewing", exact: true }),
   ).toHaveCount(0);
+});
+
+test("previous Library Review links retain item and position when redirected", async ({
+  request,
+}) => {
+  const item = crypto.randomUUID();
+  const response = await request.get("/movement/review", {
+    params: { from: "library", item, position: "4" },
+    maxRedirects: 0,
+  });
+  expect(response.status()).toBe(307);
+  expect(response.headers().location).toBe(
+    `/library?view=review&item=${item}&position=4`,
+  );
 });
 
 test("old Archive links redirect to Settings and preserve filters", async ({

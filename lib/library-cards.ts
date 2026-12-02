@@ -25,11 +25,14 @@ export type LibraryCardsResponse = {
   nextCursor: string | null;
   total?: number;
   subtypeCounts?: Record<string, number>;
+  tagCounts?: Array<{ tag: string; count: number }>;
+  untaggedCount?: number;
 };
 
 export type LibraryCardPage = LibraryCardsResponse;
 
 export type LibraryCardsFilter = {
+  scope?: "library";
   q?: string;
   kind?: Lowercase<LibraryContentKind>;
   subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
@@ -41,12 +44,14 @@ export type LibraryCardsFilter = {
   archiveMonth?: string;
   outstanding?: boolean;
   unfiled?: boolean;
+  untagged?: boolean;
   sort?: "relevance" | "recent";
   cursor?: string;
 };
 
 export function libraryCardsQuery(filter: LibraryCardsFilter) {
   const params = new URLSearchParams();
+  if (filter.scope) params.set("scope", filter.scope);
   if (filter.q) params.set("q", filter.q);
   if (filter.kind) params.set("kind", filter.kind);
   if (filter.subtype) {
@@ -63,6 +68,7 @@ export function libraryCardsQuery(filter: LibraryCardsFilter) {
   if (filter.archiveMonth) params.set("archiveMonth", filter.archiveMonth);
   if (filter.outstanding) params.set("outstanding", "true");
   if (filter.unfiled) params.set("unfiled", "true");
+  if (filter.untagged) params.set("untagged", "true");
   if (filter.sort) params.set("sort", filter.sort);
   if (filter.cursor) params.set("cursor", filter.cursor);
   return params.toString();
@@ -101,6 +107,20 @@ export async function readLibraryCards(
     ...(typeof payload.total === "number" ? { total: payload.total } : {}),
     ...(payload.subtypeCounts && typeof payload.subtypeCounts === "object"
       ? { subtypeCounts: payload.subtypeCounts as Record<string, number> }
+      : {}),
+    ...(Array.isArray(payload.tagCounts)
+      ? {
+          tagCounts: payload.tagCounts.filter(
+            (entry): entry is { tag: string; count: number } =>
+              Boolean(entry) &&
+              typeof entry === "object" &&
+              typeof (entry as { tag?: unknown }).tag === "string" &&
+              typeof (entry as { count?: unknown }).count === "number",
+          ),
+        }
+      : {}),
+    ...(typeof payload.untaggedCount === "number"
+      ? { untaggedCount: payload.untaggedCount }
       : {}),
   };
 }

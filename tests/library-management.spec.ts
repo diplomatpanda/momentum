@@ -111,21 +111,25 @@ test("editor keeps a draft through a failed request and a reload", async ({
     await page.goto(path);
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const text = "  Edited note\nSecond line  ";
-    await page.getByLabel("Note text").fill(text);
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    const sourceBody = page.locator("textarea.markdown-note-source");
+    await sourceBody.fill(text);
     await expect(
       page.getByRole("button", { name: "Retry", exact: true }),
     ).toBeVisible();
-    await expect(page.getByLabel("Note text")).toHaveValue(text);
+    await expect(sourceBody).toHaveValue(text);
     await page.reload();
     const edit = page.getByRole("button", { name: "Edit", exact: true });
     if (await edit.isVisible()) await edit.click();
-    await expect(page.getByLabel("Note text")).toHaveValue(text);
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(sourceBody).toHaveValue(text);
     await page.unroute("**/api/library/" + item.id);
     const retry = page.getByRole("button", { name: "Retry", exact: true });
     if (await retry.isVisible()) await retry.click();
     await page.getByRole("button", { name: "Done", exact: true }).click();
-    await expect(page.locator(".capture-raw")).toBeVisible();
-    expect(await page.locator(".capture-raw").textContent()).toBe(text);
+    await expect(page.locator("#note-body")).toContainText("Second line");
+    const savedBody = await request.get("/api/library/" + item.id);
+    expect((await savedBody.json()).item.body).toBe(text);
 
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     for (const width of [320, 393, 768, 1024, 1440]) {

@@ -121,7 +121,7 @@ function matchesText(pattern: string) {
   );
 }
 
-type LibraryMatch = {
+export type LibraryMatch = {
   query?: string;
   sort?: "relevance" | "recent";
   statusFilter?: ContentItemStatusFilter;
@@ -133,6 +133,10 @@ type LibraryMatch = {
   archiveMonth?: string;
   outstanding?: boolean;
   unfiled?: boolean;
+  /** Match only items with no user-visible tags. */
+  untagged?: boolean;
+  /** Exclude the internal Scratch capture tag from this view. */
+  excludeScratch?: boolean;
   subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
 };
 
@@ -145,12 +149,25 @@ function matchesSubtype(subtype: LibraryNoteSubtype) {
     : tagged;
 }
 
+function matchesUserTag(tag: string) {
+  return sql`EXISTS (
+    SELECT 1 FROM unnest(${contentItems.tags}) AS normalized_tag(tag)
+    WHERE lower(trim(normalized_tag.tag)) = ${tag}
+  )`;
+}
+
 function libraryMatch(options: LibraryMatch) {
   const query = options.query?.trim() ?? "";
   const pattern = literalPattern(query);
   return {
     conditions: [
       eq(contentItems.ownerKey, "local"),
+      options.excludeScratch
+        ? sql`NOT EXISTS (
+            SELECT 1 FROM unnest(${contentItems.tags}) AS scratch_tag(tag)
+            WHERE lower(trim(scratch_tag.tag)) = ${scratchTag}
+          )`
+        : undefined,
       options.statusFilter && options.statusFilter !== "all"
         ? eq(contentItems.status, options.statusFilter)
         : undefined,
@@ -162,16 +179,10 @@ function libraryMatch(options: LibraryMatch) {
           : undefined,
       options.tags?.length
         ? options.tagMode === "any"
-          ? sql`${contentItems.tags} && ARRAY[${sql.join(
-              options.tags.map((tag) => sql`${tag}`),
-              sql`, `,
-            )}]::text[]`
-          : sql`${contentItems.tags} @> ARRAY[${sql.join(
-              options.tags.map((tag) => sql`${tag}`),
-              sql`, `,
-            )}]::text[]`
+          ? sql`(${sql.join(options.tags.map(matchesUserTag), sql` OR `)})`
+          : sql`(${sql.join(options.tags.map(matchesUserTag), sql` AND `)})`
         : options.tag
-          ? sql`${contentItems.tags} @> ARRAY[${options.tag}]::text[]`
+          ? matchesUserTag(options.tag)
           : undefined,
       options.unresolved
         ? sql`EXISTS (
@@ -203,6 +214,14 @@ function libraryMatch(options: LibraryMatch) {
               WHERE rcm.owner_key='local' AND rcm.item_id=${contentItems.id}
                 AND rcm.member_status='active'
             )`
+        : undefined,
+      options.untagged
+        ? sql`NOT EXISTS (
+            SELECT 1 FROM unnest(${contentItems.tags}) AS visible_tag(tag)
+            WHERE lower(trim(visible_tag.tag)) <> 'scratch'
+              AND lower(trim(visible_tag.tag)) NOT LIKE 'subtype:%'
+              AND lower(trim(visible_tag.tag)) NOT LIKE 'type:%'
+          )`
         : undefined,
       ...(options.subtype
         ? (Array.isArray(options.subtype)
@@ -244,6 +263,58 @@ export async function countLibraryNoteSubtypes(options: LibraryMatch) {
     .from(contentItems)
     .where(and(...libraryMatch({ ...options, subtype: undefined }).conditions));
   return counts;
+}
+
+/**
+ * Return user-facing tag facets for the current Library scope.
+ *
+ * The selected tag and untagged state are intentionally removed while building
+ * the facet base so each count answers "what would I get if I selected this
+ * tag?" while preserving every other active filter.
+ */
+export async function countLibraryTags(options: LibraryMatch) {
+  const { db } = getDb();
+  const facetOptions = {
+    ...options,
+    tag: undefined,
+    tags: undefined,
+    untagged: undefined,
+  } satisfies LibraryMatch;
+  const base = and(...libraryMatch(facetOptions).conditions);
+  const [tagRows, untagged] = await Promise.all([
+    db.execute<{ tag: string; count: number }>(sql`
+      SELECT lower(trim(user_tag.tag)) AS tag,
+             count(DISTINCT content_items.id)::int AS count
+      FROM content_items
+      CROSS JOIN LATERAL unnest(content_items.tags) AS user_tag(tag)
+      WHERE ${base}
+        AND lower(trim(user_tag.tag)) <> 'scratch'
+        AND lower(trim(user_tag.tag)) NOT LIKE 'subtype:%'
+        AND lower(trim(user_tag.tag)) NOT LIKE 'type:%'
+      GROUP BY lower(trim(user_tag.tag))
+      ORDER BY count(DISTINCT content_items.id) DESC,
+               lower(trim(user_tag.tag)) ASC
+    `),
+    db.$count(
+      contentItems,
+      and(
+        ...libraryMatch(facetOptions).conditions,
+        sql`NOT EXISTS (
+          SELECT 1 FROM unnest(${contentItems.tags}) AS visible_tag(tag)
+          WHERE lower(trim(visible_tag.tag)) <> 'scratch'
+            AND lower(trim(visible_tag.tag)) NOT LIKE 'subtype:%'
+            AND lower(trim(visible_tag.tag)) NOT LIKE 'type:%'
+        )`,
+      ),
+    ),
+  ]);
+  return {
+    tagCounts: tagRows.map((row) => ({
+      tag: String(row.tag),
+      count: Number(row.count),
+    })),
+    untaggedCount: Number(untagged),
+  };
 }
 
 export async function listLibraryCardRows(
@@ -339,6 +410,7 @@ export function listScratchItems(
     statusFilter: "active",
     tag: scratchTag,
     query: options.query,
+    excludeScratch: false,
   });
   const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
   const offset = Math.max(options.offset ?? 0, 0);
@@ -370,6 +442,7 @@ export async function listScratchPage(
     statusFilter: "active",
     tag: scratchTag,
     query: options.query,
+    excludeScratch: false,
   });
   const cursor = options.after
     ? options.sort === "oldest"

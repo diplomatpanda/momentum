@@ -3,19 +3,21 @@
 import {
   type ComponentPropsWithRef,
   type KeyboardEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { FolderInput, Search, Tag } from "lucide-react";
+import { FolderInput, Search, Shapes, Tags } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { LibraryScreen, libraryTabHref, type LibraryTab } from "./screens";
 import { LibraryDiscover } from "./library-discover";
 import { PeopleView } from "./people-view";
 import { useCamp } from "./camp";
+import { Dialog } from "./camp-dialog";
 import {
   LIBRARY_INVALIDATED_EVENT,
   notifyLibraryCardsChanged,
@@ -26,7 +28,7 @@ import {
 } from "../lib/library-cards";
 import type { LibraryNoteSubtype } from "../lib/library-note";
 
-type LibraryPanel = "search" | "subtype";
+type LibraryPanel = "search" | "subtype" | "tags";
 
 function LibraryAction({
   label,
@@ -57,6 +59,8 @@ type PageState = {
   loadMoreError: string | null;
   total?: number;
   subtypeCounts?: Record<string, number>;
+  tagCounts?: LibraryCardsResponse["tagCounts"];
+  untaggedCount?: number;
 };
 
 const libraryPositionKey = "momentum:library-position";
@@ -97,8 +101,11 @@ function pageFilter(
   archiveMonth: string,
   unfiled: boolean,
   archiveKind: string,
+  untagged: boolean,
 ): LibraryCardsFilter {
   return {
+    ...(tab !== "Archived" ? { scope: "library" as const } : {}),
+    ...(untagged && tab !== "Archived" ? { untagged: true } : {}),
     ...(query ? { q: query } : {}),
     ...(tab === "Notes" ? { sort } : {}),
     ...(tag ? { tag } : {}),
@@ -123,7 +130,13 @@ function sameCardPage(a: LibraryCard[], b: LibraryCard[]) {
   );
 }
 
-export function SavedLibrary({ archive = false }: { archive?: boolean }) {
+export function SavedLibrary({
+  archive = false,
+  reviewContent,
+}: {
+  archive?: boolean;
+  reviewContent?: ReactNode;
+}) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { openCapture } = useCamp();
@@ -137,14 +150,21 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
         ? "Discover"
         : view === "notes"
           ? "Notes"
-          : "Browse";
+          : view === "review"
+            ? "Review"
+            : "Browse";
   const person = tab === "People" ? searchParams.get("person") : null;
   const query = searchParams.get("q")?.trim() ?? "";
   const tag = searchParams.get("tag")?.trim() ?? "";
-  const tags = searchParams
-    .getAll("tag")
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean);
+  const tags = useMemo(
+    () =>
+      searchParams
+        .getAll("tag")
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    [searchParams],
+  );
+  const untagged = !archive && searchParams.get("untagged") === "true";
   const tagMode = searchParams.get("tagMode") === "any" ? "any" : "all";
   const unresolved = searchParams.get("unresolved") === "true";
   const archiveMonth = searchParams.get("archiveMonth")?.trim() ?? "";
@@ -167,6 +187,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
         archiveMonth,
         unfiled,
         archiveKind,
+        untagged,
       ),
     [
       tab,
@@ -180,13 +201,22 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
       archiveMonth,
       unfiled,
       archiveKind,
+      untagged,
     ],
   );
   const filterKey = JSON.stringify(filter);
   const [page, setPage] = useState<PageState>(EMPTY_PAGE);
   const [restored, setRestored] = useState<LibraryCard | null>(null);
-  const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
-  const [restoreError, setRestoreError] = useState("");
+  const [cardActionPending, setCardActionPending] = useState(false);
+  const [cardActionError, setCardActionError] = useState("");
+  const [deletePrompt, setDeletePrompt] = useState<{
+    card: LibraryCard;
+    opener: HTMLButtonElement;
+  } | null>(null);
+  const [undoCard, setUndoCard] = useState<LibraryCard | null>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const restoredLink = useRef<HTMLAnchorElement>(null);
+  const closeDeletePrompt = useCallback(() => setDeletePrompt(null), []);
   const [returnPosition, setReturnPosition] = useState<LibraryPosition | null>(
     null,
   );
@@ -200,7 +230,17 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
   const subtypeTrigger = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const subtypeInput = useRef<HTMLSelectElement>(null);
-  const showsListing = tab !== "People" && tab !== "Discover";
+  const tagTrigger = useRef<HTMLButtonElement>(null);
+  const tagSearchInput = useRef<HTMLInputElement>(null);
+  const [tagSearch, setTagSearch] = useState("");
+  const showsListing =
+    tab === "Browse" || tab === "Notes" || tab === "Archived";
+  const showsTags = tab === "Browse" || tab === "Notes";
+  const tagQuery = tagSearch.trim().toLowerCase();
+  const matchingTags = page.tagCounts?.filter(({ tag }) =>
+    tag.includes(tagQuery),
+  );
+  const matchesUntagged = "untagged".includes(tagQuery);
   const viewPath =
     pathname + (searchParams.size ? "?" + searchParams.toString() : "");
   const restoring = useRef(true);
@@ -214,6 +254,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
   useEffect(() => {
     if (panel === "search") searchInput.current?.focus();
     if (panel === "subtype") subtypeInput.current?.focus();
+    if (panel === "tags") tagSearchInput.current?.focus();
   }, [panel]);
 
   useEffect(() => {
@@ -228,6 +269,8 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
         items: [],
         nextCursor: null,
         subtypeCounts: undefined,
+        tagCounts: undefined,
+        untaggedCount: undefined,
         loading: true,
         loadingMore: false,
         error: null,
@@ -240,6 +283,8 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
           items: result.items,
           total: result.total,
           subtypeCounts: result.subtypeCounts,
+          tagCounts: result.tagCounts,
+          untaggedCount: result.untaggedCount,
           nextCursor: result.nextCursor,
           loading: false,
           loadingMore: false,
@@ -309,8 +354,10 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
   }, [filter, page.loading, page.loadingMore, page.nextCursor]);
 
   useEffect(() => {
-    if (tab === "Discover" || tab === "People") {
+    if (!showsListing) {
+      initialLoad.current?.controller.abort();
       initialLoad.current = null;
+      sequence.current++;
       setPage(EMPTY_PAGE);
       return;
     }
@@ -324,9 +371,10 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
       // Keep the request alive through React's development effect replay;
       // the next distinct filter aborts it before starting another request.
     };
-  }, [filterKey, loadFirstPage, tab]);
+  }, [filterKey, loadFirstPage, showsListing, tab]);
 
   useEffect(() => {
+    if (tab === "Review") return;
     try {
       const currentQuery = searchParams.toString();
       window.sessionStorage.setItem(
@@ -336,7 +384,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
     } catch {
       // Library navigation remains usable when browser storage is unavailable.
     }
-  }, [pathname, searchParams]);
+  }, [pathname, searchParams, tab]);
 
   useEffect(() => {
     restoring.current = true;
@@ -413,7 +461,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
   }, [loadMore, page, returnPosition, viewPath]);
 
   useEffect(() => {
-    if (tab === "Discover" || tab === "People") return;
+    if (!showsListing) return;
     const invalidate = () => {
       void loadFirstPage();
     };
@@ -423,7 +471,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
       window.removeEventListener(LIBRARY_INVALIDATED_EVENT, invalidate);
       window.removeEventListener("focus", invalidate);
     };
-  }, [loadFirstPage, tab]);
+  }, [loadFirstPage, showsListing]);
 
   const savePosition = useCallback(
     (id: string, top: number, restoreFocus: boolean) => {
@@ -514,15 +562,28 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
     router.push(listHref(params));
   }
 
+  function selectTagGroup(group: string | null, noTags = false) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("tag");
+    params.delete("tagMode");
+    params.delete("untagged");
+    if (group) params.set("tag", group);
+    if (noTags) params.set("untagged", "true");
+    router.push(listHref(params));
+    closePanel();
+  }
+
   function applyTags(value: string) {
     const params = new URLSearchParams(searchParams.toString());
     params.delete("tag");
+    params.delete("untagged");
     for (const next of value
       .split(",")
       .map((item) => item.trim())
       .filter(Boolean))
       params.append("tag", next);
-    router.push(listHref(params));
+    if (params.toString() !== searchParams.toString())
+      router.push(listHref(params));
   }
 
   function applyBooleanFilter(name: "unresolved" | "unfiled", value: boolean) {
@@ -536,6 +597,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
     setToolbar({ tab, panel: null });
     if (panel === "search") searchTrigger.current?.focus();
     if (panel === "subtype") subtypeTrigger.current?.focus();
+    if (panel === "tags") tagTrigger.current?.focus();
   }
 
   function togglePanel(next: LibraryPanel) {
@@ -543,6 +605,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
     else {
       if (next === "search" && searchInput.current)
         searchInput.current.value = query;
+      if (next === "tags") setTagSearch("");
       setToolbar({ tab, panel: next });
     }
   }
@@ -555,37 +618,56 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
     }
   }
 
-  async function restoreCard(card: LibraryCard) {
-    if (restoreBusy || card.version === undefined) return;
-    setRestoreBusy(card.id);
-    setRestoreError("");
+  async function changeCardStatus(
+    card: LibraryCard,
+    status: "active" | "archived",
+  ) {
+    if (cardActionPending || card.version === undefined) return;
+    setCardActionPending(true);
+    setCardActionError("");
+    const movingToArchive = status === "archived";
+    const failureMessage = movingToArchive
+      ? "The note could not be moved to Archive."
+      : "The item could not be restored.";
     try {
       const response = await fetch(
         `/api/library/${encodeURIComponent(card.id)}`,
         {
           method: "PATCH",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ version: card.version, status: "active" }),
+          body: JSON.stringify({ version: card.version, status }),
         },
       );
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        item?: { version?: number };
+      } | null;
+      if (!response.ok || typeof body?.item?.version !== "number") {
         if (response.status === 404 || response.status === 409)
           void loadFirstPage();
-        throw new Error(body?.error ?? "The item could not be restored.");
+        throw new Error(body?.error ?? failureMessage);
       }
-      setRestored(card);
+      if (movingToArchive) {
+        setRestored(null);
+        setUndoCard({ ...card, status, version: body.item.version });
+      } else {
+        setUndoCard(null);
+        setRestored(card);
+      }
       notifyLibraryCardsChanged();
     } catch (failure) {
-      setRestoreError(
-        failure instanceof Error
-          ? failure.message
-          : "The item could not be restored.",
+      setCardActionError(
+        failure instanceof Error ? failure.message : failureMessage,
       );
     } finally {
-      setRestoreBusy(null);
+      setCardActionPending(false);
     }
   }
+
+  useEffect(() => {
+    if (undoCard) undoButton.current?.focus();
+    else if (restored) restoredLink.current?.focus();
+  }, [restored, undoCard]);
 
   const retryFirstPage = () => void loadFirstPage();
   const retryLoadMore = () => void loadMore();
@@ -594,8 +676,9 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
     <LibraryScreen
       cards={page.items}
       cardsTotal={page.total}
-      onRestoreLibraryCard={restoreCard}
-      restoreLibraryCardPending={restoreBusy !== null}
+      onRestoreLibraryCard={(card) => void changeCardStatus(card, "active")}
+      onDeleteLibraryCard={(card, opener) => setDeletePrompt({ card, opener })}
+      cardActionPending={cardActionPending}
       savedTab={tab}
       libraryActions={
         showsListing && (
@@ -621,8 +704,19 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
               aria-controls="library-subtype-panel"
               onClick={() => togglePanel("subtype")}
             >
-              <Tag size={20} aria-hidden="true" />
+              <Shapes size={20} aria-hidden="true" />
             </LibraryAction>
+            {showsTags && (
+              <LibraryAction
+                ref={tagTrigger}
+                label="Tags"
+                aria-expanded={panel === "tags"}
+                aria-controls="library-tags-panel"
+                onClick={() => togglePanel("tags")}
+              >
+                <Tags size={20} aria-hidden="true" />
+              </LibraryAction>
+            )}
             {(tab === "Browse" || tab === "Archived") && (
               <LibraryAction
                 label="Needs filing"
@@ -636,6 +730,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
         )
       }
       discoverContent={<LibraryDiscover />}
+      reviewContent={reviewContent}
       peopleContent={
         <PeopleView key={person} initialPersonId={person ?? undefined} />
       }
@@ -715,17 +810,137 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
               </div>
             </div>
           )}
-          {tab === "Archived" && (restored || restoreError) && (
-            <p className="form-note" role={restoreError ? "alert" : "status"}>
-              {restoreError || (
-                <>
-                  Restored “{restored?.title}” to Library.{" "}
-                  <Link href={`/library/${encodeURIComponent(restored!.id)}`}>
-                    Open restored record
-                  </Link>
-                </>
-              )}
+          {showsTags && (
+            <section
+              id="library-tags-panel"
+              aria-label="Tag groups"
+              hidden={panel !== "tags"}
+              onKeyDown={onPanelKeyDown}
+            >
+              <div className="library-tag-groups">
+                <label htmlFor="library-tag-search">Find a tag</label>
+                <input
+                  id="library-tag-search"
+                  ref={tagSearchInput}
+                  type="search"
+                  value={tagSearch}
+                  onChange={(event) => setTagSearch(event.target.value)}
+                />
+                <ul>
+                  <li>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      aria-pressed={!tags.length && !untagged}
+                      onClick={() => selectTagGroup(null)}
+                    >
+                      All notes
+                    </button>
+                  </li>
+                  {matchesUntagged && (
+                    <li>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        aria-pressed={untagged}
+                        onClick={() => selectTagGroup(null, true)}
+                      >
+                        <span>Untagged</span>
+                        {page.untaggedCount !== undefined && (
+                          <span>{page.untaggedCount}</span>
+                        )}
+                      </button>
+                    </li>
+                  )}
+                  {matchingTags?.map(({ tag, count }) => (
+                    <li key={tag}>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        aria-pressed={
+                          tags.length === 1 && tags[0] === tag && !untagged
+                        }
+                        onClick={() => selectTagGroup(tag)}
+                      >
+                        <span>{tag}</span>
+                        <span>{count}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {page.loading && (
+                  <p className="form-note" role="status">
+                    Loading tags…
+                  </p>
+                )}
+                {page.error && (
+                  <p className="form-note">Tags are unavailable.</p>
+                )}
+                {matchingTags?.length === 0 && !matchesUntagged && (
+                  <p className="form-note">No matching tags.</p>
+                )}
+              </div>
+            </section>
+          )}
+          {showsListing && cardActionError && (
+            <p className="form-note" role="alert">
+              {cardActionError}
             </p>
+          )}
+          {showsListing && undoCard && (
+            <div className="library-active-filters">
+              <span role="status">Moved “{undoCard.title}” to Archive.</span>
+              <button
+                ref={undoButton}
+                type="button"
+                className="secondary-button"
+                disabled={cardActionPending}
+                onClick={() => void changeCardStatus(undoCard, "active")}
+              >
+                Undo
+              </button>
+            </div>
+          )}
+          {showsListing && !undoCard && restored && (
+            <p className="form-note" role="status">
+              Restored “{restored.title}” to Library.{" "}
+              <Link
+                ref={restoredLink}
+                href={`/library/${encodeURIComponent(restored.id)}`}
+              >
+                Open restored record
+              </Link>
+            </p>
+          )}
+          {showsListing && deletePrompt && (
+            <Dialog
+              title="Delete note?"
+              opener={deletePrompt.opener}
+              onClose={closeDeletePrompt}
+              initialFocus="[data-library-delete-cancel]"
+            >
+              <p>Move “{deletePrompt.card.title}” to Settings → Archive.</p>
+              <div className="editor-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  data-library-delete-cancel
+                  onClick={closeDeletePrompt}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  onClick={() => {
+                    closeDeletePrompt();
+                    void changeCardStatus(deletePrompt.card, "archived");
+                  }}
+                >
+                  Move to Archive
+                </button>
+              </div>
+            </Dialog>
           )}
           <div
             className="library-filter-controls"
@@ -738,6 +953,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
                 <label htmlFor="library-note-tags">Tags</label>
                 <input
                   id="library-note-tags"
+                  key={tags.join(", ")}
                   type="search"
                   placeholder="tag-one, tag-two"
                   defaultValue={tags.join(", ")}
@@ -815,6 +1031,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
             tags.length ||
             subtype ||
             unfiled ||
+            untagged ||
             unresolved ||
             archiveMonth ||
             archiveKind) && (
@@ -829,6 +1046,7 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
               )}
               {subtype && <span className="filter-chip">{subtype}</span>}
               {unfiled && <span className="filter-chip">Needs filing</span>}
+              {untagged && <span className="filter-chip">Untagged</span>}
               {unresolved && (
                 <span className="filter-chip">Unresolved links</span>
               )}
@@ -849,8 +1067,8 @@ export function SavedLibrary({ archive = false }: { archive?: boolean }) {
           )}
         </>
       }
-      cardsLoading={tab !== "Discover" && tab !== "People" && page.loading}
-      cardsError={tab !== "Discover" && tab !== "People" ? page.error : null}
+      cardsLoading={showsListing && page.loading}
+      cardsError={showsListing ? page.error : null}
       cardsLoadingMore={page.loadingMore}
       cardsLoadMoreError={page.loadMoreError}
       cardsHasMore={Boolean(page.nextCursor)}

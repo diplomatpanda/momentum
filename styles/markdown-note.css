@@ -1,0 +1,196 @@
+.main-content:has(.library-editor) {
+  padding-top: 55px;
+}
+.markdown-note-view {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px;
+  background: rgba(8, 10, 25, 0.45);
+  overflow-wrap: anywhere;
+}
+.markdown-note-view > :last-child {
+  margin-bottom: 0;
+}
+.markdown-note-view h1,
+.markdown-note-view h2,
+.markdown-note-view h3 {
+  font-family: var(--serif);
+  line-height: 1.2;
+}
+.markdown-note-view h1 {
+  margin: 0.6em 0 0.35em;
+  font-size: 1.7rem;
+}
+.markdown-note-view h2 {
+  margin: 1em 0 0.35em;
+  font-size: 1.4rem;
+}
+.markdown-note-view h3 {
+  margin: 1em 0 0.3em;
+  font-size: 1.15rem;
+}
+.markdown-note-view p,
+.markdown-note-view ul,
+.markdown-note-view ol,
+.markdown-note-view blockquote,
+.markdown-note-view pre {
+  margin: 0.7em 0;
+}
+.markdown-note-view ul,
+.markdown-note-view ol {
+  padding-left: 1.5rem;
+}
+.markdown-note-view blockquote {
+  margin-left: 0;
+  padding-left: 1rem;
+  border-left: 3px solid var(--plum-deep);
+  color: var(--muted);
+}
+.markdown-note-view pre {
+  overflow-x: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: #111327;
+}
+.markdown-note-view code {
+  overflow-wrap: anywhere;
+}
+.note-source-anchor {
+  position: relative;
+  display: block;
+  width: 0;
+  height: 0;
+  scroll-margin-top: 72px;
+}
+.markdown-note-editor {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #111327;
+}
+.markdown-note-editor-loading {
+  min-height: 220px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  background: #111327;
+}
+.markdown-note-editor-modebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.markdown-note-editor-modebar .button {
+  min-height: 32px;
+  padding: 5px 10px;
+}
+.markdown-note-source {
+  display: block;
+  width: 100%;
+  min-height: 240px;
+  resize: vertical;
+  border: 0;
+  padding: 16px;
+  color: var(--ink);
+  background: transparent;
+  font:
+    0.95rem/1.6 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+.markdown-note-source:focus {
+  outline: 2px solid var(--plum);
+  outline-offset: -2px;
+}
+.markdown-note-editor .mdxeditor,
+.mdxeditor-popup-container.momentum-markdown-theme {
+  --accentBase: 197 155 234;
+  --accentBg: #28213e;
+  --accentBgHover: #34314d;
+  --accentSolid: #c59bea;
+  --accentSolidHover: #d9b6f6;
+  --basePageBg: #111327;
+  --baseBg: #171a31;
+  --baseBgHover: #28213e;
+  --baseBgActive: #34314d;
+  --baseLine: #34314d;
+  --baseText: #f0ebf3;
+  --baseTextHigh: #ffffff;
+  --baseTextContrast: var(--ink);
+  --baseBorder: var(--line);
+  --baseBase: var(--surface);
+  color: var(--ink);
+}
+.mdxeditor-popup-container.momentum-markdown-theme {
+  z-index: 60;
+}
+.markdown-note-editor .mdxeditor-toolbar {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.markdown-note-editor .mdxeditor-toolbar :is(button, [role="combobox"]) {
+  min-width: 30px;
+  min-height: 32px;
+}
+.markdown-note-content :is(ol, ul) {
+  padding-inline-start: 1.5rem;
+}
+.markdown-note-content ul:not([__lexicallisttype="check"]) {
+  list-style: disc;
+}
+.markdown-note-content ol {
+  list-style: decimal;
+}
+.markdown-note-editor .mdxeditor [contenteditable="true"] {
+  min-height: 240px;
+  padding: 16px;
+  color: var(--ink);
+  background: #111327;
+  font: inherit;
+  line-height: 1.6;
+}
+.markdown-note-editor .mdxeditor [contenteditable="true"]:focus {
+  outline: 2px solid var(--plum);
+  outline-offset: -2px;
+}
+.markdown-note-code-source {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  border: 0;
+  padding: 12px;
+  color: var(--ink);
+  background: #111327;
+  font:
+    0.9rem/1.5 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+.markdown-note-code-source:focus {
+  outline: 2px solid var(--plum);
+  outline-offset: -2px;
+}
+.markdown-image-placeholder {
+  display: inline-block;
+  padding: 5px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.editor-field-label {
+  margin-top: 8px;
+  color: var(--ink);
+  font-weight: 750;
+}
