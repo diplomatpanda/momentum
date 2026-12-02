@@ -8,6 +8,13 @@ import { useFixtureData } from "./fixture-data";
 import { CampNavigation } from "./camp-navigation";
 import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
+import {
+  Archive,
+  ClipboardCheck,
+  Library as LibraryIcon,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { readableLibraryExcerpt } from "../lib/library-text";
 import type { LibraryCard } from "../lib/library-cards";
@@ -524,6 +531,15 @@ export function CrewScreen({
 export type LibraryTab =
   "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
 
+const libraryTabIcons: Partial<Record<LibraryTab, LucideIcon>> = {
+  Discover: LibraryIcon,
+  Browse: LibraryIcon,
+  Notes: LibraryIcon,
+  Review: ClipboardCheck,
+  Archived: Archive,
+  People: Users,
+};
+
 export function libraryTabHref(tab: LibraryTab) {
   if (tab === "Browse") return "/library";
   if (tab === "Archived") return "/library?status=archived";
@@ -562,6 +578,7 @@ export function LibraryScreen({
   discoverContent,
   peopleContent,
   libraryFilterControls,
+  libraryActions,
   reviewPendingCount,
   reviewResumeId,
   onRestoreLibraryCard,
@@ -581,6 +598,7 @@ export function LibraryScreen({
   discoverContent?: ReactNode;
   peopleContent?: ReactNode;
   libraryFilterControls?: ReactNode;
+  libraryActions?: ReactNode;
   reviewPendingCount?: number | null;
   reviewResumeId?: string | null;
   onRestoreLibraryCard?: (card: LibraryCard) => void;
@@ -613,6 +631,19 @@ export function LibraryScreen({
     : { role: "tabpanel" as const, "aria-labelledby": `library-tab-${tab}` };
   const tabLabel = (value: LibraryTab) =>
     realOnly && value === "Review" ? "Review items" : value;
+  const tabControlContent = (value: LibraryTab) => {
+    if (!realOnly) return tabLabel(value);
+    const Icon = libraryTabIcons[value];
+    if (!Icon) return tabLabel(value);
+    return (
+      <>
+        <Icon size={20} aria-hidden="true" focusable="false" />
+        <span className="library-toolbar-tooltip" aria-hidden="true">
+          {tabLabel(value)}
+        </span>
+      </>
+    );
+  };
   const selectTab = (value: LibraryTab) => {
     if (onTabChange) onTabChange(value);
     else setTab(value);
@@ -664,8 +695,13 @@ export function LibraryScreen({
   const tabList = directView ? (
     <nav className="library-tabs" aria-label="Library views">
       {tabs.map((value) => (
-        <Link key={value} href={libraryTabHref(value)}>
-          {tabLabel(value)}
+        <Link
+          key={value}
+          href={libraryTabHref(value)}
+          className={realOnly ? "library-toolbar-control" : undefined}
+          aria-label={realOnly ? tabLabel(value) : undefined}
+        >
+          {tabControlContent(value)}
         </Link>
       ))}
     </nav>
@@ -675,15 +711,22 @@ export function LibraryScreen({
         <button
           key={value}
           id={`library-tab-${value}`}
-          className={tab === value ? "active" : ""}
           role="tab"
           tabIndex={tab === value ? 0 : -1}
           aria-selected={tab === value}
           aria-controls="library-panel"
+          aria-label={realOnly ? tabLabel(value) : undefined}
+          className={
+            realOnly
+              ? `library-toolbar-control${tab === value ? " active" : ""}`
+              : tab === value
+                ? "active"
+                : ""
+          }
           onKeyDown={onTabKeyDown}
           onClick={() => selectTab(value)}
         >
-          {tabLabel(value)}
+          {tabControlContent(value)}
         </button>
       ))}
     </div>
@@ -699,7 +742,14 @@ export function LibraryScreen({
           description="Notes, links, and ideas kept within reach."
         />
       )}
-      {tabList}
+      {realOnly ? (
+        <div className="library-toolbar">
+          {tabList}
+          {libraryActions}
+        </div>
+      ) : (
+        tabList
+      )}
       {libraryFilterControls}
       {showingCards && !cardsLoading && !cardsError && (
         <p className="library-result-count" role="status">

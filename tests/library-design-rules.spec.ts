@@ -27,12 +27,12 @@ test("Library keeps the primary views compact and accessible", async ({
   await expect(heading).toHaveCSS("width", "1px");
   await expect(heading).toHaveCSS("height", "1px");
   await expect(tabs).toBeVisible();
-  await expect(tabs.getByRole("tab")).toHaveText([
-    "Browse",
-    "Review items",
-    "Archived",
-    "People",
-  ]);
+  await expect(tabs.getByRole("tab")).toHaveCount(4);
+  for (const name of ["Browse", "Review items", "Archived", "People"]) {
+    await expect(
+      tabs.getByRole("tab", { name, exact: true }),
+    ).toHaveAccessibleName(name);
+  }
   await expect(tabs.getByRole("tab", { name: "Notes" })).toHaveCount(0);
   await expect(tabs.getByRole("tab", { name: "Discover" })).toHaveCount(0);
   await expect(tabs.getByRole("tab", { name: "Review items" })).toHaveAttribute(
@@ -53,6 +53,133 @@ test("Library keeps the primary views compact and accessible", async ({
   await expect(page).toHaveURL(/\/library\?status=archived$/);
 
   await expect(page.locator(".library-grid-preview")).toBeVisible();
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(violations.map(({ id }) => id)).toEqual([]);
+});
+
+test("Library toolbar exposes focused, mutually exclusive icon controls", async ({
+  page,
+}) => {
+  await page.route("**/api/movement/review?state=pending", (route) =>
+    route.fulfill({ json: { counts: { pending: 0 }, items: [] } }),
+  );
+  await page.route("**/api/library/cards**", (route) =>
+    route.fulfill({
+      json: { items: [], nextCursor: null, total: 0, subtypeCounts: {} },
+    }),
+  );
+  await page.goto("/library");
+
+  const searchTrigger = page.getByRole("button", {
+    name: "Search Library",
+    exact: true,
+  });
+  const subtypeTrigger = page.getByRole("button", {
+    name: "Subtype",
+    exact: true,
+  });
+  const multiSelectTrigger = page.getByRole("button", {
+    name: "Multi-select",
+    exact: true,
+  });
+  const needsFilingTrigger = page.getByRole("button", {
+    name: "Needs filing",
+    exact: true,
+  });
+
+  await expect(searchTrigger).toBeVisible();
+  await searchTrigger.hover();
+  await expect(searchTrigger.locator(".library-toolbar-tooltip")).toBeVisible();
+  await expect(subtypeTrigger).toBeVisible();
+  await expect(multiSelectTrigger).toHaveAttribute("aria-pressed", "false");
+  await expect(needsFilingTrigger).toHaveAttribute("aria-pressed", "false");
+
+  await searchTrigger.click();
+  const search = page.getByRole("searchbox", { name: "Search Library" });
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Subtype" })).toBeHidden();
+  await search.fill("toolbar query");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(search).toBeVisible();
+  await expect(page).toHaveURL(/q=toolbar(?:%20|\+)query/);
+
+  await subtypeTrigger.click();
+  await expect(search).toBeHidden();
+  const subtype = page.getByRole("combobox", { name: "Subtype" });
+  await expect(subtype).toBeFocused();
+  await subtype.selectOption("resource");
+  await expect(subtype).toBeHidden();
+  await expect(subtypeTrigger).toBeFocused();
+  await expect(page).toHaveURL(/subtype=resource/);
+
+  await multiSelectTrigger.click();
+  await expect(multiSelectTrigger).toHaveAttribute("aria-pressed", "true");
+  await multiSelectTrigger.click();
+  await expect(multiSelectTrigger).toHaveAttribute("aria-pressed", "false");
+  const clearAll = page.getByRole("button", { name: "Clear all" });
+  await clearAll.click();
+  await expect(page).toHaveURL(/\/library$/);
+  await needsFilingTrigger.click();
+  await expect(page).toHaveURL(/\/library\?unfiled=true$/);
+  await expect(needsFilingTrigger).toHaveAttribute("aria-pressed", "true");
+  await clearAll.click();
+  await expect(page).toHaveURL(/\/library$/);
+  await page.goBack();
+  await expect(needsFilingTrigger).toHaveAttribute("aria-pressed", "true");
+  await page.goForward();
+  await expect(needsFilingTrigger).toHaveAttribute("aria-pressed", "false");
+
+  await searchTrigger.click();
+  await expect(
+    page.getByRole("searchbox", { name: "Search Library" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(searchTrigger).toBeFocused();
+  await expect(
+    page.getByRole("searchbox", { name: "Search Library" }),
+  ).toBeHidden();
+});
+
+test("Library controls remain usable at 320px and pass axe", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.route("**/api/movement/review?state=pending", (route) =>
+    route.fulfill({ json: { counts: { pending: 0 }, items: [] } }),
+  );
+  await page.route("**/api/library/cards**", (route) =>
+    route.fulfill({
+      json: { items: [], nextCursor: null, total: 0, subtypeCounts: {} },
+    }),
+  );
+  await page.goto("/library");
+
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    )
+    .toBe(true);
+  for (const name of [
+    "Search Library",
+    "Multi-select",
+    "Subtype",
+    "Needs filing",
+  ]) {
+    const box = await page
+      .getByRole("button", { name, exact: true })
+      .boundingBox();
+    expect(box, `${name} should have a hit target`).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(44);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
+  for (const tab of await page.getByRole("tab").all()) {
+    const box = await tab.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
+
   const { violations } = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
@@ -102,8 +229,13 @@ test("searches notes and restores a matching archived card from the list", async
   expect(created.status()).toBe(201);
   const { item } = await created.json();
   await page.goto("/library?view=notes");
-  await page.getByRole("searchbox", { name: "Search notes" }).fill(title);
-  await page.getByRole("searchbox", { name: "Search notes" }).press("Enter");
+  await page
+    .getByRole("button", { name: "Search Library", exact: true })
+    .click();
+  const notesSearch = page.getByRole("searchbox", { name: "Search notes" });
+  await expect(notesSearch).toBeFocused();
+  await notesSearch.fill(title);
+  await notesSearch.press("Enter");
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await expect(page.getByLabel("Sort by")).toHaveValue("recent");
   await expect(page.getByText("1 saved item", { exact: true })).toBeVisible();
@@ -114,7 +246,11 @@ test("searches notes and restores a matching archived card from the list", async
   expect(archive.ok()).toBe(true);
 
   await page.goto("/library?status=archived");
+  await page
+    .getByRole("button", { name: "Search Library", exact: true })
+    .click();
   const search = page.getByRole("searchbox", { name: "Search archived items" });
+  await expect(search).toBeFocused();
   await search.fill(title);
   await search.press("Enter");
   await page.getByRole("button", { name: `Restore ${title}` }).click();
@@ -165,12 +301,12 @@ test("Library tabs are addressable and record Back restores the active view", as
     await expect(page).toHaveURL(/\/library$/);
     await page.goto("/library?view=notes");
     const notesNav = page.getByRole("navigation", { name: "Library views" });
-    await expect(notesNav.getByRole("link")).toHaveText([
-      "Browse",
-      "Review items",
-      "Archived",
-      "People",
-    ]);
+    await expect(notesNav.getByRole("link")).toHaveCount(4);
+    for (const name of ["Browse", "Review items", "Archived", "People"]) {
+      await expect(
+        notesNav.getByRole("link", { name, exact: true }),
+      ).toHaveAccessibleName(name);
+    }
     await expect(notesNav.getByRole("link", { name: "Browse" })).toBeVisible();
     await expect(
       page.getByRole("tablist", { name: "Library views" }),
@@ -198,7 +334,14 @@ test("Library tabs are addressable and record Back restores the active view", as
     ).toBeVisible();
     await expect(
       page.getByRole("navigation", { name: "Library views" }).getByRole("link"),
-    ).toHaveText(["Browse", "Review items", "Archived", "People"]);
+    ).toHaveCount(4);
+    for (const name of ["Browse", "Review items", "Archived", "People"]) {
+      await expect(
+        page
+          .getByRole("navigation", { name: "Library views" })
+          .getByRole("link", { name, exact: true }),
+      ).toHaveAccessibleName(name);
+    }
   } finally {
     const current = await request.get(`/api/library/${item.id}`);
     if (current.ok()) {

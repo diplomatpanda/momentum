@@ -159,4 +159,31 @@ test.describe("bounded saved Library browse", () => {
       )
       .toBe(true);
   });
+
+  test("keeps preview cards compact with the reduced grid gap", async ({
+    page,
+  }) => {
+    await page.route("**/api/library/cards**", async (route) => {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [card("spacing-1"), card("spacing-2")],
+          nextCursor: null,
+          total: 2,
+        }),
+      });
+    });
+
+    await page.goto("/library");
+    const grid = page.locator(".library-grid-preview");
+    await expect(grid).toBeVisible();
+    await expect(grid).toHaveCSS("gap", "8px");
+    const firstRow = grid.locator(".library-card-row").first();
+    await expect(firstRow).toBeVisible();
+    const [row, preview] = await Promise.all([
+      firstRow.boundingBox(),
+      firstRow.locator(".library-card").boundingBox(),
+    ]);
+    expect(row!.height).toBeCloseTo(preview!.height, 0);
+  });
 });

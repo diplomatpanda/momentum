@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentPropsWithRef,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { FolderInput, ListChecks, Search, Tag } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { LibraryScreen, libraryTabHref, type LibraryTab } from "./screens";
@@ -16,6 +25,28 @@ import {
   type LibraryCardsResponse,
 } from "../lib/library-cards";
 import type { LibraryNoteSubtype } from "../lib/library-note";
+
+type LibraryPanel = "search" | "subtype";
+
+function LibraryAction({
+  label,
+  children,
+  ...props
+}: ComponentPropsWithRef<"button"> & { label: string }) {
+  return (
+    <button
+      {...props}
+      type="button"
+      className="library-toolbar-control"
+      aria-label={label}
+    >
+      {children}
+      <span className="library-toolbar-tooltip" aria-hidden="true">
+        {label}
+      </span>
+    </button>
+  );
+}
 
 type PageState = {
   items: LibraryCard[];
@@ -172,6 +203,18 @@ export function SavedLibrary() {
     null,
   );
   const [reviewResumeId, setReviewResumeId] = useState<string | null>(null);
+  const [toolbar, setToolbar] = useState<{
+    tab: LibraryTab;
+    panel: LibraryPanel | null;
+  }>({ tab, panel: null });
+  if (toolbar.tab !== tab) setToolbar({ tab, panel: null });
+  const panel = toolbar.tab === tab ? toolbar.panel : null;
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const subtypeTrigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const subtypeInput = useRef<HTMLSelectElement>(null);
+  const showsListing = tab !== "People" && tab !== "Discover";
+  const allowsBatchActions = tab === "Browse" || tab === "Archived";
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [collectionId, setCollectionId] = useState("");
@@ -194,6 +237,15 @@ export function SavedLibrary() {
     key: string;
     controller: AbortController;
   } | null>(null);
+
+  useEffect(() => {
+    if (panel === "search") searchInput.current?.focus();
+    if (panel === "subtype") subtypeInput.current?.focus();
+  }, [panel]);
+
+  useEffect(() => {
+    if (searchInput.current) searchInput.current.value = query;
+  }, [query, tab]);
 
   useEffect(() => {
     if (!selectionMode || collections.length) return;
@@ -574,6 +626,29 @@ export function SavedLibrary() {
     router.push(`/library?${params.toString()}`);
   }
 
+  function closePanel() {
+    setToolbar({ tab, panel: null });
+    if (panel === "search") searchTrigger.current?.focus();
+    if (panel === "subtype") subtypeTrigger.current?.focus();
+  }
+
+  function togglePanel(next: LibraryPanel) {
+    if (panel === next) closePanel();
+    else {
+      if (next === "search" && searchInput.current)
+        searchInput.current.value = query;
+      setToolbar({ tab, panel: next });
+    }
+  }
+
+  function onPanelKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === "Escape" && panel) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel();
+    }
+  }
+
   async function restoreCard(card: LibraryCard) {
     if (restoreBusy || card.version === undefined) return;
     setRestoreBusy(card.id);
@@ -776,42 +851,133 @@ export function SavedLibrary() {
       restoreLibraryCardPending={restoreBusy !== null}
       savedTab={tab}
       onTabChange={onTabChange}
+      libraryActions={
+        showsListing && (
+          <div
+            className="library-toolbar-actions"
+            role="group"
+            aria-label="Library actions"
+            onKeyDown={onPanelKeyDown}
+          >
+            <LibraryAction
+              ref={searchTrigger}
+              label="Search Library"
+              aria-expanded={panel === "search"}
+              aria-controls="library-search-panel"
+              onClick={() => togglePanel("search")}
+            >
+              <Search size={20} aria-hidden="true" />
+            </LibraryAction>
+            {allowsBatchActions && (
+              <LibraryAction
+                label="Multi-select"
+                aria-pressed={selectionMode}
+                onClick={() => {
+                  setSelectionMode((current) => !current);
+                  setSelectedCardIds([]);
+                }}
+              >
+                <ListChecks size={20} aria-hidden="true" />
+              </LibraryAction>
+            )}
+            <LibraryAction
+              ref={subtypeTrigger}
+              label="Subtype"
+              aria-expanded={panel === "subtype"}
+              aria-controls="library-subtype-panel"
+              onClick={() => togglePanel("subtype")}
+            >
+              <Tag size={20} aria-hidden="true" />
+            </LibraryAction>
+            {allowsBatchActions && (
+              <LibraryAction
+                label="Needs filing"
+                aria-pressed={unfiled}
+                onClick={() => applyBooleanFilter("unfiled", !unfiled)}
+              >
+                <FolderInput size={20} aria-hidden="true" />
+              </LibraryAction>
+            )}
+          </div>
+        )
+      }
       discoverContent={<LibraryDiscover />}
       peopleContent={
         <PeopleView key={person} initialPersonId={person ?? undefined} />
       }
       libraryFilterControls={
         <>
-          {tab !== "Discover" && tab !== "People" && (
-            <form
-              key={query}
-              className="library-list-search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const value = new FormData(event.currentTarget).get("q");
-                applyListFilter(
-                  "q",
-                  typeof value === "string" ? value.trim() : "",
-                );
-              }}
+          {showsListing && (
+            <div
+              id="library-search-panel"
+              hidden={panel !== "search"}
+              onKeyDown={onPanelKeyDown}
             >
-              <label htmlFor="library-list-search">
-                {tab === "Notes"
-                  ? "Search notes"
-                  : tab === "Archived"
-                    ? "Search archived items"
-                    : "Search Library"}
-              </label>
-              <input
-                id="library-list-search"
-                type="search"
-                name="q"
-                defaultValue={query}
-              />
-              <button type="submit" className="secondary-button">
-                Search
-              </button>
-            </form>
+              <form
+                className="library-list-search"
+                role="search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const value = searchInput.current?.value.trim() ?? "";
+                  applyListFilter("q", value);
+                }}
+              >
+                <label htmlFor="library-list-search">
+                  {tab === "Notes"
+                    ? "Search notes"
+                    : tab === "Archived"
+                      ? "Search archived items"
+                      : "Search Library"}
+                </label>
+                <input
+                  id="library-list-search"
+                  ref={searchInput}
+                  type="search"
+                  name="q"
+                  defaultValue={query}
+                />
+                <button type="submit" className="secondary-button">
+                  Search
+                </button>
+              </form>
+            </div>
+          )}
+          {showsListing && (
+            <div
+              id="library-subtype-panel"
+              hidden={panel !== "subtype"}
+              onKeyDown={onPanelKeyDown}
+            >
+              <div className="library-subtype-picker">
+                <label htmlFor="library-subtype-filter">Subtype</label>
+                <select
+                  id="library-subtype-filter"
+                  ref={subtypeInput}
+                  value={subtype}
+                  onChange={(event) => {
+                    onSubtypeChange(event.target.value);
+                    closePanel();
+                  }}
+                >
+                  <option value="">All subtypes</option>
+                  {[
+                    ["resource", "Resource"],
+                    ["gallery", "Gallery"],
+                    ["link", "Link"],
+                    ["tool", "Tool"],
+                    ["journal", "Journal"],
+                    ["memory", "Memory"],
+                    ["person", "Person"],
+                    ["runbook", "Runbook"],
+                    ["reference", "Reference"],
+                  ].map(([value, label]) => (
+                    <option value={value} key={value}>
+                      {label} ({page.subtypeCounts?.[value] ?? 0})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           )}
           {tab === "Archived" && (restored || restoreError) && (
             <p className="form-note" role={restoreError ? "alert" : "status"}>
@@ -831,31 +997,9 @@ export function SavedLibrary() {
           <div
             className="library-filter-controls"
             role="group"
-            aria-label="Library Note filters"
+            aria-label="Library filters"
+            hidden={tab === "Browse" || !showsListing}
           >
-            <label htmlFor="library-subtype-filter">Subtype</label>
-            <select
-              id="library-subtype-filter"
-              value={subtype}
-              onChange={(event) => onSubtypeChange(event.target.value)}
-            >
-              <option value="">All subtypes</option>
-              {[
-                ["resource", "Resource"],
-                ["gallery", "Gallery"],
-                ["link", "Link"],
-                ["tool", "Tool"],
-                ["journal", "Journal"],
-                ["memory", "Memory"],
-                ["person", "Person"],
-                ["runbook", "Runbook"],
-                ["reference", "Reference"],
-              ].map(([value, label]) => (
-                <option value={value} key={value}>
-                  {label} ({page.subtypeCounts?.[value] ?? 0})
-                </option>
-              ))}
-            </select>
             {tab === "Notes" && (
               <>
                 <label htmlFor="library-note-tags">Tags</label>
@@ -942,30 +1086,6 @@ export function SavedLibrary() {
                   <option value="recent">Edited recently</option>
                   <option value="relevance">Search relevance</option>
                 </select>
-              </>
-            )}
-            {(tab === "Browse" || tab === "Archived") && (
-              <>
-                <label className="library-filter-check">
-                  <input
-                    type="checkbox"
-                    checked={unfiled}
-                    onChange={(event) =>
-                      applyBooleanFilter("unfiled", event.target.checked)
-                    }
-                  />
-                  Needs filing (no project, tags, or collection)
-                </label>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => {
-                    setSelectionMode((current) => !current);
-                    setSelectedCardIds([]);
-                  }}
-                >
-                  {selectionMode ? "Done selecting" : "Select items"}
-                </button>
               </>
             )}
           </div>
@@ -1055,6 +1175,7 @@ export function SavedLibrary() {
             tag ||
             tags.length ||
             subtype ||
+            unfiled ||
             unresolved ||
             archiveMonth ||
             archiveKind) && (
@@ -1068,6 +1189,7 @@ export function SavedLibrary() {
                 </span>
               )}
               {subtype && <span className="filter-chip">{subtype}</span>}
+              {unfiled && <span className="filter-chip">Needs filing</span>}
               {unresolved && (
                 <span className="filter-chip">Unresolved links</span>
               )}
