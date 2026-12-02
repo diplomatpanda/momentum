@@ -1,12 +1,7 @@
-import { canonicalJson } from "./m20-canonical-json.mjs";
 import {
   exactRecoveryKeys,
   validateRecoveryRecords,
 } from "./m20-selection-contract.mjs";
-import {
-  assertGeneratedRefreshProof,
-  generatedProofHash,
-} from "./m23-refresh-proof.mjs";
 
 export const COLLECTION_RECOVERY_FORMAT =
   "momentum-selected-collection-recovery";
@@ -68,7 +63,6 @@ const collectionTypes = new Set([
   "review_collections",
   "review_collection_members",
   "review_collection_action_receipts",
-  "review_collection_refresh_proofs",
 ]);
 
 /**
@@ -110,20 +104,6 @@ export function collectionRecoverySelection(collectionId) {
 export function collectionRecoveryRegistry(registry) {
   const narrowed = new Map(registry);
   narrowed.set(galleryOccurrence.table, galleryOccurrence);
-  const proof = registry.get("review_collection_refresh_proofs");
-  narrowed.set(proof.table, {
-    ...proof,
-    references: (row) => {
-      const ids = [row.proof?.sourceEvidence?.sourceItemId];
-      for (const candidate of row.proof?.preview?.candidates?.items ?? [])
-        ids.push(candidate?.itemId);
-      return [...new Set(ids.filter((id) => id != null))].map((id) => ({
-        table: "content_items",
-        columns: ["id"],
-        values: [id],
-      }));
-    },
-  });
   const item = registry.get("content_items");
   if (item) {
     narrowed.set("content_items", {
@@ -170,13 +150,22 @@ function byId(rows) {
  * Validate a selected bundle's collection closure after the generic graph
  * validator has checked every declared foreign key and semantic reference.
  */
-export function assertCollectionRecoveryRecords(
-  records,
-  registry,
-  selection,
-  { validateProofs = true } = {},
-) {
+export function assertCollectionRecoveryRecords(records, registry, selection) {
   const normalized = normalizeCollectionSelection(selection);
+  if (
+    records.some(
+      ({ type, data }) =>
+        type === "review_collection_refresh_proofs" ||
+        (type === "review_collection_members" && data.origin === "generated") ||
+        (type === "review_collection_action_receipts" &&
+          data.action === "generated_refresh") ||
+        (type === "review_collections" &&
+          Object.entries(data).some(
+            ([key, value]) => key.startsWith("generated_") && value != null,
+          )),
+    )
+  )
+    throw new Error("generated collection records were retired");
   validateRecoveryRecords(records, registry, normalized);
 
   const collectionRows = rowsOf(records, "review_collections");
@@ -221,63 +210,13 @@ export function assertCollectionRecoveryRecords(
   if (new Set(activePositions).size !== activePositions.length)
     throw new Error("collection recovery contains duplicate active positions");
 
-  const generatedReceipts = receipts.filter(
-    (row) => row.action === "generated_refresh",
-  );
   const generatedMembers = members.filter((row) => row.origin === "generated");
-  const generated = collection.generated_definition != null;
   if (
-    !generated &&
-    (generatedMembers.length > 0 || generatedReceipts.length > 0)
+    generatedMembers.length ||
+    proofs.length ||
+    receipts.some((row) => row.action === "generated_refresh")
   )
-    throw new Error("generated collection records require a saved rule");
-  const proofByRequest = new Map(proofs.map((row) => [row.request_id, row]));
-  const receiptByRequest = new Map(
-    receipts.map((row) => [row.request_id, row]),
-  );
-  for (const receipt of generatedReceipts) {
-    const proof = proofByRequest.get(receipt.request_id);
-    if (!proof)
-      throw new Error("generated refresh receipt is missing its proof");
-    if (validateProofs) assertGeneratedRefreshProof(proof, receipt, collection);
-  }
-  if (
-    proofs.some(
-      (proof) =>
-        receiptByRequest.get(proof.request_id)?.action !== "generated_refresh",
-    )
-  )
-    throw new Error("refresh proof does not match a generated refresh receipt");
-
-  if (generated && generatedReceipts.length === 0)
-    throw new Error("generated collection is missing its refresh receipt");
-  if (generated && generatedReceipts.length > 0) {
-    const latest = generatedReceipts
-      .slice()
-      .sort(
-        (a, b) =>
-          Number(a.result?.collectionVersion ?? 0) -
-          Number(b.result?.collectionVersion ?? 0),
-      )
-      .at(-1);
-    const proof = proofByRequest.get(latest.request_id);
-    if (
-      !proof ||
-      canonicalJson(proof.proof.definition) !==
-        canonicalJson(collection.generated_definition) ||
-      canonicalJson(proof.proof.sourceEvidence) !==
-        canonicalJson(collection.generated_source_evidence) ||
-      proof.proof.filterFingerprint !==
-        collection.generated_filter_fingerprint ||
-      generatedProofHash(proof.proof.sourceEvidence) !==
-        collection.generated_source_evidence_checksum ||
-      proof.proof.preview?.previewFingerprint !==
-        collection.generated_preview_fingerprint
-    )
-      throw new Error(
-        "generated collection metadata is not pinned to its final proof",
-      );
-  }
+    throw new Error("generated collection records were retired");
   return records;
 }
 

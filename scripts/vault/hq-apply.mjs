@@ -30,6 +30,35 @@ export class HqMigrationError extends Error {
 const fail = (code, message) => {
   throw new HqMigrationError(code, message);
 };
+
+function sanitizeRetiredLibraryMetadata(value) {
+  if (Array.isArray(value)) return value.map(sanitizeRetiredLibraryMetadata);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        ([key]) =>
+          ![
+            "context",
+            "userComment",
+            "originalUserComment",
+            "reviewStage",
+            "reviewPriority",
+            "user_comment",
+            "original_user_comment",
+            "review_stage",
+            "review_priority",
+          ].includes(key),
+      )
+      .map(([key, child]) => [key, sanitizeRetiredLibraryMetadata(child)]),
+  );
+}
+
+function sanitizedEntryMapping(entry) {
+  return ["note", "link", "review"].includes(entry.entryKind)
+    ? sanitizeRetiredLibraryMetadata(entry.mapping)
+    : entry.mapping;
+}
 function stripUndefined(value) {
   if (Array.isArray(value)) return value.map(stripUndefined);
   if (value && typeof value === "object")
@@ -721,7 +750,6 @@ async function upsertNote(tx, entry, snapshot) {
     body,
     original_body: body,
     original_url: map.originalUrl ?? null,
-    user_comment: map.userComment ?? map.context ?? null,
     tags: Array.isArray(map.tags) ? map.tags : [],
     status: map.status ?? "active",
     captured_at: now,
@@ -758,7 +786,6 @@ async function upsertReview(tx, entry, snapshot) {
       body: map.body ?? title,
       original_body: sourceText,
       original_url: map.originalUrl ?? null,
-      user_comment: map.userComment ?? null,
       tags: ["subtype:review"],
       captured_at: now,
       created_at: now,
@@ -1104,7 +1131,7 @@ export async function applyHqMigration(sql, plan, { snapshot = null } = {}) {
       await tx`
         INSERT INTO hq_migration_entries
           (id, batch_id, sequence, source_key, source_path, source_checksum, entry_kind, destination_id, decision, mapping)
-        VALUES (${destinationId("hq-entry", `${batchId}:${entry.sourceKey}`)}, ${batchId}, ${entry.sequence}, ${entry.sourceKey}, ${entry.sourcePath}, ${entry.sourceChecksum}, ${entry.entryKind}, ${entry.destinationId ?? null}, ${entry.decision}, ${tx.json(stripUndefined(entry.mapping))})
+        VALUES (${destinationId("hq-entry", `${batchId}:${entry.sourceKey}`)}, ${batchId}, ${entry.sequence}, ${entry.sourceKey}, ${entry.sourcePath}, ${entry.sourceChecksum}, ${entry.entryKind}, ${entry.destinationId ?? null}, ${entry.decision}, ${tx.json(stripUndefined(sanitizedEntryMapping(entry)))})
         ON CONFLICT (batch_id, source_key) DO NOTHING
       `;
     }
@@ -1120,7 +1147,8 @@ export async function applyHqMigration(sql, plan, { snapshot = null } = {}) {
         ledger.source_checksum !== entry.sourceChecksum ||
         ledger.entry_kind !== entry.entryKind ||
         ledger.decision !== entry.decision ||
-        canonicalJson(ledger.mapping) !== canonicalJson(entry.mapping)
+        canonicalJson(ledger.mapping) !==
+          canonicalJson(sanitizedEntryMapping(entry))
       )
         fail("hq-entry-plan-mismatch");
       if (ledger.status === "committed" || ledger.status === "unchanged") {

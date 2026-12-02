@@ -51,10 +51,7 @@ const createRules: Record<string, [Handler, string]> = {
     createTask,
     "title notes projectId questGroupId estimateMinutes blockedReason",
   ],
-  library: [
-    createItem,
-    "body text context userComment kind tags noteSubtype noteSubtypes",
-  ],
+  library: [createItem, "body text kind tags noteSubtype noteSubtypes"],
   person: [
     createPerson,
     "displayName notes organization aliases contactChannels",
@@ -73,10 +70,7 @@ const updateRules: Record<string, [Handler, string]> = {
     changeTask,
     "title notes projectId status estimateMinutes blockedReason priority targetWindow parentQuestId milestoneId",
   ],
-  library: [
-    changeItem,
-    "title body context userComment tags noteSubtype noteSubtypes reviewPriority",
-  ],
+  library: [changeItem, "title body tags noteSubtype noteSubtypes"],
   person: [
     changePerson,
     "displayName notes organization aliases contactChannels",
@@ -127,7 +121,6 @@ function targetFor(
           ? {
               ...fields,
               text: changes.body ?? changes.text,
-              context: changes.userComment ?? changes.context,
             }
           : fields,
     };
@@ -143,11 +136,6 @@ function targetFor(
         fields: {
           ...fields,
           title: changes.title ?? record.data.title,
-          context: Object.hasOwn(changes, "userComment")
-            ? changes.userComment
-            : Object.hasOwn(changes, "context")
-              ? changes.context
-              : (record.data.userComment ?? record.data.context ?? null),
         },
       };
     if (kind === "prompt")

@@ -8,14 +8,12 @@ export function MemoryDateRepair({
   version,
   title,
   body,
-  context,
   tags,
 }: {
   id: string;
   version: number;
   title: string;
   body: string;
-  context: string | null;
   tags: string[];
 }) {
   const [date, setDate] = useState("");
@@ -39,7 +37,6 @@ export function MemoryDateRepair({
           version,
           title,
           body,
-          context,
           tags: nextTags,
         }),
       });

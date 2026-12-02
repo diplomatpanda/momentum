@@ -10,7 +10,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 ## Try a saved capture
 
-Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
+Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
 **Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Settings → Archive with an Undo action.
 
@@ -44,11 +44,8 @@ Open **Settings → Backups** to check verified backup contents and the last suc
 
 ## Review a saved collection
 
-Open a saved collection and use **Edit rule** to preview a rule that
-matches stored Stage values and sorts by Priority. Save the reviewed rule, then use
-**Refresh** to update its list. Manually pinned items stay first. Review
-decisions stay with their canonical items, including when an item leaves
-the filter and returns later.
+Open a saved collection to add and order Library items manually. Review
+decisions stay with their canonical items.
 
 ## Work through a review list
 
@@ -130,7 +127,7 @@ for the ownership and recovery contract.
 
 Open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.
 
-Try **Offline capture** first. Enter text and context, attempt to save, reconnect using the example control, then retry. Open Library or Search to find the capture and choose Undo to remove it. In **Approval request**, inspect the proposed write and its target. **Output awaiting review** separately demonstrates accepting a finished draft. All of these interactions run in the browser.
+Try **Offline capture** first. Enter text, attempt to save, reconnect using the example control, then retry. Open Library or Search to find the capture and choose Undo to remove it. In **Approval request**, inspect the proposed write and its target. **Output awaiting review** separately demonstrates accepting a finished draft. All of these interactions run in the browser.
 
 ## Check a change
 

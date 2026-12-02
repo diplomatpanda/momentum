@@ -177,7 +177,6 @@ export async function POST(
           const captured = await createContentItem({
             text: thought.trim(),
             requestId: captureRequestId,
-            context: "Created from the first workflow guide.",
             tags: [scratchTag],
           });
           if (!captured)

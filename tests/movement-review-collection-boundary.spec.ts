@@ -113,19 +113,11 @@ test.describe("Movement Review managed collection boundary", () => {
         expect((await response.json()).error).toContain("dedicated workflow");
       }
 
-      const definition = {
-        version: 1,
-        kind: "property-filter",
-        clauses: [{ property: "stage", operator: "equals", value: "ready" }],
-        sort: [{ property: "priority", direction: "asc" }],
-        limit: 100,
-      };
       const preview = await request.post(
         `/api/collections/${managed!.id}/generated-preview`,
-        { data: { definition } },
+        { data: { definition: {} } },
       );
-      expect(preview.status()).toBe(409);
-      expect((await preview.json()).error).toContain("dedicated workflow");
+      expect(preview.status()).toBe(404);
 
       const generatedRefresh = await request.post(
         `/api/collections/${managed!.id}/actions`,
@@ -138,9 +130,9 @@ test.describe("Movement Review managed collection boundary", () => {
           },
         },
       );
-      expect(generatedRefresh.status()).toBe(409);
+      expect(generatedRefresh.status()).toBe(400);
       expect((await generatedRefresh.json()).error).toContain(
-        "dedicated workflow",
+        "Provide a request ID, action, and collection version",
       );
     } finally {
       if (itemId) {

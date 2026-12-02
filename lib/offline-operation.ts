@@ -68,8 +68,7 @@ export function offlineConflict(
     );
   if (archived(current.data) !== archived(op.base)) return true;
   return Object.keys(op.changes).some((key) => {
-    const field =
-      key === "context" && current.kind === "library" ? "userComment" : key;
+    const field = key;
     if (!Object.hasOwn(op.base, field))
       return current.version !== op.baseVersion;
     return (

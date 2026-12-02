@@ -72,12 +72,7 @@ function contentRecord(row) {
     title: String(row.title),
     body: String(row.body),
     originalUrl: row.original_url == null ? null : String(row.original_url),
-    userComment: row.user_comment == null ? null : String(row.user_comment),
     originalBody: row.original_body == null ? null : String(row.original_body),
-    originalUserComment:
-      row.original_user_comment == null
-        ? null
-        : String(row.original_user_comment),
     tags: row.tags ?? [],
     status: String(row.status),
     capturedAt: iso(row.captured_at),
@@ -158,7 +153,7 @@ export async function readSelectedMediaGallery(
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [item] = await tx`
         SELECT id, owner_key, request_id, kind, title, body, original_url,
-               user_comment, original_body, original_user_comment, tags, status,
+               original_body, tags, status,
                captured_at, archived_at, created_at, updated_at, version
         FROM content_items
         WHERE owner_key = ${OWNER_KEY} AND id = ${sourceItemId}

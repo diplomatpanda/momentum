@@ -27,14 +27,10 @@ test("32 collection index supports search, kind, backlog, and pinning", async ()
   assert.match(index, /Pin collection/);
 });
 
-test("33 collection detail supports resume, grouped rule changes, explanations, ordering, and session links", async () => {
+test("33 collection detail supports manual review, ordering, and session links", async () => {
   const detail = await read("components/review-collection.tsx");
-  const preview = await read("lib/db/generated-collection-preview.ts");
   assert.match(detail, /Resume at first unreviewed/);
-  assert.match(detail, /Added/);
-  assert.match(detail, /Retained/);
-  assert.match(detail, /Removed/);
-  assert.match(preview, /explanation/);
   assert.match(detail, /Move to position/);
   assert.match(detail, /Members still needing review/);
+  assert.doesNotMatch(detail, /Generated review rule/);
 });

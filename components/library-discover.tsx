@@ -14,7 +14,6 @@ type DiscoverItem = {
   kind: string;
   body: string;
   originalUrl: string | null;
-  userComment: string | null;
   previewExcerpt: string | null;
   reason: "linked" | "recent";
 };
@@ -211,11 +210,7 @@ export function LibraryDiscover() {
                 : "Signal: recently captured and not filed"}
             </p>
             <h3>{item.title}</h3>
-            <p>
-              {readableLibraryExcerpt(
-                item.userComment || item.previewExcerpt || item.body,
-              )}
-            </p>
+            <p>{readableLibraryExcerpt(item.previewExcerpt || item.body)}</p>
             <div className="discover-actions">
               <Link
                 className="secondary-button"

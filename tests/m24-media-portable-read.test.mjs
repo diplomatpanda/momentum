@@ -31,13 +31,12 @@ async function seedGallery(sql, fixture) {
   const item = fixture.contentItems[0];
   await sql`
     INSERT INTO content_items
-      (id, owner_key, request_id, kind, title, body, original_url, user_comment,
-       original_body, original_user_comment, tags, status, captured_at, archived_at,
+      (id, owner_key, request_id, kind, title, body, original_url,
+       original_body, tags, status, captured_at, archived_at,
        created_at, updated_at, version)
     VALUES
       (${item.id}, 'local', ${item.requestId}, ${item.kind}, ${item.title}, ${item.body},
-       ${item.originalUrl}, ${item.userComment}, ${item.originalBody},
-       ${item.originalUserComment}, ${item.tags}, ${item.status},
+       ${item.originalUrl}, ${item.originalBody}, ${item.tags}, ${item.status},
        ${item.capturedAt}::text::timestamptz, ${item.archivedAt}::text::timestamptz,
        ${item.createdAt}::text::timestamptz, ${item.updatedAt}::text::timestamptz,
        ${item.version})

@@ -11,10 +11,7 @@ import { getDb } from "../../../../../lib/db/client";
 import { getHarnessAvailability } from "../../../../../lib/db/harnesses";
 import { requireRunQueueSlot } from "../../../../../lib/db/run-admission";
 import { allowsHarnessCapability } from "../../../../../lib/agent-policy";
-import {
-  SUGGESTION_BODY_LIMIT,
-  SUGGESTION_NOTE_LIMIT,
-} from "../../../../../lib/library-suggestion";
+import { SUGGESTION_BODY_LIMIT } from "../../../../../lib/library-suggestion";
 import { WorkspaceError } from "../../../../../lib/workspace";
 import { getWorkflowPrompt } from "../../../../../lib/db/prompts";
 import { workflowPromptKeyForRun } from "../../../../../lib/prompt-template";
@@ -34,7 +31,7 @@ export async function GET(_: Request, context: Context) {
   try {
     const { sql } = getDb();
     const [item] = await sql`
-      SELECT id,title,body,tags,user_comment,version,status,kind,original_url FROM content_items
+      SELECT id,title,body,tags,version,status,kind,original_url FROM content_items
       WHERE id=${id} AND owner_key='local' AND kind <> 'Review'
     `;
     if (!item)
@@ -85,12 +82,6 @@ export async function GET(_: Request, context: Context) {
           title: String(item.title),
           body: String(item.body).slice(0, SUGGESTION_BODY_LIMIT),
           bodyTruncated: String(item.body).length > SUGGESTION_BODY_LIMIT,
-          note: item.user_comment
-            ? String(item.user_comment).slice(0, SUGGESTION_NOTE_LIMIT)
-            : null,
-          noteTruncated: item.user_comment
-            ? String(item.user_comment).length > SUGGESTION_NOTE_LIMIT
-            : false,
           version: Number(item.version),
           status: String(item.status),
           kind: String(item.kind),
@@ -203,8 +194,6 @@ export async function POST(request: Request, context: Context) {
     !uuid(payload.agentId) ||
     !Number.isSafeInteger(payload.agentVersion) ||
     payload.confirmed !== true ||
-    (payload.includeNote !== undefined &&
-      typeof payload.includeNote !== "boolean") ||
     !Array.isArray(payload.candidateSnapshot) ||
     payload.candidateSnapshot.length > 25 ||
     (payload.previewSelection !== undefined &&
@@ -226,7 +215,6 @@ export async function POST(request: Request, context: Context) {
         payload.agentVersion,
         payload.candidateSnapshot,
         payload.previewSelection ?? [],
-        payload.includeNote === true,
       ]),
     )
     .digest("hex");
@@ -247,7 +235,7 @@ export async function POST(request: Request, context: Context) {
         return { id: String(replay.id), created: false };
       }
       const [item] =
-        await tx`SELECT id,title,body,user_comment,version,status FROM content_items WHERE id=${id} AND owner_key='local' AND kind <> 'Review' FOR UPDATE`;
+        await tx`SELECT id,title,body,version,status FROM content_items WHERE id=${id} AND owner_key='local' AND kind <> 'Review' FOR UPDATE`;
       if (!item) conflict("Library item not found.");
       if (String(item.status) !== "active")
         conflict("Restore this Library item before enriching it.");
@@ -377,10 +365,7 @@ export async function POST(request: Request, context: Context) {
         contentItemId: id,
         goal: "Suggest up to three useful tags and project connections for this saved Library item. Explain the evidence and uncertainty. Return a concise human-reviewable suggestion; do not claim that anything was applied.",
         questTitle: `Library enrichment: ${String(item.title)}`,
-        questNotes:
-          payload.includeNote && item.user_comment
-            ? String(item.user_comment).slice(0, SUGGESTION_NOTE_LIMIT)
-            : null,
+        questNotes: null,
         items: [
           {
             id,

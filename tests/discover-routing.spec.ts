@@ -14,7 +14,6 @@ test("Discover routes Review captures to Movement Review", async ({ page }) => {
           kind: "Review",
           body: "Review text",
           originalUrl: null,
-          userComment: null,
           previewExcerpt: null,
           reason: "recent",
         },

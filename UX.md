@@ -6,11 +6,11 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Scratch, Library, and Settings. Capture sits at the right edge of the desktop header and in the far-right slot of the mobile bar. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
-`Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
+`Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
 ## App-wide design rules
 
-Quick Capture saves Scratch items. Show text or a URL and optional context.
+Quick Capture saves Scratch items. Show text or a URL.
 Keep Cancel and Save reachable in that order while typing. Cancel, Escape, and Back preserve
 the unfinished draft.
 
@@ -48,8 +48,8 @@ field. Closing the dialog ends the batch.
 
 ## Scratch
 
-- List active Scratch captures newest first with their titles and optional context. Titles open the existing Library records.
-- Show Task, Note, Review, and Archive in one row on every item. A task conversion archives the capture, copies its text and context to a new task, and offers a link and Undo. Note and Review conversions offer their own destination links. Failures leave the Scratch entry available.
+- List active Scratch captures newest first with their titles. Titles open the existing Library records.
+- Show Task, Note, Review, and Archive in one row on every item. A task conversion archives the capture, copies its text to a new task, and offers a link and Undo. Note and Review conversions offer their own destination links. Failures leave the Scratch entry available.
 - **Delete** moves the capture to Archived and offers a link to restore it from its Library record.
 
 ## Assignment and review

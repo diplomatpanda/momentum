@@ -315,12 +315,16 @@ function makeGeneratedFixture() {
     .sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
 }
 
-test("collection recovery validates one generated collection with all proofs", () => {
+test("collection recovery rejects retired generated collections", () => {
   const records = makeGeneratedFixture();
-  assertCollectionRecoveryRecords(
-    records,
-    registry,
-    collectionRecoverySelection(collectionId),
+  assert.throws(
+    () =>
+      assertCollectionRecoveryRecords(
+        records,
+        registry,
+        collectionRecoverySelection(collectionId),
+      ),
+    /generated collection records were retired/,
   );
 });
 
@@ -358,7 +362,7 @@ test("collection recovery rejects an incomplete generated graph", () => {
         registry,
         collectionRecoverySelection(collectionId),
       ),
-    /missing its proof|incomplete recovery reference/,
+    /generated collection records were retired|missing its proof|incomplete recovery reference/,
   );
 });
 

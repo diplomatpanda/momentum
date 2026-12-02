@@ -61,6 +61,30 @@ export const MOVEMENT_REVIEW_MIGRATIONS = [
   "0042_movement_review",
   "0043_movement_review_assistant",
 ];
+// Exact pre-0076 profile fingerprints. Each pair covers the normal profile
+// and its older companion-harness variant, respectively.
+const LEGACY_LIBRARY_PROFILE_HASHES = {
+  workspace: [
+    "da99691b2ec62ea0209ec4ebb4709d01f4cad7bd7d900fad8452e77b5d9af99e",
+    "90fc986a2a3fc6f03e4424e41b2b351b12e7d122e6fe8353969df62b3fed3cac",
+  ],
+  collection: [
+    "b2f576e71fe9b59fd64798cc92e97176325b6a4d04b98d639e637b5380570e75",
+    "c9e6d9820634b197961b590f76db5b1b7cfe58e6c521b102e56cfdbfc8c3996a",
+  ],
+  movement: [
+    "8b9fb78df77bd827320336c94988f83772fe14dcefe16019c72ccdb7396c92d1",
+    "156d83642856d21f32ab24d83e7149e148c058c6c600e56e0a7852194dcada9d",
+  ],
+  movementCollection: [
+    "ae791abebef3da3d0f2fbf7ae30d0dac79aeca50e445dce4225ce3bb471e4e19",
+    "43e569eac2cfde15dc39c428ce77809cb09089fe5e463ff7f38cd72fbf766e79",
+  ],
+  acceptedImport: [
+    "d910ccc1745db459842d279da9f831b76d7ce75a6b0ce333f64c2c9487e9df0e",
+    "8f1870e7ccd37369c5b9ff9db674aa8b59b31f1b39eaa695aa030f2766a2c9dc",
+  ],
+};
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
 const migrationDirectory = fileURLToPath(
   new URL("../migrations", import.meta.url),
@@ -283,6 +307,7 @@ export async function supportsBundleMigrations(source) {
     "0073_crew_profiles_assets",
     "0074_generalist_run_identity",
     "0075_generalist_prompt",
+    "0076_retire_library_metadata",
   ]) {
     const index = expected.indexOf(migration);
     if (
@@ -477,6 +502,93 @@ function summary(mode, manifest) {
   };
 }
 
+function stripRetiredLibraryMetadata(value) {
+  if (Array.isArray(value)) return value.map(stripRetiredLibraryMetadata);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        ([key]) =>
+          ![
+            "context",
+            "userComment",
+            "originalUserComment",
+            "reviewStage",
+            "reviewPriority",
+            "user_comment",
+            "original_user_comment",
+            "review_stage",
+            "review_priority",
+            "generated_definition",
+            "generated_filter_fingerprint",
+            "generated_source_evidence",
+            "generated_source_evidence_checksum",
+            "generated_preview_fingerprint",
+            "generated_refreshed_at",
+          ].includes(key),
+      )
+      .map(([key, child]) => [key, stripRetiredLibraryMetadata(child)]),
+  );
+}
+
+function normalizeLegacyRecoveryRecords(records, legacyCompanionHarness) {
+  return records.map((row) => {
+    let data = row.data;
+    if (row.type === "content_items") data = stripRetiredLibraryMetadata(data);
+    if (row.type === "agent_runs" && data.run_kind === "library_enrichment") {
+      const scope = data.scope;
+      if (scope && Object.hasOwn(scope, "questNotes"))
+        data = { ...data, scope: { ...scope, questNotes: null } };
+    }
+    if (
+      row.type === "agents" &&
+      !legacyCompanionHarness &&
+      !Object.hasOwn(data, "default_harness_id")
+    )
+      data = { ...data, default_harness_id: "opencode-go" };
+    if (
+      row.type === "hq_migration_entries" &&
+      ["note", "link", "review"].includes(data.entry_kind)
+    ) {
+      data = {
+        ...data,
+        mapping: stripRetiredLibraryMetadata(data.mapping),
+        before_snapshot: stripRetiredLibraryMetadata(data.before_snapshot),
+        after_snapshot: stripRetiredLibraryMetadata(data.after_snapshot),
+      };
+    }
+    if (row.type === "review_collections")
+      data = stripRetiredLibraryMetadata(data);
+    const body = { type: row.type, id: row.id, data };
+    return { ...row, data, sha256: digestRecovery(canonicalJson(body)) };
+  });
+}
+
+function isRetiredGeneratedCollection(records, collectionId) {
+  const collection = records.find(
+    ({ type, data }) =>
+      type === "review_collections" && data.id === collectionId,
+  );
+  if (!collection) return false;
+  if (
+    Object.entries(collection.data).some(
+      ([key, value]) => key.startsWith("generated_") && value != null,
+    )
+  )
+    return true;
+  return records.some(
+    ({ type, data }) =>
+      (type === "review_collection_members" &&
+        data.collection_id === collectionId &&
+        data.origin === "generated") ||
+      (type === "review_collection_action_receipts" &&
+        data.collection_id === collectionId &&
+        data.action === "generated_refresh") ||
+      (type === "review_collection_refresh_proofs" &&
+        data.collection_id === collectionId),
+  );
+}
+
 export async function validateSelectedBundle(bundleDirectory) {
   const root = resolve(bundleDirectory);
   await assertSafeAncestors(root);
@@ -529,9 +641,13 @@ export async function validateSelectedBundle(bundleDirectory) {
     .split("\n");
   if (lines.pop() !== "" || lines.length > 20_000)
     throw new Error("invalid recovery records framing");
-  const records = lines.map((line) => JSON.parse(line));
+  const rawRecords = lines.map((line) => JSON.parse(line));
+  const records = rawRecords;
   const selection = normalizeRecoverySelection(manifest.selection);
   const collection = Boolean(selection.collectionIds);
+  const legacyLibraryMetadata = !manifest.sourceMigrations.includes(
+    "0076_retire_library_metadata",
+  );
   const acceptedImport = manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID;
   const movementReview = Boolean(
     selection.reviewItemIds || selection.reviewSourceIds,
@@ -541,6 +657,11 @@ export async function validateSelectedBundle(bundleDirectory) {
     const expected = await expectedMigrations();
     if (
       canonicalJson(manifest.sourceMigrations) !== canonicalJson(expected) &&
+      !(
+        legacyLibraryMetadata &&
+        canonicalJson(manifest.sourceMigrations) ===
+          canonicalJson(expected.slice(0, -1))
+      ) &&
       !isPreCompanionHarnessMigrationSet(manifest.sourceMigrations, expected) &&
       !isPreAgentPromptsMigrationSet(manifest.sourceMigrations, expected) &&
       !isPreNoteRelationResolutionsMigrationSet(
@@ -571,29 +692,79 @@ export async function validateSelectedBundle(bundleDirectory) {
       movementReview,
       legacyCompanionHarness: true,
     });
+    const legacyFamily = acceptedImport
+      ? "acceptedImport"
+      : movementReview
+        ? collection
+          ? "movementCollection"
+          : "movement"
+        : collection
+          ? "collection"
+          : "workspace";
+    const legacyIndex = legacyLibraryMetadata
+      ? LEGACY_LIBRARY_PROFILE_HASHES[legacyFamily].indexOf(
+          manifest.profileHash,
+        )
+      : -1;
     if (
-      manifest.profileId !== legacyProfile.id ||
-      manifest.profileVersion !== legacyProfile.version ||
-      manifest.profileHash !== legacyProfile.hash
+      manifest.profileId !== profile.id ||
+      manifest.profileVersion !== profile.version ||
+      (manifest.profileHash !== legacyProfile.hash && legacyIndex === -1)
     )
       throw new Error("recovery profile registry mismatch");
-    validatedProfile = legacyProfile;
-    legacyCompanionHarness = true;
+    if (manifest.profileHash === legacyProfile.hash || legacyIndex === 1) {
+      validatedProfile = legacyProfile;
+      legacyCompanionHarness = true;
+    }
   }
-  if (collection)
-    assertCollectionRecoveryRecords(
-      records,
-      validatedProfile.registry,
-      manifest.selection,
-    );
-  else validateRecoveryRecords(records, validatedProfile.registry, selection);
-  assertMovementReviewSelection(records, selection);
-  assertVaultProfile(records, selection, acceptedImport);
+  if (legacyLibraryMetadata) {
+    for (const row of records) {
+      exactRecoveryKeys(
+        row,
+        ["type", "id", "data", "sha256"],
+        "legacy recovery record",
+      );
+      if (
+        row.sha256 !==
+        digestRecovery(
+          canonicalJson({
+            type: row.type,
+            id: row.id,
+            data: row.data,
+          }),
+        )
+      )
+        throw new Error("legacy recovery record checksum mismatch");
+    }
+  }
+  const retiredCollection =
+    collection &&
+    legacyLibraryMetadata &&
+    isRetiredGeneratedCollection(records, selection.collectionIds[0]);
+  const recordsForValidation = legacyLibraryMetadata
+    ? normalizeLegacyRecoveryRecords(records, legacyCompanionHarness)
+    : records;
+  if (!retiredCollection) {
+    if (collection)
+      assertCollectionRecoveryRecords(
+        recordsForValidation,
+        validatedProfile.registry,
+        manifest.selection,
+      );
+    else
+      validateRecoveryRecords(
+        recordsForValidation,
+        validatedProfile.registry,
+        selection,
+      );
+    assertMovementReviewSelection(recordsForValidation, selection);
+    assertVaultProfile(recordsForValidation, selection, acceptedImport);
+  }
   if (
-    !bytes.equals(bytesForRecords(records)) ||
+    !bytes.equals(bytesForRecords(rawRecords)) ||
     canonicalJson(recoveryCounts(records)) !==
       canonicalJson(manifest.recordCounts) ||
-    canonicalJson(attachmentsFor(records)) !==
+    canonicalJson(attachmentsFor(rawRecords)) !==
       canonicalJson(manifest.attachments)
   )
     throw new Error("recovery manifest disagrees with the checked records");
@@ -609,8 +780,9 @@ export async function validateSelectedBundle(bundleDirectory) {
   return {
     ...summary("validated", manifest),
     manifest,
-    records,
+    records: retiredCollection ? [] : recordsForValidation,
     root,
+    ...(retiredCollection && { retired: "generated_collection" }),
     ...(legacyCompanionHarness && {
       compatibility: { defaultCompanionHarness: "opencode-go" },
     }),

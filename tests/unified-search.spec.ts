@@ -48,13 +48,7 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
     const oldBase = {
       title: saved.title,
       body: saved.body,
-      context: saved.userComment ?? "",
       tags: saved.tags,
-      reviewStage: saved.reviewStage ?? "",
-      reviewPriority:
-        saved.reviewPriority === null || saved.reviewPriority === undefined
-          ? ""
-          : String(saved.reviewPriority),
     };
     await page.evaluate(
       ({ id, version, base }) => {

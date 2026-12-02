@@ -14,6 +14,7 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import type { LibraryContentKind } from "../lib/library-kinds";
+import { scrubLibraryDraftStorage } from "../lib/quick-capture-draft";
 import {
   createContext,
   ReactNode,
@@ -41,7 +42,6 @@ import { tasksWorkspaceTitleId } from "../lib/task-workspace-nav";
 export type Capture = {
   id: string;
   text: string;
-  context?: string;
   title?: string;
   kind?: LibraryContentKind;
   version?: number;
@@ -51,7 +51,6 @@ function toCapture(row: CaptureLibraryItem): Capture {
   return {
     id: row.id,
     text: row.body,
-    context: row.userComment ?? undefined,
     title: row.title,
     kind: row.kind,
     version: row.version,
@@ -147,6 +146,9 @@ export function CampProvider({
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const captureBackPending = useRef(false);
   const nextOverlayAfterBack = useRef<Overlay | null>(null);
+  useEffect(() => {
+    scrubLibraryDraftStorage();
+  }, []);
   const leaveCapture = useCallback((next: Overlay | null) => {
     nextOverlayAfterBack.current = next;
     if (captureBackPending.current) return;
@@ -538,12 +540,6 @@ function CaptureRecord({
       </span>
       <h2>Saved thought</h2>
       <p className="capture-raw">{capture.text}</p>
-      {capture.context && (
-        <>
-          <h3>Context</h3>
-          <p>{capture.context}</p>
-        </>
-      )}
       <div className="demo-callout">
         {persistent
           ? "Saved to your private Library on this network."

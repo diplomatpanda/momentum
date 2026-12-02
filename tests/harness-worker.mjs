@@ -62,7 +62,6 @@ function scope(agentName = "Scout") {
   return {
     goal: "Draft a short research note",
     questTitle: "Harness integration fixture",
-    questNotes: null,
     items: [],
     capabilityIds: ["write_draft"],
     companion: {
@@ -229,7 +228,6 @@ test(
       kind: "assistant_guide",
       goal: "Answer the workspace question",
       questTitle: "",
-      questNotes: null,
       items: [],
       guideSources: [],
       capabilityIds: ["write_draft"],
@@ -297,7 +295,6 @@ test(
     const itemId = randomUUID();
     const projectId = randomUUID();
     const raw = "  A synthetic Library source.  ";
-    const note = "  Optional exact note.  ";
     const draft = {
       summary: "A reviewable fixture result.",
       tags: [
@@ -320,7 +317,6 @@ test(
         ...scope(),
         kind: "library_enrichment",
         contentItemId: itemId,
-        questNotes: note,
         items: [{ id: itemId, title: "Fixture source", body: raw, version: 1 }],
         capabilityIds: ["read_library", "write_draft"],
         projectCandidates: [
@@ -335,8 +331,8 @@ test(
     };
     try {
       await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'read_library',true)`;
-      await sql`INSERT INTO content_items(id,request_id,kind,title,body,user_comment,tags,captured_at,created_at,updated_at)
-        VALUES(${itemId},${randomUUID()},'Note','Fixture source',${raw},${note},ARRAY['user-tag'],now(),now(),now())`;
+      await sql`INSERT INTO content_items(id,request_id,kind,title,body,tags,captured_at,created_at,updated_at)
+        VALUES(${itemId},${randomUUID()},'Note','Fixture source',${raw},ARRAY['user-tag'],now(),now(),now())`;
       await sql`INSERT INTO projects(id,request_id,name,state,created_at,updated_at)
         VALUES(${projectId},${randomUUID()},'Fixture project','active',now(),now())`;
       const runId = await seedEnrichment();

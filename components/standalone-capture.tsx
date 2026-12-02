@@ -32,7 +32,6 @@ import { useOfflineShellReady } from "./use-offline-shell-ready";
 import type { CaptureKind } from "../lib/library-kinds";
 import {
   utf8ByteLength,
-  CAPTURE_CONTEXT_MAX_BYTES,
   CAPTURE_TEXT_MAX_BYTES,
 } from "../lib/capture-contract";
 import {
@@ -43,7 +42,6 @@ import {
 
 const emptyDraft = {
   text: "",
-  context: "",
   requestKey: null as string | null,
   kind: undefined as CaptureKind | undefined,
 };
@@ -105,7 +103,8 @@ export function StandaloneCapture({
     ...emptyDraft,
     kind: initialReview ? "Review" : undefined,
   });
-  const { text, context, requestKey, kind } = draft;
+  const { text, requestKey, kind } = draft;
+  const [context, setContext] = useState("");
   const edited = useRef(false);
   const replayedRequest = useRef<string | null>(null);
   const lastSubmittedRequest = useRef<string | null>(null);
@@ -171,18 +170,14 @@ export function StandaloneCapture({
 
   const ordinary = !sharedFromAndroid && !initialReview && !initialTask;
   const taskMode = initialTask;
-  function persistContent(next: {
-    text: string;
-    context: string;
-    kind?: CaptureKind;
-  }) {
+  function persistContent(next: { text: string; kind?: CaptureKind }) {
     edited.current = true;
     const id = ordinary ? createCaptureRequestId() : requestKey;
     setDraft({ ...next, kind: next.kind, requestKey: id });
     if (!ordinary || !id) return;
     const start = inputRef.current?.selectionStart ?? 0;
     const end = inputRef.current?.selectionEnd ?? start;
-    if (!next.text && !next.context) {
+    if (!next.text) {
       if (requestKey) setStorageError(!clearQuickCaptureDraft(requestKey));
       return;
     }
@@ -204,7 +199,6 @@ export function StandaloneCapture({
         !writeQuickCaptureDraft(
           {
             text,
-            context,
             kind,
             more,
             selectionStart: selection[0],
@@ -245,11 +239,10 @@ export function StandaloneCapture({
           lastSubmittedRequest.current = queuedTask.requestId;
           setDraft({
             text: queuedTask.title,
-            context: queuedTask.notes ?? "",
             requestKey: queuedTask.requestId,
             kind: undefined,
           });
-          setShowContext(Boolean(queuedTask.notes));
+          setContext(queuedTask.notes ?? "");
           setTaskConflict(queuedTask.status === "conflict" ? queuedTask : null);
           setStatus(
             queuedTask.status === "conflict"
@@ -286,11 +279,10 @@ export function StandaloneCapture({
         if (shareId) setShareDraftId(shareId);
         setDraft({
           text: queued.text,
-          context: queued.context ?? "",
           requestKey: queued.status === "rejected" ? null : queued.requestId,
           kind: queued.kind,
         });
-        setShowContext(savedOrdinary?.more ?? Boolean(queued.context));
+        setContext("");
         if (savedOrdinary)
           setSelection([
             savedOrdinary.selectionStart,
@@ -311,7 +303,6 @@ export function StandaloneCapture({
         if (saved) {
           setDraft({
             text: saved.text,
-            context: saved.context,
             requestKey: saved.requestId ?? null,
             kind: saved.kind,
           });
@@ -340,7 +331,6 @@ export function StandaloneCapture({
         setShareSelectedText(text ?? "");
         setDraft({
           text: values.join("\n") || title || "",
-          context: "",
           requestKey: shareId,
           kind: undefined,
         });
@@ -389,7 +379,6 @@ export function StandaloneCapture({
       record: {
         requestId: string;
         text: string;
-        context?: string;
         kind?: CaptureKind;
       },
       item: { id: string; version?: number },
@@ -397,7 +386,6 @@ export function StandaloneCapture({
       const matches =
         requestKey === record.requestId &&
         text === record.text &&
-        (context || undefined) === record.context &&
         kind === record.kind;
       if (matches) clearQuickCaptureDraft(record.requestId);
       setDraft((current) => {
@@ -416,7 +404,7 @@ export function StandaloneCapture({
       setError(null);
       setShareQueued(false);
     },
-    [context, kind, requestKey, text],
+    [kind, requestKey, text],
   );
 
   useEffect(() => {
@@ -510,10 +498,7 @@ export function StandaloneCapture({
       (!sharedFromAndroid || record.requestId === requestKey),
   );
   const textBytes = utf8ByteLength(text);
-  const contextBytes = utf8ByteLength(context);
-  const captureNearLimit =
-    textBytes > CAPTURE_TEXT_MAX_BYTES * 0.75 ||
-    contextBytes > CAPTURE_CONTEXT_MAX_BYTES * 0.75;
+  const captureNearLimit = textBytes > CAPTURE_TEXT_MAX_BYTES * 0.75;
 
   async function retryQueuedCapture() {
     if (!conflict || saving) return;
@@ -573,12 +558,9 @@ export function StandaloneCapture({
     if (!duplicateShare) return;
     const addition = shareSelectedText.trim();
     if (!addition) return;
-    setDraft((current) => ({
-      ...current,
-      context: current.context.trim()
-        ? `${current.context.trim()}\n${addition}`
-        : addition,
-    }));
+    setContext((current) =>
+      current.trim() ? `${current.trim()}\n${addition}` : addition,
+    );
     setShowContext(true);
     setDuplicateShare(null);
   }
@@ -671,7 +653,6 @@ export function StandaloneCapture({
     if (
       rejectedDraft &&
       rejectedDraft.text === text &&
-      (rejectedDraft.context ?? "") === context &&
       rejectedDraft.kind === kind
     ) {
       setError("Edit the rejected draft before saving it again.");
@@ -687,7 +668,6 @@ export function StandaloneCapture({
       requestId: id,
       originRequestId: previousRejectedId ?? shareDraftId,
       text,
-      context: context || undefined,
       kind,
     };
     setDraft((current) => ({ ...current, requestKey: id }));
@@ -735,7 +715,6 @@ export function StandaloneCapture({
           const rejected = {
             requestId: id,
             text,
-            context: context || undefined,
             kind,
             createdAt: Date.now(),
             status: "rejected" as const,
@@ -863,7 +842,7 @@ export function StandaloneCapture({
                   className="link-button"
                   onClick={appendShareContext}
                 >
-                  Append new context
+                  Append selected text
                 </button>
               </div>
             )}
@@ -881,7 +860,7 @@ export function StandaloneCapture({
             onChange={(event) => {
               edited.current = true;
               const value = event.target.value;
-              persistContent({ text: value, context, kind });
+              persistContent({ text: value, kind });
               setSelection([
                 event.target.selectionStart,
                 event.target.selectionEnd,
@@ -894,7 +873,6 @@ export function StandaloneCapture({
                   !writeQuickCaptureDraft(
                     {
                       text,
-                      context,
                       kind,
                       more: showContext,
                       selectionStart,
@@ -919,9 +897,6 @@ export function StandaloneCapture({
             <p id="standalone-capture-limit" className="form-note">
               {textBytes.toLocaleString()} /{" "}
               {CAPTURE_TEXT_MAX_BYTES.toLocaleString()} bytes
-              {showContext
-                ? ` · context ${contextBytes.toLocaleString()} / ${CAPTURE_CONTEXT_MAX_BYTES.toLocaleString()} bytes`
-                : ""}
             </p>
           )}
           <button
@@ -947,7 +922,7 @@ export function StandaloneCapture({
                           event.target.value === "Review"
                             ? "Review"
                             : undefined;
-                        persistContent({ text, context, kind: nextKind });
+                        persistContent({ text, kind: nextKind });
                       }}
                     >
                       <option value="">Note or link</option>
@@ -956,27 +931,23 @@ export function StandaloneCapture({
                   </label>
                 </>
               )}
-              <label htmlFor="standalone-capture-context" className="muted">
-                {taskMode ? "Notes (optional)" : "Why it matters"}
-              </label>
-              <input
-                id="standalone-capture-context"
-                readOnly={saving && !ordinary}
-                value={context}
-                onChange={(event) => {
-                  edited.current = true;
-                  const value = event.target.value;
-                  persistContent({ text, context: value, kind });
-                }}
-                placeholder={
-                  taskMode
-                    ? "Add context or a definition of done…"
-                    : "A note for future you…"
-                }
-                aria-describedby={
-                  captureNearLimit ? "standalone-capture-limit" : undefined
-                }
-              />
+              {taskMode && (
+                <>
+                  <label htmlFor="standalone-capture-notes" className="muted">
+                    Notes (optional)
+                  </label>
+                  <input
+                    id="standalone-capture-notes"
+                    readOnly={saving && !ordinary}
+                    value={context}
+                    onChange={(event) => {
+                      edited.current = true;
+                      setContext(event.target.value);
+                    }}
+                    placeholder="Add notes or a definition of done…"
+                  />
+                </>
+              )}
             </>
           )}
           {ordinary &&

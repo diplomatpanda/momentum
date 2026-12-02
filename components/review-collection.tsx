@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   ReviewCollectionActionResult,
@@ -9,79 +9,6 @@ import type {
   ReviewCollectionDecision,
   ReviewCollectionView,
 } from "../lib/collections";
-
-type GeneratedCollection = {
-  collectionId: string;
-  collectionVersion: number;
-  definition: Record<string, unknown>;
-  sourceEvidence: {
-    status: "resolved" | "unresolved";
-    sourceItemId: string | null;
-    sourceItemVersion: number | null;
-  };
-  filterFingerprint: string;
-  sourceEvidenceChecksum: string;
-  previewFingerprint: string;
-  refreshedAt: string;
-};
-
-type CollectionWithGenerated = ReviewCollectionView & {
-  generated?: GeneratedCollection | null;
-};
-
-type GeneratedPreview = {
-  status: "ok" | "missing_canonical_mapping";
-  filterFingerprint: string;
-  sourceEvidence: Record<string, unknown>;
-  preview: {
-    collectionVersion: number;
-    sourceEvidenceChecksum: string;
-    candidateFingerprint: string;
-    previewFingerprint: string;
-    candidates: {
-      items: Array<{
-        itemId: string;
-        explanation?: string;
-      }>;
-    };
-    diff: {
-      add: string[];
-      retain: string[];
-      remove: string[];
-      move?: { itemId: string; from: number; to: number }[];
-    };
-    limited?: boolean;
-  };
-};
-
-function savedRuleValue(
-  generated: GeneratedCollection | null | undefined,
-  property: "stage" | "direction",
-) {
-  const definition = generated?.definition;
-  if (!definition) return property === "direction" ? "asc" : "";
-  if (property === "direction") {
-    const sort = Array.isArray(definition.sort) ? definition.sort[0] : null;
-    return sort &&
-      typeof sort === "object" &&
-      (sort as Record<string, unknown>).direction === "desc"
-      ? "desc"
-      : "asc";
-  }
-  const clause = Array.isArray(definition.clauses)
-    ? definition.clauses.find(
-        (entry) =>
-          entry &&
-          typeof entry === "object" &&
-          (entry as Record<string, unknown>).property === "stage",
-      )
-    : null;
-  return clause &&
-    typeof clause === "object" &&
-    typeof (clause as Record<string, unknown>).value === "string"
-    ? ((clause as Record<string, unknown>).value as string)
-    : "";
-}
 
 function activeMembers(view: ReviewCollectionView) {
   return view.members
@@ -99,42 +26,20 @@ export function ReviewCollection({
   initial: ReviewCollectionView;
   candidates: ReviewCollectionCandidate[];
 }) {
-  const [view, setView] = useState<CollectionWithGenerated>(initial);
+  const [view, setView] = useState<ReviewCollectionView>(initial);
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [candidateQuery, setCandidateQuery] = useState("");
   const [candidateCatalog, setCandidateCatalog] = useState(candidates);
   const [candidateSearchBusy, setCandidateSearchBusy] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sourceNoteId, setSourceNoteId] = useState(
-    () =>
-      (initial as CollectionWithGenerated).generated?.sourceEvidence
-        .sourceItemId ?? "",
-  );
-  const [stage, setStage] = useState(() =>
-    savedRuleValue((initial as CollectionWithGenerated).generated, "stage"),
-  );
-  const [direction, setDirection] = useState<"asc" | "desc">(
-    () =>
-      savedRuleValue(
-        (initial as CollectionWithGenerated).generated,
-        "direction",
-      ) as "asc" | "desc",
-  );
-  const [preview, setPreview] = useState<GeneratedPreview | null>(null);
-  const [previewBusy, setPreviewBusy] = useState(false);
-  const [previewConfirmed, setPreviewConfirmed] = useState(false);
   const [sessionDecisions, setSessionDecisions] = useState(0);
   const [positionDrafts, setPositionDrafts] = useState<Record<string, string>>(
     {},
   );
-  const [ruleEditorOpen, setRuleEditorOpen] = useState(false);
-  const previewSequence = useRef(0);
   const members = activeMembers(view);
   const archived = view.status === "archived";
   const isMovementCollection = view.managed === "movement";
-  const isGeneratedCollection = Boolean(view.generated);
-  const sourceNotes = candidates.filter((item) => item.kind === "Note");
   const availableCandidates = candidateCatalog
     .filter((item) => !members.some((member) => member.itemId === item.id))
     .filter((item) => {
@@ -185,140 +90,12 @@ export function ReviewCollection({
     return () => controller.abort();
   }, [candidateQuery, view.id]);
 
-  function invalidatePreview() {
-    previewSequence.current += 1;
-    setPreview(null);
-    setPreviewConfirmed(false);
-  }
-
-  function definition() {
-    return {
-      version: 1,
-      kind: "property-filter",
-      clauses: [{ property: "stage", operator: "equals", value: stage.trim() }],
-      sort: [{ property: "priority", direction }],
-      limit: 100,
-    };
-  }
-
-  async function previewGenerated() {
-    const sourceNote = sourceNotes.find((item) => item.id === sourceNoteId);
-    if (!stage.trim()) return;
-    const sequence = previewSequence.current;
-    setPreviewBusy(true);
-    setPreview(null);
-    setPreviewConfirmed(false);
-    setError(null);
-    try {
-      const response = await fetch(
-        `/api/collections/${view.id}/generated-preview`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            definition: definition(),
-            ...(sourceNote
-              ? {
-                  sourceNote: {
-                    id: sourceNote.id,
-                    version: sourceNote.version,
-                  },
-                }
-              : {}),
-          }),
-        },
-      );
-      const result = (await response.json()) as
-        GeneratedPreview | { error?: string };
-      if (!response.ok || !("preview" in result))
-        throw new Error("error" in result ? result.error : "Preview failed.");
-      if (sequence === previewSequence.current) setPreview(result);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Preview failed.");
-    } finally {
-      setPreviewBusy(false);
-    }
-  }
-
-  async function applyGenerated() {
-    if (!preview || !previewConfirmed) return;
-    setBusy("generated_refresh");
-    setError(null);
-    try {
-      const response = await fetch(`/api/collections/${view.id}/actions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestId: crypto.randomUUID(),
-          action: "generated_refresh",
-          confirmed: true,
-          collectionVersion: preview.preview.collectionVersion,
-          definition: definition(),
-          sourceEvidence: preview.sourceEvidence,
-          filterFingerprint: preview.filterFingerprint,
-          sourceEvidenceChecksum: preview.preview.sourceEvidenceChecksum,
-          candidateFingerprint: preview.preview.candidateFingerprint,
-          previewFingerprint: preview.preview.previewFingerprint,
-          items: preview.preview.candidates.items,
-        }),
-      });
-      const result = (await response.json()) as
-        ReviewCollectionActionResult | { error?: string };
-      if (!response.ok || !("collection" in result))
-        throw new Error(
-          "error" in result ? result.error : "Generated refresh failed.",
-        );
-      setView(result.collection as CollectionWithGenerated);
-      setRuleEditorOpen(false);
-      setPreview(null);
-      setPreviewConfirmed(false);
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : "Generated refresh failed.",
-      );
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function refreshSavedRule() {
-    if (!view.generated) return;
-    setBusy("generated_refresh");
-    setError(null);
-    try {
-      const response = await fetch(`/api/collections/${view.id}/actions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestId: crypto.randomUUID(),
-          collectionVersion: view.version,
-          action: "generated_refresh",
-          useSavedRule: true,
-        }),
-      });
-      const result = (await response.json()) as
-        ReviewCollectionActionResult | { error?: string };
-      if (!response.ok || !("collection" in result))
-        throw new Error(
-          "error" in result ? result.error : "Generated refresh failed.",
-        );
-      setView(result.collection as CollectionWithGenerated);
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : "Generated refresh failed.",
-      );
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function action(
     actionName:
       "add" | "reorder" | "decision" | "remove" | "archive" | "restore",
     details: Record<string, unknown> = {},
     collectionVersion = view.version,
-  ): Promise<CollectionWithGenerated | null> {
-    invalidatePreview();
+  ): Promise<ReviewCollectionView | null> {
     const requestId = crypto.randomUUID();
     setBusy(actionName);
     setError(null);
@@ -339,7 +116,7 @@ export function ReviewCollection({
         throw new Error(
           "error" in result ? result.error : "Collection update failed.",
         );
-      const next = result.collection as CollectionWithGenerated;
+      const next = result.collection;
       setView(next);
       return next;
     } catch (caught) {
@@ -444,231 +221,6 @@ export function ReviewCollection({
     }
   }
 
-  const generatedRule = (
-    <section
-      className="collection-generated"
-      aria-labelledby="generated-heading"
-    >
-      {view.generated && (
-        <div className="collection-generated-saved" role="status">
-          <strong>Saved rule available</strong>
-          <span>
-            Last refreshed{" "}
-            {new Date(view.generated.refreshedAt).toLocaleString()}
-          </span>
-          <button
-            type="button"
-            className="button button-ghost"
-            disabled={archived || busy !== null || previewBusy}
-            onClick={() => void refreshSavedRule()}
-          >
-            {busy === "generated_refresh"
-              ? "Refreshing…"
-              : "Refresh using saved rule"}
-          </button>
-        </div>
-      )}
-      <div className="collection-generated-editor">
-        <div className="collection-generated-heading">
-          <h2 id="generated-heading">Generated review rule</h2>
-          <button
-            type="button"
-            className="collection-generated-toggle"
-            aria-expanded={ruleEditorOpen}
-            aria-controls="generated-rule-editor"
-            onClick={() => setRuleEditorOpen((open) => !open)}
-          >
-            <span className="eyebrow">Generated collection</span>
-            <span>{ruleEditorOpen ? "Hide rule editor" : "Edit rule"}</span>
-          </button>
-        </div>
-        {ruleEditorOpen && (
-          <div
-            id="generated-rule-editor"
-            className="collection-generated-panel"
-          >
-            <div className="collection-generated-body">
-              <p className="screen-description">
-                Filter by review stage, sort by priority, and cap the result at
-                100 items. Nothing changes until you confirm the preview.
-              </p>
-            </div>
-            <div className="collection-generated-fields">
-              <label htmlFor="generated-source-note">
-                Source note (optional)
-              </label>
-              <select
-                id="generated-source-note"
-                value={sourceNoteId}
-                disabled={archived || previewBusy || busy !== null}
-                onChange={(event) => {
-                  invalidatePreview();
-                  setSourceNoteId(event.target.value);
-                }}
-              >
-                <option value="">No linked source</option>
-                {sourceNotes.map((note) => (
-                  <option value={note.id} key={note.id}>
-                    {note.title} · v{note.version}
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="generated-stage">Review stage</label>
-              <input
-                id="generated-stage"
-                value={stage}
-                maxLength={80}
-                placeholder="e.g. ready"
-                disabled={archived || previewBusy || busy !== null}
-                onChange={(event) => {
-                  invalidatePreview();
-                  setStage(event.target.value);
-                }}
-              />
-              <label htmlFor="generated-direction">Priority order</label>
-              <select
-                id="generated-direction"
-                value={direction}
-                disabled={archived || previewBusy || busy !== null}
-                onChange={(event) => {
-                  invalidatePreview();
-                  setDirection(event.target.value as "asc" | "desc");
-                }}
-              >
-                <option value="asc">Lowest first</option>
-                <option value="desc">Highest first</option>
-              </select>
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={
-                  archived || previewBusy || busy !== null || !stage.trim()
-                }
-                onClick={() => void previewGenerated()}
-              >
-                {previewBusy ? "Building preview…" : "Preview changes"}
-              </button>
-            </div>
-            {preview && (
-              <div className="collection-generated-preview" aria-live="polite">
-                <strong>
-                  {preview.status === "ok"
-                    ? "Preview ready"
-                    : "Source mapping unavailable"}
-                </strong>
-                <p>
-                  {preview.preview.diff.add.length} to add ·{" "}
-                  {preview.preview.diff.retain.length} to keep ·{" "}
-                  {preview.preview.diff.remove.length} to remove
-                  {preview.preview.diff.move?.length
-                    ? ` · ${preview.preview.diff.move.length} to move`
-                    : ""}
-                  .
-                </p>
-                <div
-                  className="collection-diff-groups"
-                  aria-label="Generated collection changes"
-                >
-                  <div>
-                    <strong>Added</strong>
-                    <span>
-                      {preview.preview.diff.add.length} matching items
-                    </span>
-                    {preview.preview.diff.add.length > 0 && (
-                      <ul>
-                        {preview.preview.diff.add.slice(0, 8).map((id) => {
-                          const candidate =
-                            preview.preview.candidates.items.find(
-                              (item) => item.itemId === id,
-                            );
-                          const item = candidateCatalog.find(
-                            (entry) => entry.id === id,
-                          );
-                          return (
-                            <li key={id}>
-                              {item?.title ?? id}
-                              {candidate?.explanation && (
-                                <small>{candidate.explanation}</small>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                  <div>
-                    <strong>Retained</strong>
-                    <span>
-                      {preview.preview.diff.retain.length} matching items
-                    </span>
-                    {preview.preview.diff.retain.length > 0 && (
-                      <ul>
-                        {preview.preview.diff.retain.slice(0, 8).map((id) => (
-                          <li key={id}>
-                            {candidateCatalog.find((entry) => entry.id === id)
-                              ?.title ?? id}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <div>
-                    <strong>Removed</strong>
-                    <span>
-                      {preview.preview.diff.remove.length} no longer match
-                    </span>
-                    {preview.preview.diff.remove.length > 0 && (
-                      <ul>
-                        {preview.preview.diff.remove.slice(0, 8).map((id) => (
-                          <li key={id}>
-                            {candidateCatalog.find((entry) => entry.id === id)
-                              ?.title ?? id}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-                {preview.preview.limited && (
-                  <p role="status">
-                    Only the first 100 matching items are shown.
-                  </p>
-                )}
-                {preview.status === "ok" && (
-                  <label className="collection-generated-confirm">
-                    <input
-                      type="checkbox"
-                      checked={previewConfirmed}
-                      onChange={(event) =>
-                        setPreviewConfirmed(event.target.checked)
-                      }
-                    />
-                    I reviewed these exact changes.
-                  </label>
-                )}
-                <button
-                  type="button"
-                  className="button button-primary"
-                  disabled={
-                    archived ||
-                    busy !== null ||
-                    preview.status !== "ok" ||
-                    !previewConfirmed
-                  }
-                  onClick={() => void applyGenerated()}
-                >
-                  {busy === "generated_refresh"
-                    ? "Applying…"
-                    : "Confirm refresh"}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-
   return (
     <section className="collection-review" aria-labelledby="collection-title">
       <div className="collection-review-header">
@@ -676,9 +228,7 @@ export function ReviewCollection({
           <span className="eyebrow">
             {isMovementCollection
               ? "Movement Review inbox"
-              : isGeneratedCollection
-                ? "Generated review collection"
-                : "Manual review collection"}
+              : "Manual review collection"}
           </span>
           <h1 id="collection-title">{view.name}</h1>
           <p className="screen-description">
@@ -860,7 +410,6 @@ export function ReviewCollection({
             const stale =
               member.item.version !== member.itemVersion ||
               member.item.status !== member.itemStatus;
-            const generatedMember = member.origin === "generated";
             return (
               <li
                 className="collection-member"
@@ -896,17 +445,7 @@ export function ReviewCollection({
                     <button
                       type="button"
                       className="icon-button"
-                      disabled={
-                        archived ||
-                        busy !== null ||
-                        generatedMember ||
-                        index === 0
-                      }
-                      title={
-                        generatedMember
-                          ? "Priority rule controls generated order"
-                          : undefined
-                      }
+                      disabled={archived || busy !== null || index === 0}
                       onClick={() => void move(member.id, -1)}
                       aria-label={`Move ${member.item.title} up`}
                     >
@@ -918,13 +457,7 @@ export function ReviewCollection({
                       disabled={
                         archived ||
                         busy !== null ||
-                        generatedMember ||
                         index === members.length - 1
-                      }
-                      title={
-                        generatedMember
-                          ? "Priority rule controls generated order"
-                          : undefined
                       }
                       onClick={() => void move(member.id, 1)}
                       aria-label={`Move ${member.item.title} down`}
@@ -980,12 +513,7 @@ export function ReviewCollection({
                     <button
                       type="button"
                       className="link-button"
-                      disabled={archived || busy !== null || generatedMember}
-                      title={
-                        generatedMember
-                          ? "Change the rule or Library properties to remove this item"
-                          : undefined
-                      }
+                      disabled={archived || busy !== null}
                       onClick={() =>
                         void action("remove", {
                           itemId: member.itemId,
@@ -995,39 +523,32 @@ export function ReviewCollection({
                     >
                       Remove
                     </button>
-                    {generatedMember && (
-                      <span className="collection-member-origin">
-                        Rule-controlled order
-                      </span>
-                    )}
-                    {!generatedMember && (
-                      <span className="collection-position-editor">
-                        <label htmlFor={`collection-position-${member.id}`}>
-                          Move to position
-                        </label>
-                        <input
-                          id={`collection-position-${member.id}`}
-                          type="number"
-                          min={1}
-                          max={members.length}
-                          value={positionDrafts[member.id] ?? ""}
-                          onChange={(event) =>
-                            setPositionDrafts((current) => ({
-                              ...current,
-                              [member.id]: event.target.value,
-                            }))
-                          }
-                        />
-                        <button
-                          type="button"
-                          className="link-button"
-                          disabled={!positionDrafts[member.id] || busy !== null}
-                          onClick={() => void moveToPosition(member.id)}
-                        >
-                          Move
-                        </button>
-                      </span>
-                    )}
+                    <span className="collection-position-editor">
+                      <label htmlFor={`collection-position-${member.id}`}>
+                        Move to position
+                      </label>
+                      <input
+                        id={`collection-position-${member.id}`}
+                        type="number"
+                        min={1}
+                        max={members.length}
+                        value={positionDrafts[member.id] ?? ""}
+                        onChange={(event) =>
+                          setPositionDrafts((current) => ({
+                            ...current,
+                            [member.id]: event.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="link-button"
+                        disabled={!positionDrafts[member.id] || busy !== null}
+                        onClick={() => void moveToPosition(member.id)}
+                      >
+                        Move
+                      </button>
+                    </span>
                   </div>
                 )}
               </li>
@@ -1035,7 +556,6 @@ export function ReviewCollection({
           })}
         </ol>
       )}
-      {!isMovementCollection && generatedRule}
       <p className="collection-review-footnote">
         Decisions affect this collection only. They do not change the Library
         item, project, quest, or agent runs.

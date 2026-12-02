@@ -234,7 +234,6 @@ try {
       "tests/m26-people-mapping.test.mjs",
       "tests/m25-follow-up-transition.test.mjs",
       "tests/m25-people-profile.test.mjs",
-      "tests/m23-generated-collections.test.mjs",
       "tests/m23-collection-recovery.test.mjs",
       "tests/m20-export.test.mjs",
       "tests/m20-owner-export-container.test.mjs",

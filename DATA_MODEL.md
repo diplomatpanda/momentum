@@ -10,14 +10,12 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | `quest_groups` | id, project_id, title, notes, version | Progress is derived from member tasks. A quest with zero tasks stays open. |
 | Task prerequisites (stored in `quest_prerequisites`) | owner, task IDs, optional project audit reference, version | An owner-scoped acyclic graph spans the workspace. |
 | Weekly membership | owner, civil Monday, position, task ID or quest group ID | One canonical target per entry and a versioned, ordered list per week. |
-| `content_items` | id, kind, title, original_url nullable, body, user_comment, status, tags, captured_at, normalized_url nullable, original_body nullable, original_user_comment nullable | Snapshot the submitted text and context on first edit. Preserve the source URL and record ID through archive and restore. |
+| `content_items` | id, kind, title, original_url nullable, body, status, tags, captured_at, normalized_url nullable, original_body nullable | Snapshot the submitted body on first edit. Preserve the source URL and record ID through archive and restore. |
 | `content_links` | item_id, target_type, target_id, relation | One item can appear in many projects; no duplicate source content |
 | `note_relations` | id, owner_key, caller_id, import_id, source_item_id/version/checksum, occurrence_locator, raw_target/fragment/label, relation_type, target_item_id nullable, target_status, anchor_status, target_candidate_ids | Additive owner-scoped note graph. Exact authored references and canonical IDs survive archive/rename; unresolved rows never guess a target or expose filesystem paths. |
 | Library tags | normalized labels in `content_items.tags` | Tags are user-authored. Save them with the item version. See ADR 0002 for shared tag records. |
-| Review properties | nullable `content_items.review_stage` and `review_priority` | Save with the canonical item version. Native generated collections match Stage and sort by Priority. |
-| Review collections | `review_collections`, `review_collection_members`, and `review_collection_action_receipts` | Members retain canonical item IDs, order, origin, and review decisions across refresh and removal. |
+| Review collections | `review_collections`, `review_collection_members`, and `review_collection_action_receipts` | Manual members retain canonical item IDs, order, and review decisions across removal and re-addition. |
 | Movement Review | Review-kind Library item, manual collection membership, source checksum and occurrence, action receipts, conversion links, scoped assistant turns | The original remains separately addressable. An expired Review item can be removed with its private copy and assistant history while canonical outputs survive. |
-| Generated refresh proofs | owner, request and collection identity, proof, checksum, and timestamp | Immutable evidence links an action receipt to the saved rule, source, and exact candidate snapshot for recovery. |
 | `library_item_previews` | item_id, source_url, final_url, title, excerpt, content_sha256, fetched_at, status | One bounded preview per canonical item. A failed fetch leaves the last successful excerpt available. |
 | `library_discover_decisions` | item_id, decision, skipped_until | Keep clears one item from Discover. Skip has a server-side expiration. Both leave the saved item intact. |
 | `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled, default_harness_id | Generalist has an internal identity for new task runs. Historical rows preserve older attempts and specialized workflows. |
@@ -62,7 +60,7 @@ Seed Scout, Patch, Muse as agent templates with no live provider enabled; Sage a
 
 ## Search contract
 
-M1-03 groups saved notes and links with labeled sample projects and quests. Library results include type, source, updated time, and a detail URL. Search matches exact URLs and case-insensitive title, context, tag, and body text. Type, tag, and archive controls narrow the result set.
+M1-03 groups saved notes and links with labeled sample projects and quests. Library results include type, source, updated time, and a detail URL. Search matches exact URLs and case-insensitive title, tag, and body text. Type, tag, and archive controls narrow the result set.
 
 
 ## People follow-up history

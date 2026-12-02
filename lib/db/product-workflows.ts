@@ -215,7 +215,7 @@ export async function handoffChoices() {
      , COALESCE((SELECT jsonb_agg(jsonb_build_object(
           'id',c.id,'title',c.title,'kind',c.kind,'version',c.version,
           'href',COALESCE(c.original_url,'/library/'||c.id),
-          'context',c.user_comment,'excerpt',left(c.body,500)
+          'excerpt',left(c.body,500)
         ) ORDER BY c.title,c.id)
       FROM project_library_items x JOIN content_items c ON c.id=x.item_id AND c.owner_key=projects.owner_key
       WHERE x.project_id=projects.id AND c.status='active'),'[]'::jsonb) AS sources
@@ -234,7 +234,7 @@ export async function sourceImpactChoices(contentItemId?: string) {
   `;
   const [item] = await sql`
     SELECT id, title, kind, version, body, original_url AS "originalUrl",
-      user_comment AS "userComment", updated_at AS "updatedAt"
+      updated_at AS "updatedAt"
     FROM content_items WHERE owner_key='local' AND id=${contentItemId}
   `;
   const links = await sql`

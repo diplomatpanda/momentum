@@ -27,11 +27,7 @@ export const contentItems = pgTable(
     title: text("title").notNull(),
     body: text("body").notNull(),
     originalUrl: text("original_url"),
-    userComment: text("user_comment"),
     originalBody: text("original_body"),
-    originalUserComment: text("original_user_comment"),
-    reviewStage: text("review_stage"),
-    reviewPriority: integer("review_priority"),
     tags: text("tags")
       .array()
       .notNull()
@@ -1395,14 +1391,6 @@ export const reviewCollections = pgTable(
     ownerKey: text("owner_key").notNull().default("local"),
     requestId: uuid("request_id").notNull().unique(),
     name: text("name").notNull(),
-    generatedDefinition: jsonb("generated_definition"),
-    generatedFilterFingerprint: text("generated_filter_fingerprint"),
-    generatedSourceEvidence: jsonb("generated_source_evidence"),
-    generatedSourceEvidenceChecksum: text("generated_source_evidence_checksum"),
-    generatedPreviewFingerprint: text("generated_preview_fingerprint"),
-    generatedRefreshedAt: timestamp("generated_refreshed_at", {
-      withTimezone: true,
-    }),
     status: text("status").notNull().default("active"),
     version: integer("version").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),

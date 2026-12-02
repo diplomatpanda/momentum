@@ -30,7 +30,6 @@ function projectLibraryNote(row: ContentItem): LibraryNoteItem {
 
 export type CreateContentInput = {
   text: string;
-  context?: string;
   requestId: string;
   tags?: string[];
   noteSubtype?: LibraryNoteSubtype;
@@ -72,7 +71,6 @@ export async function createContentItem(input: CreateContentInput) {
     title: titleFor(text),
     body: text,
     originalUrl,
-    userComment: input.context ?? null,
     tags,
     status: "active",
     capturedAt: now,
@@ -95,9 +93,6 @@ export async function createContentItem(input: CreateContentInput) {
     !previous ||
     previous.kind !== row.kind ||
     (previous.originalBody ?? previous.body) !== text ||
-    (previous.originalBody === null
-      ? previous.userComment
-      : previous.originalUserComment) !== row.userComment ||
     previous.status !== "active"
   )
     return null;
@@ -112,7 +107,6 @@ function matchesText(pattern: string) {
   return or(
     sql`${contentItems.title} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.body} ILIKE ${pattern} ESCAPE '\\'`,
-    sql`${contentItems.userComment} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.originalUrl} ILIKE ${pattern} ESCAPE '\\'`,
     // A literal without the separator cannot match across two tags.
     pattern.includes("\u001f")
@@ -344,7 +338,7 @@ export async function listLibraryCardRows(
       version: contentItems.version,
       updated: sql<string>`to_char(${cursorDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       rank,
-      body: sql<string>`coalesce(${contentItems.userComment}, ${contentItems.body})`,
+      body: contentItems.body,
       searchBody: options.query ? contentItems.body : sql<string>`''`,
       source: sql<string | null>`left(${contentItems.originalUrl}, 512)`,
       reviewDecision: sql<string | null>`(
@@ -418,7 +412,6 @@ export function listScratchItems(
     .select({
       id: contentItems.id,
       title: contentItems.title,
-      context: contentItems.userComment,
       version: contentItems.version,
     })
     .from(contentItems)
@@ -454,7 +447,6 @@ export async function listScratchPage(
     .select({
       id: contentItems.id,
       title: contentItems.title,
-      context: contentItems.userComment,
       version: contentItems.version,
       capturedAt: contentItems.capturedAt,
     })
@@ -527,10 +519,7 @@ export type UpdateContentItemInput = {
   version: number;
   title: string;
   body?: string;
-  context: string | null;
   tags?: string[];
-  reviewStage?: string | null;
-  reviewPriority?: number | null;
   noteSubtype?: LibraryNoteSubtype;
   noteSubtypes?: LibraryNoteSubtypes;
 };
@@ -569,7 +558,7 @@ export async function updateContentItem(
     .set({
       title: input.title,
       body: nextBody,
-      userComment: input.context,
+      originalBody: sql`coalesce(${contentItems.originalBody}, ${contentItems.body})`,
       ...(input.tags === undefined ? {} : { tags: input.tags }),
       ...(input.noteSubtypes || input.noteSubtype
         ? {
@@ -579,10 +568,6 @@ export async function updateContentItem(
             ),
           }
         : {}),
-      reviewStage: input.reviewStage,
-      reviewPriority: input.reviewPriority,
-      originalBody: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.body} ELSE ${contentItems.originalBody} END`,
-      originalUserComment: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.userComment} ELSE ${contentItems.originalUserComment} END`,
       updatedAt: now,
       version: sql`${contentItems.version} + 1`,
     })

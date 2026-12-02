@@ -17,7 +17,6 @@ export type RejectedQuickCapture = {
 
 export type QuickCaptureDraft = {
   text: string;
-  context: string;
   kind?: CaptureKind;
   more: boolean;
   selectionStart: number;
@@ -31,14 +30,55 @@ export type QuickCaptureDraft = {
   rejected?: RejectedQuickCapture;
 };
 
-const currentKey = "momentum:quick-capture-draft:v1";
+const currentKey = "momentum:quick-capture-draft:v2";
+const legacyKey = "momentum:quick-capture-draft:v1";
 const recordKey = (id: string) => currentKey + ":" + id;
+
+const retiredLibraryDraftKeys = new Set([
+  "context",
+  "userComment",
+  "originalUserComment",
+  "reviewStage",
+  "reviewPriority",
+]);
+
+function scrubDraftValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(scrubDraftValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !retiredLibraryDraftKeys.has(key))
+      .map(([key, nested]) => [key, scrubDraftValue(nested)]),
+  );
+}
+
+/** Remove retired metadata from every dormant note draft, not only the open note. */
+export function scrubLibraryDraftStorage() {
+  try {
+    const storage = window.sessionStorage;
+    for (const key of Object.keys(storage)) {
+      if (!key.startsWith("momentum:library-draft:")) continue;
+      const raw = storage.getItem(key);
+      if (!raw) continue;
+      try {
+        storage.setItem(key, JSON.stringify(scrubDraftValue(JSON.parse(raw))));
+      } catch {
+        storage.removeItem(key);
+      }
+    }
+  } catch {
+    // Session storage can be unavailable in private browsing.
+  }
+}
 
 export function readQuickCaptureDraft(): QuickCaptureDraft | null {
   try {
-    const id = window.localStorage.getItem(currentKey);
+    const storage = window.localStorage;
+    const id = storage.getItem(currentKey) ?? storage.getItem(legacyKey);
     if (!id) return null;
-    const raw = window.localStorage.getItem(recordKey(id));
+    const raw = storage.getItem(
+      storage.getItem(currentKey) ? recordKey(id) : `${legacyKey}:${id}`,
+    );
     if (!raw) return null;
     const draft = JSON.parse(raw) as Partial<QuickCaptureDraft> | null;
     if (!draft || draft.requestId !== id || typeof draft.text !== "string")
@@ -58,10 +98,9 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
           : draft.kind === "Scratch"
             ? "scratch"
             : undefined;
-    return {
+    const result: QuickCaptureDraft = {
       requestId: id,
       text: draft.text,
-      context: typeof draft.context === "string" ? draft.context : "",
       kind: draft.kind === "Review" ? "Review" : undefined,
       more: draft.more === true,
       selectionStart: position(draft.selectionStart),
@@ -92,6 +131,15 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
             }
           : undefined,
     };
+    // Migrate the old local draft without retaining the retired context key.
+    if (!storage.getItem(currentKey)) {
+      storage.setItem(recordKey(id), JSON.stringify(result));
+      storage.setItem(currentKey, id);
+    }
+    for (const key of Object.keys(storage))
+      if (key === legacyKey || key.startsWith(`${legacyKey}:`))
+        storage.removeItem(key);
+    return result;
   } catch {
     return null;
   }

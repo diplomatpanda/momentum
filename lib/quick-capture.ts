@@ -35,7 +35,7 @@ export type QuickCaptureReceipt = {
 
 export type QueuedQuickCapture = RejectedQuickCapture & {
   text: string;
-  context: string;
+  notes: string;
   addToThisWeek?: boolean;
   message: string;
   status: "pending" | "rejected" | "conflict";
@@ -74,15 +74,13 @@ export function quickCapturePayload(
   draft: QuickCaptureDraft,
   type: QuickCaptureType,
 ) {
-  const error = captureSizeError(draft.text, draft.context);
+  const error = captureSizeError(draft.text);
   if (error) throw new Error(error);
-  if (draft.text.includes("\0") || draft.context.includes("\0"))
+  if (draft.text.includes("\0"))
     throw new Error("Remove unsupported characters from this capture.");
   const [first, ...rest] = draft.text.trim().split(/\r\n?|\n/);
   const title = first.trim();
-  const notes = [rest.join("\n").trim(), draft.context]
-    .filter((value) => value.trim())
-    .join("\n\n");
+  const notes = rest.join("\n").trim();
   if (!libraryType(type)) {
     if (workspaceType(type) && title.length > 200)
       throw new Error("Use a title of 200 characters or fewer.");
@@ -106,7 +104,7 @@ export async function listQueuedQuickCaptures(): Promise<QueuedQuickCapture[]> {
         type: libraryQuickCaptureType(item.kind),
         requestId: item.requestId,
         text: item.text,
-        context: item.context ?? "",
+        notes: "",
         status: item.status,
         message:
           item.status === "pending"
@@ -121,7 +119,7 @@ export async function listQueuedQuickCaptures(): Promise<QueuedQuickCapture[]> {
         type: "task",
         requestId: item.requestId,
         text: item.title,
-        context: item.notes ?? "",
+        notes: item.notes ?? "",
         addToThisWeek: item.addToThisWeek,
         status: item.status,
         message:
@@ -141,7 +139,7 @@ export async function listQueuedQuickCaptures(): Promise<QueuedQuickCapture[]> {
         type: item.type,
         requestId: item.requestId,
         text: item.title,
-        context: item.notes ?? "",
+        notes: item.notes ?? "",
         status: item.status,
         projectId: item.projectId,
         projectName: item.projectName,
@@ -190,7 +188,6 @@ export async function saveQuickCapture(
     result = await submitCapture({
       ...identity,
       text: draft.text,
-      context: draft.context || undefined,
       kind,
       originRequestId:
         rejected && libraryType(rejected.type) ? rejected.requestId : undefined,

@@ -22,14 +22,19 @@ test("0027 readiness and held-order markers are exact", async () => {
     new URL("../migrations/", import.meta.url),
   );
 
-  assert.match(readiness, /'0027_portfolio'/);
-  const activeMigrations = migrationFiles.filter((file) =>
-    file.endsWith(".sql"),
+  const required = readiness.match(
+    /const requiredMigrations = \[([\s\S]+?)\];/u,
   );
-  assert.match(
-    readiness,
-    new RegExp(`migration\\.length !== ${activeMigrations.length}\\b`),
+  assert.ok(required, "Readiness declares a migration ledger");
+  const requiredIds = Array.from(
+    required[1].matchAll(/["']([^"']+)["']/gu),
+    (match) => match[1],
   );
+  const activeMigrations = migrationFiles
+    .filter((file) => file.endsWith(".sql"))
+    .map((file) => file.slice(0, -4));
+  assert.deepEqual(requiredIds.sort(), activeMigrations.sort());
+  assert.match(readiness, /migration\.length !== requiredMigrations\.length/u);
   for (const field of [
     "priority",
     "target_start_date",

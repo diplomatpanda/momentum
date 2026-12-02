@@ -22,7 +22,6 @@ export type CaptureOutboxRecord = {
   requestId: string;
   originRequestId?: string;
   text: string;
-  context?: string;
   kind?: CaptureKind;
   quickCapture?: true;
   createdAt: number;
@@ -34,13 +33,12 @@ export type CaptureOutboxRecord = {
 
 type CaptureRequest = Pick<
   CaptureOutboxRecord,
-  "requestId" | "originRequestId" | "text" | "context" | "kind" | "quickCapture"
+  "requestId" | "originRequestId" | "text" | "kind" | "quickCapture"
 > & { restoreGeneration?: string };
 
 export type CaptureLibraryItem = {
   id: string;
   body: string;
-  userComment: string | null;
   title: string;
   kind: LibraryContentKind;
   version: number;
@@ -69,7 +67,6 @@ function isLibraryCaptureAcknowledgement(
     row.id.trim().length > 0 &&
     typeof row.body === "string" &&
     row.body.length > 0 &&
-    (row.userComment === null || typeof row.userComment === "string") &&
     typeof row.title === "string" &&
     row.title.length > 0 &&
     (row.kind === "Note" || row.kind === "Link" || row.kind === "Review") &&
@@ -185,9 +182,7 @@ export async function enqueueCapture(record: CaptureRequest) {
   await changeRecord(record.requestId, (existing) => {
     if (
       existing &&
-      (existing.text !== record.text ||
-        existing.context !== record.context ||
-        existing.kind !== record.kind)
+      (existing.text !== record.text || existing.kind !== record.kind)
     )
       throw new CaptureOutboxConflictError();
     return (
@@ -234,7 +229,6 @@ async function replaceRejectedCapture(
         if (!previous || previous.status !== "rejected") return;
         const sameDraft =
           previous.text === replacement.text &&
-          previous.context === replacement.context &&
           previous.kind === replacement.kind;
         if (sameDraft) {
           result = "same";
@@ -354,7 +348,6 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
       body: JSON.stringify({
         requestId: record.requestId,
         text: record.text,
-        context: record.context,
         kind: record.kind,
       }),
       signal: AbortSignal.timeout(10_000),
@@ -417,7 +410,6 @@ export async function submitCapture(
     if (
       existing?.status === "rejected" &&
       existing.text === request.text &&
-      existing.context === request.context &&
       existing.kind === request.kind
     )
       return {
@@ -459,9 +451,7 @@ export async function submitCapture(
       const origin = await getCaptureOutboxRecord(request.originRequestId);
       if (origin?.status === "rejected") {
         const sameDraft =
-          origin.text === request.text &&
-          origin.context === request.context &&
-          origin.kind === request.kind;
+          origin.text === request.text && origin.kind === request.kind;
         if (sameDraft)
           return {
             status: "rejected" as const,

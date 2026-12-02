@@ -887,8 +887,7 @@ export function LibraryScreen({
                     <h2>{capture.title ?? capture.text}</h2>
                     <p>
                       {readableLibraryExcerpt(
-                        capture.context ??
-                          (realOnly ? capture.text.trim() : "Raw capture"),
+                        realOnly ? capture.text.trim() : "Raw capture",
                         360,
                       )}
                     </p>
@@ -916,7 +915,7 @@ export function LibraryScreen({
                         ? "Link"
                         : "Note",
                       source: "Captured this session",
-                      detail: capture.context ?? "Raw capture",
+                      detail: "Raw capture",
                       status: "active",
                     })
                   }

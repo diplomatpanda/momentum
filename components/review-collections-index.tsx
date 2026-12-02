@@ -196,9 +196,7 @@ export function ReviewCollectionsIndex({
                 <span className="collection-kind">
                   {collection.kind === "managed"
                     ? "Managed review"
-                    : collection.kind === "generated"
-                      ? "Rule-generated"
-                      : "Manual collection"}
+                    : "Manual collection"}
                 </span>
                 <button
                   type="button"

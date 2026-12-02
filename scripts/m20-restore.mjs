@@ -235,14 +235,8 @@ function mapDbRows(type, rows, { includeGrouping = false } = {}) {
             body: String(row.body),
             originalUrl:
               row.original_url == null ? null : String(row.original_url),
-            userComment:
-              row.user_comment == null ? null : String(row.user_comment),
             originalBody:
               row.original_body == null ? null : String(row.original_body),
-            originalUserComment:
-              row.original_user_comment == null
-                ? null
-                : String(row.original_user_comment),
             tags: row.tags ?? [],
             status: String(row.status),
             capturedAt: iso(row.captured_at),
@@ -773,7 +767,7 @@ export async function buildRestorePlan(bundleDirectory) {
   const validated = await validateBundle(bundleDirectory, {
     includeRecords: true,
   });
-  const rows = validated.rows;
+  const rows = sanitizeRetiredLibraryMetadataRows(validated.rows);
   const unsupported = rows.filter(
     (row) => !RESTORE_ORDER.includes(row.type) && row.type !== "attachment",
   );
@@ -873,6 +867,42 @@ export async function buildRestorePlan(bundleDirectory) {
     noteRelations,
     counts: validated.counts,
   };
+}
+
+/**
+ * Project legacy portable rows onto the post-retirement contract. The bundle
+ * checksum is verified by validateBundle before this projection, so old
+ * inputs remain auditable while retired values can never reach SQL inserts.
+ */
+export function sanitizeRetiredLibraryMetadataRows(rows) {
+  return rows.map((row) => {
+    if (row.type === "content_item") {
+      const retired = new Set([
+        "context",
+        "userComment",
+        "originalUserComment",
+        "reviewStage",
+        "reviewPriority",
+        "user_comment",
+        "original_user_comment",
+        "review_stage",
+        "review_priority",
+      ]);
+      const record = Object.fromEntries(
+        Object.entries(row.record).filter(([key]) => !retired.has(key)),
+      );
+      return { ...row, record };
+    }
+    if (row.type === "attempt" && row.record.runKind === "library_enrichment") {
+      const scope = row.record.scope;
+      if (scope && Object.hasOwn(scope, "questNotes"))
+        return {
+          ...row,
+          record: { ...row.record, scope: { ...scope, questNotes: null } },
+        };
+    }
+    return row;
+  });
 }
 
 export async function dryRunRestore(bundleDirectory) {
@@ -980,6 +1010,18 @@ const MOVEMENT_AGENT = {
   version: 1,
 };
 
+const GENERALIST_AGENT = {
+  ownerKey: "local",
+  id: "c624e67d-92b4-4c11-b0c5-8f4a581847d5",
+  templateId: "opencode-generalist",
+  name: "Generalist",
+  role: "OpenCode Go generalist",
+  purpose: "Drafts task results from reviewed evidence.",
+  instructions: "",
+  specialties: [],
+  version: 1,
+};
+
 export async function assertDisposableDestination(
   tx,
   state,
@@ -1022,6 +1064,9 @@ export async function assertDisposableDestination(
     attachmentUploadSessions,
     offlineOperationReceipts,
     attachmentUploadWireIdentity,
+    crewProfilesAssets,
+    generalistRunIdentity,
+    libraryMetadataRetirement,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1137,9 +1182,12 @@ export async function assertDisposableDestination(
     coordinatorNoRecurrenceGalleryMigrationIds,
     generatedCollectionMigrationIds,
   ].some((ids) => canonicalJson(baseMigrationIds) === canonicalJson(ids));
-  const hasGeneratedCollectionSchema =
+  const hasGeneratedCollectionPersistence =
+    !libraryMetadataRetirement &&
     canonicalJson(baseMigrationIds) ===
-    canonicalJson(generatedCollectionMigrationIds);
+      canonicalJson(generatedCollectionMigrationIds);
+  const hasGeneratedCollectionSchema =
+    hasGeneratedCollectionPersistence || Boolean(libraryMetadataRetirement);
   const hasFollowUpSchema =
     followUpMarkers.length === 1 && hasGeneratedCollectionSchema;
   if (hasReviewedImportSchema && !hasFollowUpSchema)
@@ -1239,7 +1287,7 @@ export async function assertDisposableDestination(
     ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
     ...(hasInteractionsSchema ? INTERACTIONS_PUBLIC_TABLES : []),
     ...(hasCollectionsSchema ? COLLECTIONS_PUBLIC_TABLES : []),
-    ...(hasGeneratedCollectionSchema
+    ...(hasGeneratedCollectionPersistence
       ? ["review_collection_refresh_proofs"]
       : []),
     ...(hasLedgerOrPortfolioSchema ? LEDGER_PUBLIC_TABLES : []),
@@ -1270,6 +1318,7 @@ export async function assertDisposableDestination(
     ...(offlineSync ? OFFLINE_SYNC_TABLES : []),
     ...(attachmentUploadSessions ? ["attachment_upload_sessions"] : []),
     ...(offlineOperationReceipts ? ["offline_operation_receipts"] : []),
+    ...(crewProfilesAssets ? ["crew_assets", "crew_agent_assets"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1355,7 +1404,7 @@ export async function assertDisposableDestination(
       );
   }
   if (hasCollectionsSchema) {
-    const [collectionState] = hasGeneratedCollectionSchema
+    const [collectionState] = hasGeneratedCollectionPersistence
       ? await tx`
           SELECT EXISTS (
             SELECT 1 FROM review_collections
@@ -1570,6 +1619,7 @@ export async function assertDisposableDestination(
   const expectedAgents = [
     ...SEEDED_AGENTS.map((agent) => ({ ownerKey: "local", ...agent })),
     ...(hasMovementSchema ? [MOVEMENT_AGENT] : []),
+    ...(generalistRunIdentity ? [GENERALIST_AGENT] : []),
   ].sort((a, b) => a.templateId.localeCompare(b.templateId));
   if (canonicalJson(actualAgents) !== canonicalJson(expectedAgents))
     throw new Error(
@@ -1579,20 +1629,16 @@ export async function assertDisposableDestination(
     SELECT agent_id,capability_id,enabled
     FROM agent_grants ORDER BY agent_id,capability_id
   `;
-  const expectedGrants = hasMovementSchema
-    ? [
-        {
-          agentId: MOVEMENT_AGENT.id,
-          capabilityId: "read_library",
-          enabled: true,
-        },
-        {
-          agentId: MOVEMENT_AGENT.id,
-          capabilityId: "write_draft",
-          enabled: true,
-        },
-      ]
-    : [];
+  const expectedGrants = [
+    ...(hasMovementSchema ? [MOVEMENT_AGENT] : []),
+    ...(generalistRunIdentity ? [GENERALIST_AGENT] : []),
+  ].flatMap(({ id }) =>
+    ["read_library", "write_draft"].map((capabilityId) => ({
+      agentId: id,
+      capabilityId,
+      enabled: true,
+    })),
+  );
   if (
     canonicalJson(
       grants.map((row) => ({
@@ -1711,7 +1757,7 @@ async function existingRows(
   rows.push(
     ...mapDbRows(
       "content_item",
-      await tx`SELECT id,request_id,kind,title,body,original_url,user_comment,original_body,original_user_comment,tags,status,to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM content_items WHERE owner_key='local'`,
+      await tx`SELECT id,request_id,kind,title,body,original_url,original_body,tags,status,to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM content_items WHERE owner_key='local'`,
     ),
   );
   rows.push(
@@ -1897,8 +1943,8 @@ async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
   const r = row.record;
   switch (row.type) {
     case "content_item":
-      return tx`INSERT INTO content_items(id,owner_key,request_id,kind,title,body,original_url,user_comment,original_body,original_user_comment,tags,status,captured_at,archived_at,created_at,updated_at,version)
-        VALUES(${r.id},'local',${r.requestId},${r.kind},${r.title},${r.body},${r.originalUrl},${r.userComment},${r.originalBody},${r.originalUserComment},${r.tags},${r.status},${r.capturedAt}::text::timestamptz,${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
+      return tx`INSERT INTO content_items(id,owner_key,request_id,kind,title,body,original_url,original_body,tags,status,captured_at,archived_at,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.kind},${r.title},${r.body},${r.originalUrl},${r.originalBody},${r.tags},${r.status},${r.capturedAt}::text::timestamptz,${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "project":
       return tx`INSERT INTO projects(id,owner_key,request_id,name,description,state,archived_from_state,last_decision,next_action,checkpoint_at,created_at,updated_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.name},${r.description},${r.state},${r.archivedFromState},${r.lastDecision},${r.nextAction},${r.checkpointAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;

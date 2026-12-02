@@ -60,7 +60,7 @@ export async function lookupPeopleTargets({
   if (kind === "library") {
     const rows = await sql`
       SELECT id, kind, title, status, version, updated_at,
-        left(coalesce(nullif(trim(user_comment), ''), nullif(trim(body), ''), ''), 240) AS excerpt
+        left(coalesce(nullif(trim(body), ''), ''), 240) AS excerpt
       FROM content_items
       WHERE owner_key='local'
         AND (${!notesOnly} OR kind='Note')

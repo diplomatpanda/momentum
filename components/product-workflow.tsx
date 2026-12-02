@@ -930,11 +930,6 @@ function SourceImpact({
               ? String(impact.choices.item.body).slice(0, 220)
               : "Loading selected source…"}
           </p>
-          {impact?.choices?.item?.userComment && (
-            <p className="workflow-muted">
-              Context: {String(impact.choices.item.userComment)}
-            </p>
-          )}
           {impact?.choices?.item?.originalUrl && (
             <p>
               <a

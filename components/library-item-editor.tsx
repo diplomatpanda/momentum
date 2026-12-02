@@ -41,7 +41,6 @@ export type LibraryEditorItem = {
   title: string;
   body: string;
   originalUrl: string | null;
-  userComment: string | null;
   tags?: string[];
   status: "active" | "archived";
   version: number;
@@ -453,7 +452,6 @@ export default function LibraryItemEditor({
           version: submitted.version,
           title: fields.title,
           body: note ? fields.body : undefined,
-          context: item.userComment,
           tags: fields.tags,
         });
         if (!mounted.current) return;
@@ -489,15 +487,7 @@ export default function LibraryItemEditor({
         writing.current = false;
       }
     },
-    [
-      feedback.state,
-      finishEditing,
-      item.id,
-      item.status,
-      item.userComment,
-      note,
-      updateDraft,
-    ],
+    [feedback.state, finishEditing, item.id, item.status, note, updateDraft],
   );
 
   useEffect(() => {

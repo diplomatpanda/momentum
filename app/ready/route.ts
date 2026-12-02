@@ -73,6 +73,7 @@ const requiredMigrations = [
   "0073_crew_profiles_assets",
   "0074_generalist_run_identity",
   "0075_generalist_prompt",
+  "0076_retire_library_metadata",
 ];
 
 export async function GET() {
@@ -142,7 +143,7 @@ export async function GET() {
           status, attachment_id, created_at, updated_at FROM content_item_gallery_occurrences LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version, review_stage, review_priority FROM content_items LIMIT 0`,
+      sql`SELECT id, owner_key, body, original_url, original_body, tags, status, version FROM content_items LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, request_id, display_name, normalized_display_name, organization, contact_channels, notes, version, created_at, updated_at FROM people LIMIT 0`,
@@ -257,9 +258,7 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, owner_key, request_id, name, status, version,
-        generated_definition, generated_filter_fingerprint, generated_source_evidence,
-        generated_source_evidence_checksum, generated_preview_fingerprint,
-        generated_refreshed_at, created_at, updated_at FROM review_collections LIMIT 0`,
+        created_at, updated_at FROM review_collections LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, collection_id, item_id, position, item_version, item_status, member_status, origin, decision, decision_at, version FROM review_collection_members LIMIT 0`,
@@ -267,17 +266,6 @@ export async function GET() {
     await db.execute(
       sql`SELECT owner_key, request_id, collection_id, action, payload_hash, result, created_at FROM review_collection_action_receipts LIMIT 0`,
     );
-    await db.execute(
-      sql`SELECT owner_key, request_id, collection_id, proof, proof_sha256, created_at
-        FROM review_collection_refresh_proofs LIMIT 0`,
-    );
-    const refreshProofGuard = await db.execute(sql`
-      SELECT 1 FROM pg_trigger
-      WHERE tgrelid='public.review_collection_refresh_proofs'::regclass
-        AND tgname='review_collection_refresh_proofs_immutable'
-        AND tgenabled IN ('O','A')`);
-    if (refreshProofGuard.length !== 1)
-      throw new Error("Generated collection refresh proofs are unprotected");
     await db.execute(
       sql`SELECT id, owner_key, source_kind, state, lease_fence, manifest_checksum FROM import_batches LIMIT 0`,
     );

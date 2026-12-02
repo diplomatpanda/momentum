@@ -43,7 +43,6 @@ const labels: Record<QuickCaptureType, string> = {
 function emptyDraft(): QuickCaptureDraft {
   return {
     text: "",
-    context: "",
     selectedType: "scratch",
     more: false,
     selectionStart: 0,
@@ -364,7 +363,7 @@ function QuickCaptureDialog({
     );
     const rememberSelection = () => {
       const previous = current.current;
-      if (!previous.text && !previous.context) return;
+      if (!previous.text) return;
       const next = {
         ...previous,
         selectionStart: field.selectionStart ?? 0,
@@ -417,9 +416,9 @@ function QuickCaptureDialog({
     current.current = next;
     setDraft(next);
     setStorageError(
-      !(next.text || next.context
-        ? writeQuickCaptureDraft(next, false, expectedRequestId)
-        : clearQuickCaptureDraft(previous.requestId)),
+      next.text
+        ? !writeQuickCaptureDraft(next, false, expectedRequestId)
+        : !clearQuickCaptureDraft(previous.requestId),
     );
   }
 
@@ -439,7 +438,6 @@ function QuickCaptureDialog({
     write({
       ...emptyDraft(),
       text: failure.text,
-      context: failure.context,
       rejected: {
         requestId: failure.requestId,
         type: failure.type,
@@ -614,16 +612,6 @@ function QuickCaptureDialog({
               }
             />
           </div>
-          <div className="compact-capture-field">
-            <label htmlFor="capture-context">Context (optional)</label>
-            <textarea
-              id="capture-context"
-              rows={2}
-              value={draft.context}
-              disabled={Boolean(saving)}
-              onChange={(event) => edit({ context: event.target.value })}
-            />
-          </div>
           {error && (
             <p role="alert" className="form-note">
               {error}
@@ -673,10 +661,7 @@ function QuickCaptureDialog({
                       <button
                         type="button"
                         className="secondary-button"
-                        disabled={
-                          Boolean(saving) ||
-                          Boolean(draft.text || draft.context)
-                        }
+                        disabled={Boolean(saving) || Boolean(draft.text)}
                         onClick={() => restore(item)}
                       >
                         Edit draft

@@ -29,6 +29,8 @@ export const AGENT_PROMPTS_MIGRATION = "0057_agent_prompts";
 export const NOTE_RELATION_RESOLUTIONS_MIGRATION =
   "0058_note_relation_resolutions";
 export const WORKFLOW_PROMPT_CATALOG_MIGRATION = "0059_workflow_prompt_catalog";
+export const LIBRARY_METADATA_RETIREMENT_MIGRATION =
+  "0076_retire_library_metadata";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -104,6 +106,10 @@ export function splitReviewedImportMigrations(migrations) {
     ],
     [["0071_offline_restore_generation"], "offlineRestoreGeneration"],
     [["0072_scratch_task_receipt_provenance"], "scratchTaskReceiptProvenance"],
+    [["0073_crew_profiles_assets"], "crewProfilesAssets"],
+    [["0074_generalist_run_identity"], "generalistRunIdentity"],
+    [["0075_generalist_prompt"], "generalistPrompt"],
+    [[LIBRARY_METADATA_RETIREMENT_MIGRATION], "libraryMetadataRetirement"],
   ];
   const applied = {};
   let offset = 0;

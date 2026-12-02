@@ -178,15 +178,7 @@ test(
       await Promise.all([migrate(), migrate()]);
       await migrate();
       assert.equal((await fetch(base + "/ready")).status, 200);
-      const seededCrew = await (await fetch(base + "/api/crew")).json();
-      assert.deepEqual(
-        seededCrew.agents.map(({ templateId }) => templateId),
-        ["scout", "patch", "muse", "sage", "pip"],
-      );
-      assert.deepEqual(
-        seededCrew.agents.map(({ enabled }) => enabled),
-        [true, true, true, false, false],
-      );
+      assert.equal((await fetch(base + "/api/crew")).status, 404);
       const activeList = await (await fetch(base + "/api/library")).json();
       const upgradedItem = activeList.items.find(
         ({ id }) => id === legacyActiveId,
@@ -434,7 +426,6 @@ test(
         body: JSON.stringify({
           version: item.version,
           title: item.title,
-          context: null,
           tags: ["restart test"],
         }),
       });
@@ -551,15 +542,7 @@ test(
       assert.ok(
         projectView.events.some(({ type }) => type === "quest_created"),
       );
-      const crew = await (await fetch(base + "/api/crew")).json();
-      assert.deepEqual(
-        crew.agents.map(({ templateId }) => templateId),
-        ["scout", "patch", "muse", "sage", "pip"],
-      );
-      assert.equal(
-        crew.agents.find(({ templateId }) => templateId === "sage").enabled,
-        false,
-      );
+      assert.equal((await fetch(base + "/api/crew")).status, 404);
 
       const hideout = await fetch(
         base + "/api/hideout/work?date=" + weeklyDate,
