@@ -1,7 +1,25 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
+
+async function seedLibraryReviewMetadata(
+  request: APIRequestContext,
+  item: { id: string; version: number; title: string },
+  reviewStage: string,
+  reviewPriority: number,
+) {
+  const response = await request.patch(`/api/library/${item.id}`, {
+    data: {
+      version: item.version,
+      title: item.title,
+      context: null,
+      reviewStage,
+      reviewPriority,
+    },
+  });
+  expect(response.status()).toBe(200);
+}
 
 test.describe("M23 generated collection rule UI", () => {
   test.beforeEach(async ({ baseURL }) => {
@@ -240,21 +258,7 @@ test.describe("M23 generated collection rule UI", () => {
       items.push(item);
     }
     for (const [index, item] of items.entries()) {
-      await page.goto(`/library/${item.id}`);
-      await page.getByRole("button", { name: "Edit details" }).click();
-      await page.getByLabel("Review stage (optional)").fill(stage);
-      await page
-        .getByLabel("Review priority (1–999, optional)")
-        .fill(String(priorities[index]));
-      await Promise.all([
-        page.waitForResponse(
-          (response) =>
-            response.url().includes(`/api/library/${item.id}`) &&
-            response.request().method() === "PATCH" &&
-            response.status() === 200,
-        ),
-        page.getByRole("button", { name: "Done" }).click(),
-      ]);
+      await seedLibraryReviewMetadata(request, item, stage, priorities[index]);
     }
 
     const created = await request.post("/api/collections", {
@@ -305,18 +309,10 @@ test.describe("M23 generated collection rule UI", () => {
       firstRow.getByText(/saved version \d+ · accepted$/),
     ).toBeVisible();
 
-    await page.goto(`/library/${items[2].id}`);
-    await page.getByRole("button", { name: "Edit details" }).click();
-    await page.getByLabel("Review priority (1–999, optional)").fill("5");
-    await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          response.url().includes(`/api/library/${items[2].id}`) &&
-          response.request().method() === "PATCH" &&
-          response.status() === 200,
-      ),
-      page.getByRole("button", { name: "Done" }).click(),
-    ]);
+    const updatedItem = (
+      await (await request.get(`/api/library/${items[2].id}`)).json()
+    ).item as { id: string; version: number; title: string };
+    await seedLibraryReviewMetadata(request, updatedItem, stage, 5);
 
     await page.goto(`/collections/${collection.id}`);
     await page

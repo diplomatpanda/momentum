@@ -81,7 +81,8 @@
 }
 .markdown-note-editor-modebar {
   display: flex;
-  align-items: center;
+  align-items: start;
+  flex-wrap: wrap;
   gap: 10px;
   min-height: 44px;
   padding: 6px 10px;
@@ -91,6 +92,30 @@
 .markdown-note-editor-modebar .button {
   min-height: 32px;
   padding: 5px 10px;
+}
+.attachment-picker.attachment-picker-toolbar {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.attachment-picker-toolbar .attachment-picker-row {
+  gap: 6px;
+}
+.attachment-picker-toolbar .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 10px;
+}
+.attachment-picker-toolbar .form-note {
+  margin: 0;
+  max-width: 240px;
+  overflow-wrap: anywhere;
 }
 .markdown-note-source {
   display: block;

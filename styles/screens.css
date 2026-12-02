@@ -229,17 +229,9 @@
   > :nth-child(1 of :not(.note-source-anchor)) {
   padding-inline-end: 34px;
 }
-.library-note-details > .secondary-button {
-  margin-top: 12px;
-}
-.library-note-page-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
-}
-.library-note-page-actions .editor-actions {
-  margin-top: 0;
+.library-note-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
 }
 .editor-callout {
   display: grid;
@@ -281,7 +273,8 @@
   font-weight: 750;
 }
 .editor-fields input,
-.editor-fields textarea {
+.editor-fields textarea,
+.tag-input-row input {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -290,7 +283,8 @@
   padding: 12px 13px;
 }
 .editor-fields input:focus,
-.editor-fields textarea:focus {
+.editor-fields textarea:focus,
+.tag-input-row input:focus {
   outline: 2px solid var(--plum);
   outline-offset: 2px;
 }
@@ -298,9 +292,6 @@
   min-height: 128px;
   resize: vertical;
   line-height: 1.55;
-}
-.editor-fields textarea.editor-context {
-  min-height: 88px;
 }
 .editor-toolbar {
   justify-content: space-between;
@@ -313,20 +304,24 @@
   color: var(--muted);
   font-size: 0.82rem;
 }
-.tag-editor,
-.saved-tags {
+.tag-editor {
   display: grid;
   gap: 8px;
+  margin-bottom: 16px;
 }
-.tag-editor > label,
-.saved-tags h2 {
-  margin-top: 8px;
+.tag-editor > label {
+  color: var(--ink);
+  font-weight: 750;
 }
+.tag-subtype-controls,
 .tag-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
   min-width: 0;
+}
+.tag-subtype-controls {
+  align-items: center;
 }
 .tag-chip {
   display: inline-flex;
@@ -344,8 +339,8 @@
 .tag-chip button {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   margin: -3px -5px -3px 0;
   border: 0;
   border-radius: 50%;

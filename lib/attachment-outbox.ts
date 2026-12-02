@@ -325,6 +325,22 @@ export type AttachmentUploadTransport = {
 
 let attachmentSyncInFlight: Promise<AttachmentUploadResult[]> | null = null;
 const ATTACHMENT_SYNC_EVENT = "momentum:attachment-upload-enqueued";
+export const ATTACHMENT_UPLOAD_SAVED_EVENT = "momentum:attachment-upload-saved";
+
+/** Broadcast a durable receipt so open galleries can update without a route refresh. */
+export function notifyAttachmentUploadSaved(result: AttachmentUploadResult) {
+  if (
+    typeof window === "undefined" ||
+    result.status !== "saved" ||
+    !result.receipt
+  )
+    return;
+  window.dispatchEvent(
+    new CustomEvent(ATTACHMENT_UPLOAD_SAVED_EVENT, {
+      detail: result.receipt,
+    }),
+  );
+}
 
 export function notifyAttachmentUploadEnqueued() {
   if (typeof window !== "undefined")
@@ -477,7 +493,13 @@ async function drainAttachmentUploads(
       }
       const receipt = await transport.finalize(record, session);
       await removeAttachmentUpload(record.requestId);
-      results.push({ status: "saved", requestId: record.requestId, receipt });
+      const result = {
+        status: "saved" as const,
+        requestId: record.requestId,
+        receipt,
+      };
+      results.push(result);
+      notifyAttachmentUploadSaved(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Upload failed.";
       await updateAttachmentUpload(record.requestId, (current) => ({

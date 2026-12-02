@@ -1,5 +1,4 @@
-.workspace-library-links,
-.workspace-library-uses {
+.workspace-library-links {
   width: min(1160px, 100%);
   padding: 16px;
   background: var(--surface);
@@ -8,16 +7,14 @@
   margin-top: 16px;
 }
 
-.workspace-library-links .workspace-heading,
-.workspace-library-uses .workspace-heading {
+.workspace-library-links .workspace-heading {
   display: flex;
   align-items: start;
   justify-content: space-between;
   gap: 16px;
 }
 
-.workspace-library-links h2,
-.workspace-library-uses h2 {
+.workspace-library-links h2 {
   margin: 0;
   font-size: 1rem;
 }
@@ -93,9 +90,6 @@
   white-space: nowrap;
 }
 
-.workspace-library-uses .workspace-heading {
-  flex-wrap: wrap;
-}
 @media (max-width: 480px) {
   .workspace-library-list li {
     align-items: start;

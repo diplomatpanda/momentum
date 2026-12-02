@@ -19,7 +19,7 @@ async function createItem(
   return (await response.json()).item;
 }
 
-test("autosaved title and context survive archive and restore on the original URL", async ({
+test("saved-link metadata survives archive and restore on the original URL", async ({
   page,
   browser,
   request,
@@ -31,18 +31,37 @@ test("autosaved title and context survive archive and restore on the original UR
   const title = item.title;
   const context = "  Compare the first pass with the corrected notes.  ";
   const path = "/library/" + item.id;
+  const seeded = await request.patch("/api/library/" + item.id, {
+    data: {
+      version: item.version,
+      title,
+      context,
+      reviewStage: null,
+      reviewPriority: null,
+    },
+  });
+  expect(seeded.status()).toBe(200);
   await page.goto(path);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
-  await expect(page.getByLabel("Note text")).toHaveCount(0);
-  await page.getByLabel("Context", { exact: true }).fill(context);
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByLabel("Tags", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Add tag", exact: true }),
+  ).toBeVisible();
+  for (const label of [
+    "Context",
+    "Review stage (optional)",
+    "Review priority (1–999, optional)",
+  ]) {
+    await expect(page.getByLabel(label, { exact: true })).toHaveCount(0);
+  }
   await page.reload();
   await expect(
     page.getByRole("heading", { name: title, exact: true }),
   ).toBeVisible();
   expect(await page.locator(".capture-raw").textContent()).toBe(original);
-  expect(await page.locator(".capture-context").textContent()).toBe(context);
+  expect(
+    (await (await request.get(`/api/library/${item.id}`)).json()).item
+      .userComment,
+  ).toBe(context);
   expect(
     await page
       .getByRole("link", { name: /open original url/i })
@@ -84,9 +103,10 @@ test("autosaved title and context survive archive and restore on the original UR
     await expect(
       desktop.getByRole("heading", { name: title, exact: true }),
     ).toBeVisible();
-    expect(await desktop.locator(".capture-context").textContent()).toBe(
-      context,
-    );
+    expect(
+      (await (await request.get(`/api/library/${item.id}`)).json()).item
+        .userComment,
+    ).toBe(context);
   } finally {
     await other.close();
     await request.delete("/api/library/" + item.id);
@@ -200,12 +220,9 @@ test("stale autosave preserves a local draft across a second browser edit", asyn
       .click();
     const desktopTitle = desktop.getByLabel("Title", { exact: true });
     await desktopTitle.fill("Current desktop title");
-    await desktop
-      .getByRole("button", { name: "Edit details", exact: true })
-      .click();
-    await desktop
-      .getByLabel("Context", { exact: true })
-      .fill("Independent desktop context");
+    const desktopTags = desktop.getByLabel("Tags", { exact: true });
+    await desktopTags.fill("desktop");
+    await desktop.getByRole("button", { name: "Add tag", exact: true }).click();
     await expect(desktop.getByText("Saved", { exact: true })).toBeVisible();
     const title = page.getByLabel("Title", { exact: true });
     const conflict = page.waitForResponse(
@@ -222,9 +239,9 @@ test("stale autosave preserves a local draft across a second browser edit", asyn
     await page.getByRole("button", { name: /reapply/i }).click();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await desktop.reload();
-    await expect(desktop.locator(".capture-context")).toHaveText(
-      "Independent desktop context",
-    );
+    await expect(
+      desktop.getByRole("button", { name: "Remove tag desktop", exact: true }),
+    ).toBeVisible();
     await expect(
       desktop.getByRole("heading", { name: "Phone draft title", exact: true }),
     ).toBeVisible();

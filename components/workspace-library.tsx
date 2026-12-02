@@ -5,7 +5,6 @@ import { searchExcerpt } from "../lib/search-excerpt";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  LibraryDestinations,
   LibraryReference,
   WorkspaceLibrary,
 } from "../lib/workspace-library";
@@ -15,11 +14,8 @@ import {
   WorkspaceForm,
   workspaceWrite,
 } from "./workspace-form";
-import { SourceQuestForm, type SourceQuestProject } from "./source-quest-form";
 
 const linksEndpoint = "/api/workspace-links";
-
-type ProjectOption = SourceQuestProject;
 
 function ReferenceLink({ item }: { item: LibraryReference }) {
   return (
@@ -305,108 +301,5 @@ function LibraryPicker({
         </p>
       )}
     </WorkspaceForm>
-  );
-}
-
-export function LibraryItemLinks({
-  item,
-  destinations,
-  projects,
-  canConvert = true,
-}: {
-  item: Pick<LibraryReference, "id" | "title" | "status"> & { body?: string };
-  destinations: LibraryDestinations | null;
-  projects: ProjectOption[];
-  canConvert?: boolean;
-}) {
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
-  const [createdTaskHref, setCreatedTaskHref] = useState<string | null>(null);
-  const close = useCallback(() => setOpener(null), []);
-  const converted = destinations?.quests.find((quest) => quest.source);
-  const hasUses = Boolean(
-    destinations?.projects.length ||
-    destinations?.quests.length ||
-    destinations?.collections.length,
-  );
-  return (
-    <section
-      className="workspace-panel workspace-library-uses"
-      aria-labelledby="library-uses-title"
-    >
-      <div className="workspace-heading">
-        <h2 id="library-uses-title">Used in</h2>
-        {canConvert &&
-          item.status === "active" &&
-          destinations &&
-          !converted &&
-          !createdTaskHref && (
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={(event) => setOpener(event.currentTarget)}
-            >
-              Make task
-            </button>
-          )}
-      </div>
-      {createdTaskHref && (
-        <p className="workspace-form-note" role="status">
-          Task created. <Link href={createdTaskHref}>Open task</Link>
-        </p>
-      )}
-      {!destinations && (
-        <p role="status">
-          Linked destinations are unavailable. Reload to try again.
-        </p>
-      )}
-      {destinations && !hasUses && (
-        <p>No projects, quests, or collections use this item yet.</p>
-      )}
-      {hasUses && (
-        <ul className="workspace-library-list">
-          {destinations?.projects.map((project) => (
-            <li key={project.id}>
-              <Link href={`/quests/projects/${project.id}`}>
-                {project.title}
-              </Link>
-              <span className="workspace-archived-label">
-                {project.archived ? "Archived project" : "Project"}
-              </span>
-            </li>
-          ))}
-          {destinations?.quests.map((quest) => (
-            <li key={quest.id}>
-              <Link href={`/tasks/${quest.id}`}>{quest.title}</Link>
-              <span className="workspace-archived-label">
-                {quest.source ? "Converted quest" : "Quest"}
-                {quest.archived ? " · Archived project" : ""}
-              </span>
-            </li>
-          ))}
-          {destinations?.collections.map((collection) => (
-            <li key={collection.id}>
-              <Link href={`/collections/${collection.id}`}>
-                {collection.title}
-              </Link>
-              <span className="workspace-archived-label">
-                {collection.archived ? "Archived collection" : "Collection"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {opener && (
-        <SourceQuestForm
-          sourceItem={item}
-          projects={projects}
-          opener={opener}
-          onClose={close}
-          onCreated={(href) => {
-            setCreatedTaskHref(href);
-            close();
-          }}
-        />
-      )}
-    </section>
   );
 }

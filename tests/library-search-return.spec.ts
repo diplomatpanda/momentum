@@ -63,50 +63,32 @@ test("finds an older link after returning to a capped search", async ({
       ).status(),
     ).toBe(400);
 
-    await page.goto(`/library/${old}`);
-    await page.getByRole("button", { name: "Make task" }).click();
-    let conversion = page.getByRole("dialog", { name: "Make task" });
-    await conversion.getByRole("button", { name: "Cancel" }).click();
-    await expect(conversion).toBeHidden();
-    await expect(page.getByRole("button", { name: "Make task" })).toBeFocused();
-    await page.getByRole("button", { name: "Make task" }).click();
-    conversion = page.getByRole("dialog", { name: "Make task" });
-    await expect(
-      conversion.getByRole("combobox", { name: "Project", exact: true }),
-    ).toHaveValue("");
-    await expect(conversion.locator(`a[href="/library/${old}"]`)).toBeVisible();
-    await conversion
-      .getByLabel("Title")
-      .fill(`Compare mounting options ${key}`);
-    await conversion.getByRole("button", { name: "Create task" }).click();
+    const searchPath =
+      "/library?" +
+      new URLSearchParams({
+        q: key,
+        tag: key,
+        subtype: "link",
+      });
+    const oldLink = page.locator(`a[href="/library/${old}"]`);
+    await page.goto(searchPath);
+    await expect(oldLink).toHaveCount(0);
+    await page.getByRole("button", { name: "Load more" }).click();
+    await oldLink.click();
     await expect(page).toHaveURL(new RegExp(`/library/${old}$`));
-    const taskPath = await page
-      .getByRole("status")
-      .filter({ hasText: "Task created" })
-      .getByRole("link", { name: "Open task" })
-      .getAttribute("href");
-    if (!taskPath) throw new Error("Created task link was not rendered.");
-    expect(taskPath).toMatch(/^\/tasks\/[a-f0-9-]+$/);
-    await page.goto(`/library/${old}`);
-    const link = page.getByRole("link", {
-      name: `Compare mounting options ${key}`,
-    });
-    await page.reload();
     await expect(
       page.getByRole("link", { name: "Open original URL" }),
     ).toHaveAttribute("href", url);
     await expect(
       page.getByRole("heading", { name: `${key} lantern index`, level: 1 }),
     ).toBeVisible();
-    await expect(link).toHaveAttribute("href", taskPath);
-    const tasks = (await (await request.get("/api/quests")).json()).quests as {
-      sourceItemId: string;
-      status: string;
-    }[];
-    expect(tasks.filter((task) => task.sourceItemId === old)).toMatchObject([
-      { status: "ready" },
-    ]);
+    const back = page.getByRole("link", { name: "Back to Library" });
+    await expect(back).toHaveAttribute("href", searchPath);
+    await back.click();
+    await expect(page).toHaveURL(searchPath);
+    await expect(oldLink).toBeVisible();
   } finally {
+    await sql`DELETE FROM content_items WHERE tags @> ARRAY[${key}]`;
     await sql.end();
   }
 });

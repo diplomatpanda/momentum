@@ -21,7 +21,7 @@ async function createNote(
   };
 }
 
-test("activates title, note text, and details into one shared draft", async ({
+test("activates title, note text, and tags into one shared draft", async ({
   page,
   request,
 }) => {
@@ -51,14 +51,13 @@ test("activates title, note text, and details into one shared draft", async ({
     await body.fill("Updated **Markdown** body");
     await expect(title).toHaveValue("An updated inline title");
 
-    await page
-      .getByRole("button", { name: "Edit details", exact: true })
-      .click();
-    const context = page.getByLabel("Context", { exact: true });
-    await context.fill("Updated context");
     const tags = page.getByLabel("Tags", { exact: true });
-    await tags.fill("subtype:link");
-    await tags.press("Enter");
+    await expect(tags).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Add tag", exact: true }),
+    ).toBeVisible();
+    await tags.fill("field notes");
+    await page.getByRole("button", { name: "Add tag", exact: true }).click();
     await expect(body).toBeVisible();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 
@@ -71,8 +70,8 @@ test("activates title, note text, and details into one shared draft", async ({
     ).toBeVisible();
     await expect(page.locator("#note-body")).toContainText("Markdown");
     await expect(
-      page.getByRole("button", { name: "Edit details", exact: true }),
-    ).toBeFocused();
+      page.getByRole("button", { name: "Remove tag field notes", exact: true }),
+    ).toBeVisible();
 
     await page.reload();
     await expect(
@@ -82,9 +81,26 @@ test("activates title, note text, and details into one shared draft", async ({
       }),
     ).toBeVisible();
     await expect(page.locator("#note-body")).toContainText("Markdown");
-    await expect(page.locator(".capture-context")).toContainText(
-      "Updated context",
-    );
+    await expect(
+      page.getByRole("button", { name: "Remove tag field notes", exact: true }),
+    ).toBeVisible();
+    for (const name of [
+      "Edit details",
+      "Reading mode",
+      "Review this week",
+      "Make task",
+    ]) {
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+        0,
+      );
+    }
+    for (const label of [
+      "Context",
+      "Review stage (optional)",
+      "Review priority (1–999, optional)",
+    ]) {
+      await expect(page.getByLabel(label, { exact: true })).toHaveCount(0);
+    }
   } finally {
     await request.delete(`/api/library/${item.id}`);
   }
@@ -139,9 +155,68 @@ test("archived notes remain readable and have no inline editing controls", async
   const item = await createNote(request, "Archive keeps this note readable.");
   try {
     await page.goto(`/library/${item.id}`);
+    await expect(page.getByLabel("Tags", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Add tag", exact: true }),
+    ).toBeVisible();
+    for (const name of [
+      "Edit details",
+      "Reading mode",
+      "Review this week",
+      "Make task",
+    ]) {
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+        0,
+      );
+    }
+    for (const label of [
+      "Context",
+      "Review stage (optional)",
+      "Review priority (1–999, optional)",
+    ]) {
+      await expect(page.getByLabel(label, { exact: true })).toHaveCount(0);
+    }
+    await expect
+      .poll(() =>
+        page.locator("main").evaluate((main) => {
+          const body = main.querySelector("#note-body");
+          const archive = main.querySelector(
+            "footer.library-note-footer button",
+          );
+          return Boolean(
+            body &&
+            archive &&
+            body.compareDocumentPosition(archive) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+          );
+        }),
+      )
+      .toBe(true);
     await page.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(page.locator("#note-body")).toContainText("readable");
-    for (const name of ["Edit title", "Edit note text", "Edit details"]) {
+    await expect
+      .poll(() =>
+        page.locator("main").evaluate((main) => {
+          const body = main.querySelector("#note-body");
+          const restore = main.querySelector(
+            "footer.library-note-footer button",
+          );
+          return Boolean(
+            body &&
+            restore &&
+            body.compareDocumentPosition(restore) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+          );
+        }),
+      )
+      .toBe(true);
+    for (const name of [
+      "Edit title",
+      "Edit note text",
+      "Edit details",
+      "Reading mode",
+      "Review this week",
+    ]) {
       await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
         0,
       );

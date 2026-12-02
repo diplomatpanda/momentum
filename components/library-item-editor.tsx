@@ -10,7 +10,9 @@ import {
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
+  type ComponentProps,
   type MouseEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useRef,
@@ -20,8 +22,9 @@ import {
 import { normalizeTags } from "../lib/tags";
 import type { LibraryNoteSubtype } from "../lib/library-note";
 import { libraryNoteSubtypes } from "../lib/library-note";
-import type { LibraryDestinations } from "../lib/workspace-library";
-import { LibraryItemLinks } from "./workspace-library";
+import { LibraryAttachmentPicker } from "./library-attachment-picker";
+import { LibraryMediaGallery } from "./library-media-gallery";
+import { LibraryItemPreview } from "./library-item-preview";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
 import MarkdownNoteRenderer from "./markdown-note-renderer";
 
@@ -40,8 +43,6 @@ export type LibraryEditorItem = {
   originalUrl: string | null;
   userComment: string | null;
   tags?: string[];
-  reviewStage?: string | null;
-  reviewPriority?: number | null;
   status: "active" | "archived";
   version: number;
 };
@@ -49,12 +50,9 @@ export type LibraryEditorItem = {
 type Fields = {
   title: string;
   body: string;
-  context: string;
   tags: string[];
-  reviewStage: string;
-  reviewPriority: string;
 };
-type NoteField = "title" | "body" | "details";
+type NoteField = "title" | "body" | "tags";
 type Draft = { fields: Fields; base: Fields; version: number };
 type Feedback =
   | { state: "idle" | "saving" | "saved"; text?: string }
@@ -65,55 +63,23 @@ function fieldsOf(item: LibraryEditorItem): Fields {
   return {
     title: item.title,
     body: item.body,
-    context: item.userComment ?? "",
     tags: normalizeTags(item.tags ?? []),
-    reviewStage: item.reviewStage ?? "",
-    reviewPriority:
-      item.reviewPriority === null || item.reviewPriority === undefined
-        ? ""
-        : String(item.reviewPriority),
   };
 }
 
 function sameFields(a: Fields, b: Fields) {
-  return (
-    a.title === b.title &&
-    a.body === b.body &&
-    a.context === b.context &&
-    a.tags.length === b.tags.length &&
-    a.tags.every((tag, index) => tag === b.tags[index]) &&
-    a.reviewStage === b.reviewStage &&
-    a.reviewPriority === b.reviewPriority
-  );
+  return a.title === b.title && a.body === b.body && sameTags(a.tags, b.tags);
 }
 
 function sameTags(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((tag, index) => tag === b[index]);
 }
 
-function changedFieldLabels(fields: Fields, base: Fields) {
-  const changed: string[] = [];
-  if (fields.title !== base.title) changed.push("title");
-  if (fields.body !== base.body) changed.push("body");
-  if (fields.context !== base.context) changed.push("original context");
-  if (!sameTags(fields.tags, base.tags)) changed.push("tags");
-  if (fields.reviewStage !== base.reviewStage) changed.push("review stage");
-  if (fields.reviewPriority !== base.reviewPriority)
-    changed.push("review priority");
-  return changed;
-}
-
-function changedNoteFields({ fields, base }: Draft): NoteField[] {
+function changedNoteFields(fields: Fields, base: Fields): NoteField[] {
   const changed: NoteField[] = [];
   if (fields.title !== base.title) changed.push("title");
   if (fields.body !== base.body) changed.push("body");
-  if (
-    fields.context !== base.context ||
-    !sameTags(fields.tags, base.tags) ||
-    fields.reviewStage !== base.reviewStage ||
-    fields.reviewPriority !== base.reviewPriority
-  )
-    changed.push("details");
+  if (!sameTags(fields.tags, base.tags)) changed.push("tags");
   return changed;
 }
 
@@ -148,21 +114,14 @@ function noteOutline(body: string) {
     );
 }
 
-function parseFields(
-  value: unknown,
-  fallbackTags: string[],
-  fallbackReviewStage = "",
-  fallbackReviewPriority = "",
-): Fields | null {
+function parseFields(value: unknown, fallbackTags: string[]): Fields | null {
   if (
     !!value &&
     typeof value === "object" &&
     "title" in value &&
     typeof value.title === "string" &&
     "body" in value &&
-    typeof value.body === "string" &&
-    "context" in value &&
-    typeof value.context === "string"
+    typeof value.body === "string"
   ) {
     const tags =
       "tags" in value
@@ -175,16 +134,7 @@ function parseFields(
     return {
       title: value.title,
       body: value.body,
-      context: value.context,
       tags,
-      reviewStage:
-        "reviewStage" in value && typeof value.reviewStage === "string"
-          ? value.reviewStage
-          : fallbackReviewStage,
-      reviewPriority:
-        "reviewPriority" in value && typeof value.reviewPriority === "string"
-          ? value.reviewPriority
-          : fallbackReviewPriority,
     };
   }
   return null;
@@ -223,28 +173,13 @@ function readLibraryReturn(fallback: string) {
   }
 }
 
-function readDraft(
-  id: string,
-  fallbackTags: string[],
-  fallbackReviewStage = "",
-  fallbackReviewPriority = "",
-): Draft | null {
+function readDraft(id: string, fallbackTags: string[]): Draft | null {
   try {
     const raw = window.sessionStorage.getItem("momentum:library-draft:" + id);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<Draft>;
-    const fields = parseFields(
-      value.fields,
-      fallbackTags,
-      fallbackReviewStage,
-      fallbackReviewPriority,
-    );
-    const base = parseFields(
-      value.base,
-      fallbackTags,
-      fallbackReviewStage,
-      fallbackReviewPriority,
-    );
+    const fields = parseFields(value.fields, fallbackTags);
+    const base = parseFields(value.base, fallbackTags);
     return fields && base && Number.isSafeInteger(value.version)
       ? { fields, base, version: value.version as number }
       : null;
@@ -272,12 +207,14 @@ async function patchItem(id: string, changes: object) {
 
 export default function LibraryItemEditor({
   initialItem,
-  destinations,
-  projects,
+  gallery,
+  preview,
+  children,
 }: {
   initialItem: LibraryEditorItem;
-  destinations: LibraryDestinations | null;
-  projects: { id: string; title: string }[];
+  gallery: Omit<ComponentProps<typeof LibraryMediaGallery>, "canReorder">;
+  preview?: Omit<ComponentProps<typeof LibraryItemPreview>, "editable">;
+  children?: ReactNode;
 }) {
   const [item, setItem] = useState(initialItem);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -285,12 +222,10 @@ export default function LibraryItemEditor({
   const [recovered, setRecovered] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
-  const [readingMode, setReadingMode] = useState(false);
   const [noteFields, setNoteFields] = useState<NoteField[]>([]);
   const editControls = useRef<
     Partial<Record<NoteField, HTMLButtonElement | null>>
   >({});
-  const contextInput = useRef<HTMLTextAreaElement>(null);
   const archived = item.status === "archived";
   const defaultBackHref = archived ? "/settings/archive" : "/library";
   const backHref = useSyncExternalStore(
@@ -304,33 +239,24 @@ export default function LibraryItemEditor({
   const titleInput = useRef<HTMLInputElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const archiveControl = useRef<HTMLButtonElement>(null);
   const review = item.kind === "Review";
   const note = item.kind !== "Link";
   const editing = draft !== null && !archived;
   const dirty = draft !== null && !sameFields(draft.fields, draft.base);
   const invalidTitle = editing && !draft.fields.title.trim();
-  const invalidReviewPriority =
-    editing &&
-    draft.fields.reviewPriority.trim() !== "" &&
-    (!/^\d+$/.test(draft.fields.reviewPriority.trim()) ||
-      Number(draft.fields.reviewPriority) < 1 ||
-      Number(draft.fields.reviewPriority) > 999);
   const blocked = feedback.state === "conflict" || feedback.state === "saving";
   const conflict = feedback.state === "conflict" ? feedback.current : null;
-  const titleEditing = editing && (!note || noteFields.includes("title"));
+  const titleEditing = editing && noteFields.includes("title");
   const bodyEditing = editing && note && noteFields.includes("body");
-  const detailsEditing = editing && (!note || noteFields.includes("details"));
-  const canEditNote =
-    note &&
-    !archived &&
-    !readingMode &&
-    !conflict &&
-    (feedback.state !== "saving" || editing);
+  const canEdit = !archived && !conflict && (!blocked || editing);
+  const canEditNote = note && canEdit;
+  const tags = editing ? draft.fields.tags : normalizeTags(item.tags ?? []);
   const lastField = noteFields.at(-1);
   const outline = noteOutline(item.body);
   const conflictFields =
     conflict && draft
-      ? changedFieldLabels(draft.fields, fieldsOf(conflict))
+      ? changedNoteFields(draft.fields, fieldsOf(conflict))
       : [];
 
   const updateDraft = useCallback(
@@ -353,11 +279,6 @@ export default function LibraryItemEditor({
       const restored = readDraft(
         initialItem.id,
         normalizeTags(initialItem.tags ?? []),
-        initialItem.reviewStage ?? "",
-        initialItem.reviewPriority === null ||
-          initialItem.reviewPriority === undefined
-          ? ""
-          : String(initialItem.reviewPriority),
       );
       if (!restored) return;
       if (
@@ -371,7 +292,7 @@ export default function LibraryItemEditor({
       }
       draftRef.current = restored;
       setDraft(restored);
-      setNoteFields(changedNoteFields(restored));
+      setNoteFields(changedNoteFields(restored.fields, restored.base));
       setRecovered(true);
       if (
         restored.version !== initialItem.version ||
@@ -387,27 +308,25 @@ export default function LibraryItemEditor({
   }, [initialItem]);
 
   useEffect(() => {
-    if (titleEditing && (!note || lastField === "title"))
+    if (titleEditing && lastField === "title")
       titleInput.current?.focus({ preventScroll: true });
-    if (detailsEditing && note && lastField === "details")
-      contextInput.current?.focus();
-  }, [detailsEditing, lastField, note, titleEditing]);
+  }, [lastField, titleEditing]);
 
-  function beginEdit(field?: NoteField) {
-    if (archived || readingMode || conflict) return;
-    if (!draftRef.current) {
-      if (writing.current) return;
+  function beginEdit(field: NoteField) {
+    if (!canEdit) return null;
+    let current = draftRef.current;
+    if (!current) {
+      if (writing.current) return null;
       const fields = fieldsOf(item);
-      updateDraft({ fields, base: fields, version: item.version });
-      setTagInput("");
-      setTagMessage(null);
+      current = { fields, base: fields, version: item.version };
+      updateDraft(current);
       setFeedback({ state: "idle" });
     }
-    if (field)
-      setNoteFields((current) => [
-        ...current.filter((value) => value !== field),
-        field,
-      ]);
+    setNoteFields((fields) => [
+      ...fields.filter((value) => value !== field),
+      field,
+    ]);
+    return current;
   }
 
   const finishEditing = useCallback(() => {
@@ -415,12 +334,17 @@ export default function LibraryItemEditor({
     setNoteFields([]);
     setRecovered(false);
     window.requestAnimationFrame(() => {
-      const control = lastField ? editControls.current[lastField] : null;
+      const control =
+        lastField === "tags"
+          ? tagInputRef.current
+          : lastField
+            ? editControls.current[lastField]
+            : null;
       (control ?? heading.current)?.focus({ preventScroll: true });
     });
   }, [lastField, updateDraft]);
 
-  function changeField(field: keyof Fields, value: string) {
+  function changeField(field: "title" | "body", value: string) {
     const current = draftRef.current;
     if (!current) return;
     updateDraft({ ...current, fields: { ...current.fields, [field]: value } });
@@ -430,8 +354,7 @@ export default function LibraryItemEditor({
   }
 
   function addTagsFromInput() {
-    const current = draftRef.current;
-    if (!current) return;
+    if (!canEdit) return;
     let values: string[];
     try {
       values = normalizeTags(tagInput.split(","));
@@ -447,23 +370,22 @@ export default function LibraryItemEditor({
     }
     let combined: string[];
     try {
-      combined = normalizeTags([...current.fields.tags, ...values]);
+      combined = normalizeTags([...tags, ...values]);
     } catch (error) {
       setTagMessage(
         error instanceof Error ? error.message : "Enter valid tags.",
       );
       return;
     }
-    if (combined.length === current.fields.tags.length) {
+    if (combined.length === tags.length) {
       setTagMessage("That tag is already added.");
       return;
     }
+    const current = beginEdit("tags");
+    if (!current) return;
     updateDraft({
       ...current,
-      fields: {
-        ...current.fields,
-        tags: combined,
-      },
+      fields: { ...current.fields, tags: combined },
     });
     setTagInput("");
     setTagMessage("Tag added.");
@@ -473,7 +395,7 @@ export default function LibraryItemEditor({
   }
 
   function removeTag(tag: string) {
-    const current = draftRef.current;
+    const current = beginEdit("tags");
     if (!current) return;
     updateDraft({
       ...current,
@@ -489,7 +411,7 @@ export default function LibraryItemEditor({
   }
 
   function toggleSubtype(subtype: LibraryNoteSubtype) {
-    const current = draftRef.current;
+    const current = beginEdit("tags");
     if (!current) return;
     const has = libraryNoteSubtypes(item.kind, current.fields.tags).includes(
       subtype,
@@ -523,7 +445,7 @@ export default function LibraryItemEditor({
         ...submitted.fields,
         title: submitted.fields.title.trim(),
       };
-      if (!fields.title || invalidReviewPriority) return;
+      if (!fields.title) return;
       writing.current = true;
       setFeedback({ state: "saving" });
       try {
@@ -531,12 +453,8 @@ export default function LibraryItemEditor({
           version: submitted.version,
           title: fields.title,
           body: note ? fields.body : undefined,
-          context: fields.context || null,
+          context: item.userComment,
           tags: fields.tags,
-          reviewStage: fields.reviewStage.trim() || null,
-          reviewPriority: fields.reviewPriority.trim()
-            ? Number(fields.reviewPriority)
-            : null,
         });
         if (!mounted.current) return;
         const saved = fieldsOf(result.item);
@@ -574,34 +492,19 @@ export default function LibraryItemEditor({
     [
       feedback.state,
       finishEditing,
-      invalidReviewPriority,
       item.id,
       item.status,
+      item.userComment,
       note,
       updateDraft,
     ],
   );
 
   useEffect(() => {
-    if (
-      !editing ||
-      !dirty ||
-      invalidTitle ||
-      invalidReviewPriority ||
-      feedback.state !== "idle"
-    )
-      return;
+    if (!editing || !dirty || invalidTitle || feedback.state !== "idle") return;
     const timer = window.setTimeout(() => void save(), 700);
     return () => window.clearTimeout(timer);
-  }, [
-    draft,
-    editing,
-    dirty,
-    invalidTitle,
-    invalidReviewPriority,
-    feedback.state,
-    save,
-  ]);
+  }, [draft, editing, dirty, invalidTitle, feedback.state, save]);
 
   function loadLatest(latest: LibraryEditorItem) {
     setItem(latest);
@@ -626,21 +529,9 @@ export default function LibraryItemEditor({
           pending.fields.body === pending.base.body
             ? base.body
             : pending.fields.body,
-        context:
-          pending.fields.context === pending.base.context
-            ? base.context
-            : pending.fields.context,
         tags: sameTags(pending.fields.tags, pending.base.tags)
           ? base.tags
           : pending.fields.tags,
-        reviewStage:
-          pending.fields.reviewStage === pending.base.reviewStage
-            ? base.reviewStage
-            : pending.fields.reviewStage,
-        reviewPriority:
-          pending.fields.reviewPriority === pending.base.reviewPriority
-            ? base.reviewPriority
-            : pending.fields.reviewPriority,
       },
     });
     setFeedback({ state: "idle" });
@@ -667,7 +558,9 @@ export default function LibraryItemEditor({
           status === "archived" ? "Moved to Archived." : "Restored to Library.",
       });
       notifyLibraryCardsChanged();
-      window.requestAnimationFrame(() => heading.current?.focus());
+      window.requestAnimationFrame(() =>
+        archiveControl.current?.focus({ preventScroll: true }),
+      );
     } catch (error) {
       if (!mounted.current) return;
       setFeedback({
@@ -707,49 +600,26 @@ export default function LibraryItemEditor({
       )}
     </div>
   );
-  const detailsFields = draft && (
-    <div className="editor-fields">
-      <label htmlFor="library-item-context">Context</label>
-      <textarea
-        id="library-item-context"
-        ref={contextInput}
-        className="editor-context"
-        value={draft.fields.context}
-        onChange={(event) => changeField("context", event.target.value)}
-      />
-      <label htmlFor="library-item-review-stage">Review stage (optional)</label>
-      <input
-        id="library-item-review-stage"
-        maxLength={80}
-        value={draft.fields.reviewStage}
-        onChange={(event) => changeField("reviewStage", event.target.value)}
-      />
-      <label htmlFor="library-item-review-priority">
-        Review priority (1–999, optional)
-      </label>
-      <input
-        id="library-item-review-priority"
-        type="number"
-        min={1}
-        max={999}
-        step={1}
-        inputMode="numeric"
-        value={draft.fields.reviewPriority}
-        onChange={(event) => changeField("reviewPriority", event.target.value)}
-        aria-invalid={invalidReviewPriority}
-        aria-describedby={
-          invalidReviewPriority
-            ? "library-item-review-priority-error"
-            : undefined
-        }
-      />
-      {invalidReviewPriority && (
-        <p id="library-item-review-priority-error" className="form-note">
-          Enter a whole number from 1 to 999, or leave priority blank.
-        </p>
+  const attachmentPicker = (
+    <LibraryAttachmentPicker
+      itemId={item.id}
+      nextPosition={Math.max(
+        0,
+        ...gallery.attachments.map((attachment) => attachment.position + 1),
       )}
-      <div className="tag-editor">
+      disabled={Boolean(conflict)}
+      toolbar
+    />
+  );
+
+  const tagEditor = (
+    <div className="tag-editor">
+      {archived ? (
+        <h2>Tags</h2>
+      ) : (
         <label htmlFor="library-item-tag-input">Tags</label>
+      )}
+      {!archived && (
         <div
           className="tag-subtype-controls"
           role="group"
@@ -757,16 +627,16 @@ export default function LibraryItemEditor({
         >
           <span className="form-note">Note subtypes</span>
           {editableSubtypes.map((subtype) => {
-            const selected = libraryNoteSubtypes(
-              item.kind,
-              draft.fields.tags,
-            ).includes(subtype);
+            const selected = libraryNoteSubtypes(item.kind, tags).includes(
+              subtype,
+            );
             return (
               <button
                 key={subtype}
                 type="button"
                 className={selected ? "tag-chip selected" : "tag-chip"}
                 aria-pressed={selected}
+                disabled={!canEdit}
                 onClick={() => toggleSubtype(subtype)}
               >
                 {subtype}
@@ -774,376 +644,341 @@ export default function LibraryItemEditor({
             );
           })}
         </div>
-        <div className="tag-chips" role="group" aria-label="Selected tags">
-          {draft.fields.tags.map((tag) => (
-            <span className="tag-chip" key={tag}>
-              {tag}
+      )}
+      <div className="tag-chips" role="group" aria-label="Selected tags">
+        {tags.map((tag) => (
+          <span className="tag-chip" key={tag}>
+            {tag}
+            {!archived && (
               <button
                 type="button"
+                disabled={!canEdit}
                 aria-label={`Remove tag ${tag}`}
                 onClick={() => removeTag(tag)}
               >
                 ×
               </button>
-            </span>
-          ))}
-        </div>
-        <div className="tag-input-row">
-          <input
-            id="library-item-tag-input"
-            ref={tagInputRef}
-            value={tagInput}
-            placeholder="Add a tag"
-            onChange={(event) => setTagInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === ",") {
-                event.preventDefault();
-                addTagsFromInput();
-              }
-            }}
-            aria-describedby="library-item-tags-help"
-          />
-          <button
-            type="button"
-            className="button button-ghost"
-            onClick={addTagsFromInput}
-          >
-            Add tag
-          </button>
-        </div>
-        <p id="library-item-tags-help" className="form-note" role="status">
-          {tagMessage ?? "Tags are lowercase, up to 40 characters each."}
-        </p>
+            )}
+          </span>
+        ))}
       </div>
+      {!archived && (
+        <>
+          <div className="tag-input-row">
+            <input
+              id="library-item-tag-input"
+              ref={tagInputRef}
+              value={tagInput}
+              disabled={!canEdit}
+              placeholder="Add a tag"
+              onChange={(event) => setTagInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === ",") {
+                  event.preventDefault();
+                  addTagsFromInput();
+                }
+              }}
+              aria-describedby="library-item-tags-help"
+            />
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={addTagsFromInput}
+              disabled={!canEdit}
+            >
+              Add tag
+            </button>
+          </div>
+          <p id="library-item-tags-help" className="form-note" role="status">
+            {tagMessage ?? "Tags are lowercase, up to 40 characters each."}
+          </p>
+        </>
+      )}
     </div>
   );
 
   return (
-    <article id="source-note" className="library-detail library-editor">
-      <Link className="detail-link" href={backHref}>
-        <ArrowLeft size={16} aria-hidden="true" />
-        {archived ? "Back to Archive" : "Back to Library"}
-      </Link>
-      <div className="library-editor-heading">
-        <div>
-          {(archived || review || !note) && (
-            <p className="eyebrow">
-              {archived ? "Archived" : review ? "Review item" : "Saved link"}
-            </p>
-          )}
-          {note && titleEditing ? (
-            <>
-              <h1 className="sr-only">{item.title}</h1>
-              {titleField}
-            </>
-          ) : (
-            <div className="library-note-field-heading">
-              <h1
-                ref={heading}
-                tabIndex={-1}
-                className={canEditNote ? "library-inline-clickable" : undefined}
-                onClick={
-                  canEditNote
-                    ? (event) => {
-                        if (isInlineEditClick(event)) beginEdit("title");
-                      }
-                    : undefined
-                }
-              >
-                {item.title}
-              </h1>
-              {canEditNote && (
-                <button
-                  type="button"
-                  className="icon-button library-inline-edit-button"
-                  aria-label="Edit title"
-                  title="Edit title"
-                  ref={(node) => {
-                    editControls.current.title = node;
-                  }}
-                  onClick={() => beginEdit("title")}
+    <>
+      <article id="source-note" className="library-detail library-editor">
+        <Link className="detail-link" href={backHref}>
+          <ArrowLeft size={16} aria-hidden="true" />
+          {archived ? "Back to Archive" : "Back to Library"}
+        </Link>
+        <div className="library-editor-heading">
+          <div>
+            {(archived || review || !note) && (
+              <p className="eyebrow">
+                {archived ? "Archived" : review ? "Review item" : "Saved link"}
+              </p>
+            )}
+            {note && titleEditing ? (
+              <>
+                <h1 className="sr-only">{item.title}</h1>
+                {titleField}
+              </>
+            ) : (
+              <div className="library-note-field-heading">
+                <h1
+                  ref={heading}
+                  tabIndex={-1}
+                  className={
+                    canEditNote ? "library-inline-clickable" : undefined
+                  }
+                  onClick={
+                    canEditNote
+                      ? (event) => {
+                          if (isInlineEditClick(event)) beginEdit("title");
+                        }
+                      : undefined
+                  }
                 >
-                  <Pencil size={16} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        {editing ? (
-          <div className="editor-toolbar">
-            <p className="editor-save-status" role="status">
-              {feedback.state === "saving" && "Saving…"}
-              {feedback.state === "saved" && "Saved"}
-              {feedback.state === "idle" && dirty && "Changes pending"}
-            </p>
-            <div className="editor-actions">
-              {feedback.state === "error" && (
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  disabled={invalidTitle}
-                  onClick={() => void save()}
-                >
-                  Retry
-                </button>
-              )}
-              {recovered && (
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  disabled={feedback.state === "saving"}
-                  onClick={() => loadLatest(conflict ?? item)}
-                >
-                  Discard draft
-                </button>
-              )}
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={blocked || invalidTitle || invalidReviewPriority}
-                onClick={() => void save(true)}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="library-note-page-actions">
-            {!readingMode && (
-              <div className="editor-actions">
-                {!archived && !note && (
+                  {item.title}
+                </h1>
+                {canEditNote && (
                   <button
                     type="button"
-                    className="button button-primary"
-                    disabled={blocked}
-                    onClick={() => beginEdit()}
+                    className="icon-button library-inline-edit-button"
+                    aria-label="Edit title"
+                    title="Edit title"
+                    ref={(node) => {
+                      editControls.current.title = node;
+                    }}
+                    onClick={() => beginEdit("title")}
                   >
-                    Edit
+                    <Pencil size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {editing ? (
+            <div className="editor-toolbar">
+              <p className="editor-save-status" role="status">
+                {feedback.state === "saving" && "Saving…"}
+                {feedback.state === "saved" && "Saved"}
+                {feedback.state === "idle" && dirty && "Changes pending"}
+              </p>
+              <div className="editor-actions">
+                {feedback.state === "error" && (
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    disabled={invalidTitle}
+                    onClick={() => void save()}
+                  >
+                    Retry
+                  </button>
+                )}
+                {recovered && (
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    disabled={feedback.state === "saving"}
+                    onClick={() => loadLatest(conflict ?? item)}
+                  >
+                    Discard draft
                   </button>
                 )}
                 <button
                   type="button"
-                  className="button button-ghost"
-                  disabled={blocked}
-                  onClick={() =>
-                    void changeStatus(archived ? "active" : "archived")
-                  }
+                  className="button button-primary"
+                  disabled={blocked || invalidTitle}
+                  onClick={() => void save(true)}
                 >
-                  {archived ? (
-                    <RotateCcw size={16} aria-hidden="true" />
-                  ) : (
-                    <Archive size={16} aria-hidden="true" />
-                  )}
-                  {archived ? "Restore" : "Archive"}
+                  Done
                 </button>
               </div>
-            )}
-            {note && (
-              <button
-                type="button"
-                className="secondary-button"
-                aria-pressed={readingMode}
-                onClick={() => setReadingMode((current) => !current)}
-              >
-                {readingMode ? "Exit reading mode" : "Reading mode"}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+            </div>
+          ) : !archived && !note ? (
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={blocked}
+              onClick={() => beginEdit("title")}
+            >
+              Edit
+            </button>
+          ) : null}
+        </div>
+        {(!archived || tags.length > 0) && tagEditor}
 
-      {conflict && (
-        <div className="editor-callout editor-conflict" role="alert">
-          <p>
-            {conflict.status === "archived"
-              ? "This item is archived. Restore it before editing."
-              : "This item changed in another tab. Review the latest saved version before applying your changes."}
-          </p>
-          <details>
-            <summary>Latest saved version</summary>
+        {conflict && (
+          <div className="editor-callout editor-conflict" role="alert">
             <p>
-              <strong>{conflict.title}</strong>
+              {conflict.status === "archived"
+                ? "This item is archived. Restore it before editing."
+                : "This item changed in another tab. Review the latest saved version before applying your changes."}
             </p>
-            <pre className="capture-raw">
-              <span>{conflict.body}</span>
-            </pre>
-            {conflict.userComment && (
-              <p className="capture-context">{conflict.userComment}</p>
-            )}
-            {conflict.tags && conflict.tags.length > 0 && (
-              <p className="capture-context">
-                Tags: {normalizeTags(conflict.tags).join(", ")}
+            <details>
+              <summary>Latest saved version</summary>
+              <p>
+                <strong>{conflict.title}</strong>
               </p>
-            )}
-          </details>
-          <div className="editor-actions">
-            <button
-              type="button"
-              className="button button-ghost"
-              onClick={() => loadLatest(conflict)}
-            >
-              Load latest
-            </button>
-            {draft && conflict.status === "active" && (
-              <button
-                type="button"
-                className="button button-primary"
-                onClick={() => reapply(conflict)}
-              >
-                Reapply my edits
-              </button>
-            )}
-          </div>
-          {draft && (
-            <p className="form-note">
-              Field comparison:{" "}
-              {conflictFields.length
-                ? conflictFields.join(", ")
-                : "no local field changes"}
-              .
-            </p>
-          )}
-        </div>
-      )}
-
-      {editing && recovered && (
-        <p className="form-note">Draft recovered from this tab.</p>
-      )}
-      {!note && titleEditing && titleField}
-      {!bodyEditing && outline.length > 0 && (
-        <details className="library-note-outline">
-          <summary>Note outline</summary>
-          <nav aria-label="Note headings">
-            <ol>
-              {outline.map((entry) => (
-                <li key={entry.id}>
-                  <a href={`#${entry.id}`}>{entry.label}</a>
-                </li>
-              ))}
-            </ol>
-          </nav>
-        </details>
-      )}
-      {bodyEditing && draft ? (
-        <MarkdownNoteEditor
-          id="note-body"
-          value={draft.fields.body}
-          onChange={(value) => changeField("body", value)}
-          disabled={Boolean(conflict)}
-          autoFocus={lastField === "body"}
-        />
-      ) : note ? (
-        <div
-          className={canEditNote ? "library-editable-note-body" : undefined}
-          onClick={
-            canEditNote
-              ? (event) => {
-                  if (isInlineEditClick(event)) beginEdit("body");
-                }
-              : undefined
-          }
-        >
-          {canEditNote && (
-            <button
-              type="button"
-              className="icon-button library-inline-edit-button library-body-edit-button"
-              aria-label="Edit note text"
-              title="Edit note text"
-              ref={(node) => {
-                editControls.current.body = node;
-              }}
-              onClick={() => beginEdit("body")}
-            >
-              <Pencil size={16} aria-hidden="true" />
-            </button>
-          )}
-          <MarkdownNoteRenderer body={item.body} />
-        </div>
-      ) : (
-        <pre id="note-body" className="capture-raw">
-          {item.body.split("\n").map((line, index, lines) => (
-            <span id={`source-line-${index + 1}`} key={index}>
-              {line}
-              {index < lines.length - 1 ? "\n" : ""}
-            </span>
-          ))}
-        </pre>
-      )}
-      {!readingMode && (note || !editing) && item.originalUrl && (
-        <p>
-          <a
-            className="detail-link"
-            href={item.originalUrl}
-            rel="noreferrer"
-            target="_blank"
-          >
-            Open original URL <ExternalLink size={15} aria-hidden="true" />
-          </a>
-        </p>
-      )}
-      {detailsEditing
-        ? detailsFields
-        : !readingMode && (
-            <div className="library-note-details">
-              {item.userComment && (
-                <>
-                  <h2>Context</h2>
-                  <p className="capture-context">{item.userComment}</p>
-                </>
-              )}
-              {item.tags && item.tags.length > 0 && (
-                <section className="saved-tags">
-                  <h2>Tags</h2>
-                  <div className="tag-chips">
-                    {normalizeTags(item.tags).map((tag) => (
-                      <span className="tag-chip" key={tag}>
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                </section>
-              )}
-              {note && item.reviewStage && (
-                <p className="form-note">Review stage: {item.reviewStage}</p>
-              )}
-              {note && item.reviewPriority != null && (
-                <p className="form-note">
-                  Review priority: {item.reviewPriority}
+              <pre className="capture-raw">
+                <span>{conflict.body}</span>
+              </pre>
+              {conflict.tags && conflict.tags.length > 0 && (
+                <p className="capture-context">
+                  Tags: {normalizeTags(conflict.tags).join(", ")}
                 </p>
               )}
-              {canEditNote && (
+            </details>
+            <div className="editor-actions">
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => loadLatest(conflict)}
+              >
+                Load latest
+              </button>
+              {draft && conflict.status === "active" && (
                 <button
                   type="button"
-                  className="secondary-button"
-                  ref={(node) => {
-                    editControls.current.details = node;
-                  }}
-                  onClick={() => beginEdit("details")}
+                  className="button button-primary"
+                  onClick={() => reapply(conflict)}
                 >
-                  Edit details
+                  Reapply my edits
                 </button>
               )}
             </div>
+            {draft && (
+              <p className="form-note">
+                Field comparison:{" "}
+                {conflictFields.length
+                  ? conflictFields.join(", ")
+                  : "no local field changes"}
+                .
+              </p>
+            )}
+          </div>
+        )}
+
+        {editing && recovered && (
+          <p className="form-note">Draft recovered from this tab.</p>
+        )}
+        {!note && titleEditing && (
+          <>
+            {titleField}
+            {attachmentPicker}
+          </>
+        )}
+        {!bodyEditing && outline.length > 0 && (
+          <details className="library-note-outline">
+            <summary>Note outline</summary>
+            <nav aria-label="Note headings">
+              <ol>
+                {outline.map((entry) => (
+                  <li key={entry.id}>
+                    <a href={`#${entry.id}`}>{entry.label}</a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          </details>
+        )}
+        {bodyEditing && draft ? (
+          <MarkdownNoteEditor
+            id="note-body"
+            value={draft.fields.body}
+            onChange={(value) => changeField("body", value)}
+            disabled={Boolean(conflict)}
+            autoFocus={lastField === "body"}
+            attachmentPicker={attachmentPicker}
+          />
+        ) : note ? (
+          <div
+            className={canEditNote ? "library-editable-note-body" : undefined}
+            onClick={
+              canEditNote
+                ? (event) => {
+                    if (isInlineEditClick(event)) beginEdit("body");
+                  }
+                : undefined
+            }
+          >
+            {canEditNote && (
+              <button
+                type="button"
+                className="icon-button library-inline-edit-button library-body-edit-button"
+                aria-label="Edit note text"
+                title="Edit note text"
+                ref={(node) => {
+                  editControls.current.body = node;
+                }}
+                onClick={() => beginEdit("body")}
+              >
+                <Pencil size={16} aria-hidden="true" />
+              </button>
+            )}
+            <MarkdownNoteRenderer body={item.body} />
+          </div>
+        ) : (
+          <pre id="note-body" className="capture-raw">
+            {item.body.split("\n").map((line, index, lines) => (
+              <span id={`source-line-${index + 1}`} key={index}>
+                {line}
+                {index < lines.length - 1 ? "\n" : ""}
+              </span>
+            ))}
+          </pre>
+        )}
+        {(note || !titleEditing) && item.originalUrl && (
+          <p>
+            <a
+              className="detail-link"
+              href={item.originalUrl}
+              rel="noreferrer"
+              target="_blank"
+            >
+              Open original URL <ExternalLink size={15} aria-hidden="true" />
+            </a>
+          </p>
+        )}
+        {editing && feedback.state === "error" && (
+          <p className="form-note" role="alert">
+            Couldn’t save. {feedback.text}
+          </p>
+        )}
+      </article>
+      {review && (
+        <div className="library-source-link">
+          <Link
+            className="secondary-button"
+            href={`/movement/review?item=${encodeURIComponent(item.id)}`}
+          >
+            Open in Movement Review
+          </Link>
+        </div>
+      )}
+      {preview && <LibraryItemPreview {...preview} editable={canEdit} />}
+      <LibraryMediaGallery {...gallery} canReorder={canEdit} />
+      {children}
+      <footer className="library-detail library-note-footer">
+        {feedback.state === "saved" && feedback.text && (
+          <p className="form-note" role="status">
+            {feedback.text}
+          </p>
+        )}
+        {!editing && feedback.state === "error" && (
+          <p className="form-note" role="alert">
+            {feedback.text}
+          </p>
+        )}
+        <button
+          ref={archiveControl}
+          type="button"
+          className="button button-ghost"
+          disabled={blocked || editing}
+          onClick={() => void changeStatus(archived ? "active" : "archived")}
+        >
+          {archived ? (
+            <RotateCcw size={16} aria-hidden="true" />
+          ) : (
+            <Archive size={16} aria-hidden="true" />
           )}
-      {!editing && feedback.state === "saved" && feedback.text && (
-        <p className="form-note" role="status">
-          {feedback.text}
-        </p>
-      )}
-      {feedback.state === "error" && (
-        <p className="form-note" role="alert">
-          {editing ? "Couldn’t save. " : ""}
-          {feedback.text}
-        </p>
-      )}
-      {!readingMode && (
-        <LibraryItemLinks
-          item={item}
-          destinations={destinations}
-          projects={projects}
-          canConvert={!review}
-        />
-      )}
-    </article>
+          {archived ? "Restore" : "Archive"}
+        </button>
+      </footer>
+    </>
   );
 }

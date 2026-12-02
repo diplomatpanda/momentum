@@ -122,14 +122,9 @@ test.describe("M2 Library links and quest conversion", () => {
       ).toBeVisible();
 
       await page.goto(`/library/${item.id}`);
-      const usedIn = page.getByRole("region", {
-        name: "Used in",
-        exact: true,
-      });
-      await expect(usedIn).toBeVisible();
       await expect(
-        usedIn.getByRole("link", { name: project.name, exact: true }),
-      ).toBeVisible();
+        page.getByRole("region", { name: "Used in", exact: true }),
+      ).toHaveCount(0);
 
       await page.goto(`/quests/projects/${project.id}`);
       const workspaceLibrary = page.getByRole("region", {
@@ -172,35 +167,20 @@ test.describe("M2 Library links and quest conversion", () => {
     let quest: Quest | undefined;
     try {
       await page.goto(`/library/${item.id}`);
-      await expect(makeQuestAction(page)).toBeVisible();
-      const opener = makeQuestAction(page);
-      await opener.click();
-      const dialog = page.getByRole("dialog");
-      const title = dialog.getByLabel("Title", { exact: true });
-      await expect(title).toHaveValue(item.title);
-      await dialog
-        .getByRole("combobox", { name: "Project", exact: true })
-        .selectOption(sourceProject.id);
-      await dialog
-        .getByRole("button", { name: /Create task|Make task/i })
-        .click();
-      await expect(page).toHaveURL(new RegExp(`/library/${item.id}$`));
-      const taskReceipt = page
-        .getByRole("status")
-        .filter({ hasText: "Task created" });
-      await expect(taskReceipt).toBeVisible();
-      const taskHref = await taskReceipt
-        .getByRole("link", { name: "Open task" })
-        .getAttribute("href");
-      expect(taskHref).toMatch(/^\/tasks\/[a-f0-9-]+$/);
-      const questId = taskHref!.split("/").pop();
-      quest = (await (await request.get(`/api/quests/${questId}`)).json())
-        .quest as Quest;
+      await expect(makeQuestAction(page)).toHaveCount(0);
+      await expect(
+        page.getByRole("region", { name: "Used in", exact: true }),
+      ).toHaveCount(0);
+      const created = await request.post(`/api/library/${item.id}/quest`, {
+        data: { title: item.title, projectId: sourceProject.id },
+      });
+      expect([200, 201]).toContain(created.status());
+      quest = (await created.json()).quest as Quest;
       await expect(page.locator(".capture-raw")).toHaveText(item.body);
       await expect(
         page.getByRole("link", { name: "Open original URL" }),
       ).toHaveAttribute("href", item.originalUrl!);
-      await expect(page.locator(`a[href="/tasks/${quest.id}"]`)).toHaveCount(1);
+      await expect(page.locator(`a[href="/tasks/${quest.id}"]`)).toHaveCount(0);
       await expect(makeQuestAction(page)).toHaveCount(0);
 
       const moved = await request.patch(`/api/quests/${quest.id}`, {
@@ -213,12 +193,9 @@ test.describe("M2 Library links and quest conversion", () => {
       await expect(
         page.getByRole("button", { name: "Restore", exact: true }),
       ).toBeVisible();
-      const usedIn = page.getByRole("region", {
-        name: "Used in",
-        exact: true,
-      });
-      const existingQuest = usedIn.locator(`a[href="/tasks/${quest.id}"]`);
-      await expect(existingQuest).toHaveCount(1);
+      await expect(
+        page.getByRole("region", { name: "Used in", exact: true }),
+      ).toHaveCount(0);
       await expect(page.locator(".capture-raw")).toHaveText(item.body);
       const repeat = await request.post(`/api/library/${item.id}/quest`, {
         data: { title: "A retried conversion", projectId: sourceProject.id },
@@ -228,7 +205,7 @@ test.describe("M2 Library links and quest conversion", () => {
         id: quest.id,
         projectId: destination.id,
       });
-      await existingQuest.click();
+      await page.goto(`/tasks/${quest.id}`);
       await expect(
         page
           .locator(".workspace-project-meta")
@@ -241,7 +218,7 @@ test.describe("M2 Library links and quest conversion", () => {
     }
   });
 
-  test("keeps link and conversion controls keyboard accessible on mobile", async ({
+  test("keeps note tags and archive controls keyboard accessible on mobile", async ({
     request,
     page,
   }) => {
@@ -252,15 +229,13 @@ test.describe("M2 Library links and quest conversion", () => {
         await page.setViewportSize({ width, height: 844 });
         await page.goto(`/library/${item.id}`);
         await expectNoOverflow(page);
-        const action = makeQuestAction(page);
-        await action.focus();
-        await page.keyboard.press("Enter");
-        const dialog = page.getByRole("dialog");
-        await expect(dialog).toBeVisible();
-        await expect(dialog.getByLabel("Title", { exact: true })).toBeFocused();
-        await page.keyboard.press("Escape");
-        await expect(dialog).toBeHidden();
-        await expect(action).toBeFocused();
+        await expect(makeQuestAction(page)).toHaveCount(0);
+        const tags = page.getByLabel("Tags", { exact: true });
+        await tags.focus();
+        await expect(tags).toBeFocused();
+        await expect(
+          page.getByRole("button", { name: "Archive", exact: true }),
+        ).toBeVisible();
       }
       await page.setViewportSize({ width: 393, height: 844 });
       await page.goto(`/quests/projects/${project.id}`);

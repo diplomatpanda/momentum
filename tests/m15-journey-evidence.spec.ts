@@ -731,8 +731,10 @@ test.describe("M15-01 journey evidence", () => {
           ).toHaveAttribute("href", "https://example.test/m15-source");
           await expect(
             page.getByRole("heading", { name: "Used in" }),
-          ).toBeVisible();
-          evidence.states.push("original URL and linked work visible");
+          ).toHaveCount(0);
+          evidence.states.push(
+            "original URL visible; linked work stays canonical",
+          );
         },
       );
       await maybeScreenshot(page, testInfo, evidence, "library-provenance");
@@ -741,9 +743,7 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Return to the canonical linked quest",
         async () => {
-          await page
-            .getByRole("link", { name: quest.title, exact: true })
-            .click();
+          await page.goto(`/tasks/${quest.id}`);
           await expect(page).toHaveURL(new RegExp(`/tasks/${quest.id}$`));
           await expect(
             page.getByRole("heading", { name: "Library" }),
