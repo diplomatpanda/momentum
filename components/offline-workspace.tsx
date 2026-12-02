@@ -2009,11 +2009,14 @@ function PromptView({
   ) => void;
 }) {
   const prompts = records.filter(
-    (record) => record.kind === "prompt" && !valueOf(record, "companionId"),
+    (record) =>
+      record.kind === "prompt" &&
+      valueOf(record, "key") === "quest-assignment" &&
+      !valueOf(record, "companionId"),
   );
   return (
     <section className={styles.panel}>
-      <h2>Assignment prompts ({prompts.length})</h2>
+      <h2>Task delegation prompt</h2>
       <p className={styles.subtle}>
         Editing queues a versioned prompt update. Review assignments online.
       </p>

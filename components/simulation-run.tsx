@@ -8,7 +8,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -16,7 +15,6 @@ import { Dialog, requestId } from "./camp";
 import { RunArtifact } from "./run-artifact";
 import {
   runStatusLabel,
-  type Assignment,
   type AssignmentOptions,
   type RunPreflight,
   type RunDetail,
@@ -29,17 +27,7 @@ type GeneralistAssignment = {
   requestId?: string;
   questVersion: number;
   goal: string;
-  includeQuestNotes: boolean;
-  context?: NonNullable<Assignment["context"]>;
-  items: Pick<Assignment["items"][number], "id" | "version">[];
-  priorArtifactMode?: "full" | "excerpt" | "omit";
   preflightFingerprint?: string;
-};
-type AssignmentValues = Pick<
-  Assignment,
-  "goal" | "includeQuestNotes" | "items" | "priorArtifactMode"
-> & {
-  context?: NonNullable<Assignment["context"]>;
 };
 
 export type QuestSimulationAssignmentProps = {
@@ -101,17 +89,21 @@ function AssignmentPreflightDetails({
 }: {
   preflight: RunPreflight;
 }) {
-  const { companion, limits, approvals, scope } = preflight;
+  const { contextNotices, scope } = preflight;
   const generalist = scope.generalist;
   const assignmentContext = scope.assignmentContext;
   const contextLabels = [
-    scope.questNotes !== null ? "task notes" : null,
+    scope.questNotes ? "task notes" : null,
     assignmentContext?.selection.quest && assignmentContext.quest
       ? "quest context"
       : null,
     assignmentContext?.selection.project && assignmentContext.project
       ? "project context"
       : null,
+    scope.items.length
+      ? `${scope.items.length} Library ${scope.items.length === 1 ? "excerpt" : "excerpts"}`
+      : null,
+    scope.priorArtifact ? "previous draft excerpt" : null,
   ].filter(Boolean);
 
   return (
@@ -126,66 +118,41 @@ function AssignmentPreflightDetails({
           </dd>
         </div>
         <div>
-          <dt>Input limits</dt>
-          <dd>
-            {limits.estimatedBytes.toLocaleString()} of{" "}
-            {limits.maxBytes.toLocaleString()} bytes Â· {scope.items.length} of{" "}
-            {limits.maxItems} Library items
-          </dd>
-        </div>
-        <div>
           <dt>Context</dt>
           <dd>
             {contextLabels.length ? contextLabels.join(" · ") : "Task only"}
-          </dd>
-        </div>
-        <div>
-          <dt>Approval</dt>
-          <dd>
-            {approvals.scenario
-              ? "Simulated approval checkpoint and owner review"
-              : "Owner review before the task is done"}
           </dd>
         </div>
       </dl>
       <div className="simulation-context-preview">
         <strong>Goal</strong>
         <pre>{scope.goal}</pre>
-        {companion.instructions && (
-          <>
-            <strong>Generalist instructions</strong>
-            <pre>{companion.instructions}</pre>
-          </>
-        )}
-        {(scope.workflowPrompt ?? scope.assignmentPrompt) && (
-          <details>
-            <summary>Task delegation prompt</summary>
-            <pre>{(scope.workflowPrompt ?? scope.assignmentPrompt)?.body}</pre>
-          </details>
-        )}
-        {companion.specialties.length > 0 && (
-          <p className="simulation-muted">
-            Specialties Â· {companion.specialties.join(", ")}
-          </p>
-        )}
         {scope.revisionNote && (
           <div>
             <strong>Revision feedback</strong>
             <pre>{scope.revisionNote}</pre>
           </div>
         )}
+      </div>
+      {contextNotices?.length ? (
+        <ul className="simulation-muted">
+          {contextNotices.map((notice) => (
+            <li key={notice}>{notice}</li>
+          ))}
+        </ul>
+      ) : null}
+      <details className="simulation-context-preview">
+        <summary>Attached context</summary>
         {scope.priorArtifact && (
           <div>
-            <strong>
-              Previous draft context · {scope.priorArtifact.runId}
-            </strong>
+            <strong>Previous draft excerpt</strong>
             <pre>{scope.priorArtifact.body}</pre>
           </div>
         )}
-        {scope.questNotes !== null && (
+        {scope.questNotes && (
           <div>
-            <strong>Quest notes Â· v{preflight.quest.version}</strong>
-            <pre>{scope.questNotes || "Empty"}</pre>
+            <strong>Task notes · v{preflight.quest.version}</strong>
+            <pre>{scope.questNotes}</pre>
           </div>
         )}
         {assignmentContext?.selection.quest && assignmentContext.quest && (
@@ -216,23 +183,21 @@ function AssignmentPreflightDetails({
             )}
           </div>
         )}
-        {scope.crewAssets?.map((asset) => (
-          <div key={`${asset.kind}-${asset.id}-${asset.version}`}>
-            <strong>
-              {asset.kind} asset · {asset.name} · v{asset.version}
-            </strong>
-            {asset.body && <pre>{asset.body}</pre>}
-          </div>
-        ))}
-        {scope.items.map((item) => (
+        {scope.items.map((item, index) => (
           <div key={item.id}>
             <strong>
-              {item.title} Â· v{item.version}
+              [source {index + 1}] {item.title} · v{item.version}
             </strong>
             <pre>{item.body}</pre>
           </div>
         ))}
-      </div>
+        {(scope.workflowPrompt ?? scope.assignmentPrompt) && (
+          <div>
+            <strong>Task delegation prompt</strong>
+            <pre>{(scope.workflowPrompt ?? scope.assignmentPrompt)?.body}</pre>
+          </div>
+        )}
+      </details>
     </>
   );
 }
@@ -241,7 +206,7 @@ function AssignmentDialog({
   opener,
   onClose,
   initialQuestId,
-  initialAssignment,
+  initialGoal,
   initialFeedback,
   requiredFeedback = false,
   commandRunId,
@@ -253,7 +218,7 @@ function AssignmentDialog({
   opener: HTMLElement | null;
   onClose: () => void;
   initialQuestId?: string;
-  initialAssignment?: Partial<AssignmentValues>;
+  initialGoal?: string;
   initialFeedback?: string;
   requiredFeedback?: boolean;
   commandRunId?: string;
@@ -266,26 +231,11 @@ function AssignmentDialog({
   ) => Promise<void>;
 }) {
   const router = useRouter();
-  const freshAssignment = !commandAction && !initialAssignment;
+  const freshAssignment = !commandAction;
   const [options, setOptions] = useState<AssignmentOptions | null>(null);
-  const [goal, setGoal] = useState(initialAssignment?.goal ?? "");
-  const goalEdited = useRef(Boolean(initialAssignment?.goal));
-  const [includeQuestNotes, setIncludeQuestNotes] = useState(
-    initialAssignment?.includeQuestNotes ?? true,
-  );
-  const [contextSelectionOverride, setContextSelection] = useState<NonNullable<
-    Assignment["context"]
-  > | null>(initialAssignment?.context ?? null);
-  const [itemIds, setItemIds] = useState<string[]>(
-    initialAssignment?.items?.map((item) => item.id) ?? [],
-  );
+  const [goal, setGoal] = useState(initialGoal ?? "");
+  const goalEdited = useRef(Boolean(initialGoal));
   const [feedback, setFeedback] = useState(initialFeedback ?? "");
-  const [priorArtifactMode, setPriorArtifactMode] = useState<
-    "full" | "excerpt" | "omit"
-  >(
-    initialAssignment?.priorArtifactMode ??
-      (requiredFeedback ? "full" : "omit"),
-  );
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -325,11 +275,6 @@ function AssignmentDialog({
         });
         if (optionsRequest.current?.sequence !== sequence) return;
         setOptions(result.options);
-        setItemIds((current) =>
-          current.filter((id) =>
-            result.options.items.some((item) => item.id === id),
-          ),
-        );
         if (freshAssignment && !goalEdited.current) {
           setGoal(result.options.quest.title);
         }
@@ -366,23 +311,6 @@ function AssignmentDialog({
   }, [preflight]);
 
   const generalist = options?.generalist;
-  const selectedItems =
-    options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
-  const contextAvailability = options?.context ?? initialAssignment?.context;
-  const contextSelection = contextSelectionOverride ??
-    options?.context ?? {
-      quest: false,
-      project: false,
-    };
-  const hasContextControls = Boolean(contextAvailability);
-  const selectedContext = hasContextControls
-    ? {
-        quest: Boolean(contextAvailability?.quest && contextSelection.quest),
-        project: Boolean(
-          contextAvailability?.project && contextSelection.project,
-        ),
-      }
-    : undefined;
   const canSubmit = Boolean(
     !loadingOptions &&
     options?.workerAvailable &&
@@ -393,32 +321,13 @@ function AssignmentDialog({
     (!requiredFeedback || feedback.trim()),
   );
 
-  function toggleItem(id: string) {
-    setItemIds((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : current.length < 5
-          ? [...current, id]
-          : current,
-    );
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!options || !canSubmit || pending || pendingRef.current) return;
-    const selectedItemVersions = options.items
-      .filter((item) => itemIds.includes(item.id))
-      .map((item) => ({ id: item.id, version: item.version }));
     const preflightBody: GeneralistAssignment = {
       selection: "generalist",
       questVersion: options.quest.version,
       goal: goal.trim(),
-      includeQuestNotes,
-      ...(selectedContext ? { context: selectedContext } : {}),
-      items: selectedItemVersions,
-      ...(requiredFeedback && options.priorDraftAvailable
-        ? { priorArtifactMode }
-        : {}),
     };
     pendingRef.current = true;
     setPending(true);
@@ -438,11 +347,12 @@ function AssignmentDialog({
         : { signature, id: requestId() };
     requestKey.current = attempt;
     try {
-      let confirmedAssignment = freshAssignment ? attempt.confirmed : undefined;
+      let confirmedAssignment =
+        preflight && freshAssignment ? attempt.confirmed : undefined;
       if (!confirmedAssignment) {
         const result = preflight
-          ? { preflight, assignment: undefined }
-          : await apiJson<{ preflight: RunPreflight; assignment?: Assignment }>(
+          ? { preflight }
+          : await apiJson<{ preflight: RunPreflight }>(
               `/api/quests/${encodeURIComponent(options.quest.id)}/runs/preflight`,
               {
                 method: "POST",
@@ -466,7 +376,7 @@ function AssignmentDialog({
           requestId: attempt.id,
           preflightFingerprint: result.preflight.fingerprint,
         };
-        // Preserve the chosen companion and fingerprint if the enqueue reply is lost.
+        // Keep the confirmed fingerprint if the enqueue reply is lost.
         // Every assignment pauses at this review step, including fresh runs, so
         // the owner can inspect the exact scope before anything is queued.
         if (!preflight) {
@@ -588,7 +498,7 @@ function AssignmentDialog({
                 }}
                 rows={3}
                 required
-                placeholder="Describe the result this run should draft"
+                placeholder="Describe the result you want"
               />
             </label>
             {requiredFeedback && (
@@ -603,131 +513,9 @@ function AssignmentDialog({
                 />
               </label>
             )}
-            {requiredFeedback && options?.priorDraftAvailable && (
-              <fieldset className="simulation-fieldset">
-                <legend>Previous draft context</legend>
-                <label className="simulation-check">
-                  <input
-                    type="radio"
-                    name="prior-artifact"
-                    checked={priorArtifactMode === "full"}
-                    onChange={() => setPriorArtifactMode("full")}
-                  />{" "}
-                  Full previous draft
-                </label>
-                <label className="simulation-check">
-                  <input
-                    type="radio"
-                    name="prior-artifact"
-                    checked={priorArtifactMode === "excerpt"}
-                    onChange={() => setPriorArtifactMode("excerpt")}
-                  />{" "}
-                  First 4,000 characters
-                </label>
-                <label className="simulation-check">
-                  <input
-                    type="radio"
-                    name="prior-artifact"
-                    checked={priorArtifactMode === "omit"}
-                    onChange={() => setPriorArtifactMode("omit")}
-                  />{" "}
-                  Omit previous draft
-                </label>
-                <p className="simulation-muted">
-                  The previous draft remains available in the earlier attempt.
-                </p>
-              </fieldset>
-            )}
-            <fieldset className="simulation-fieldset simulation-context-selection">
-              <legend>Context</legend>
-              <p className="simulation-muted">
-                The task and goal are always included. Choose notes, parent
-                context, and optional Library references for this assignment.
-              </p>
-              <label className="simulation-check">
-                <input
-                  type="checkbox"
-                  checked={includeQuestNotes}
-                  onChange={(event) =>
-                    setIncludeQuestNotes(event.target.checked)
-                  }
-                />{" "}
-                Include task notes
-              </label>
-              {contextAvailability?.quest && (
-                <label className="simulation-check">
-                  <input
-                    type="checkbox"
-                    checked={contextSelection.quest}
-                    onChange={(event) =>
-                      setContextSelection(() => ({
-                        ...contextSelection,
-                        quest: event.target.checked,
-                      }))
-                    }
-                  />{" "}
-                  Include parent quest context
-                </label>
-              )}
-              {contextAvailability?.project && (
-                <label className="simulation-check">
-                  <input
-                    type="checkbox"
-                    checked={contextSelection.project}
-                    onChange={(event) =>
-                      setContextSelection(() => ({
-                        ...contextSelection,
-                        project: event.target.checked,
-                      }))
-                    }
-                  />{" "}
-                  Include project context
-                </label>
-              )}
-              {includeQuestNotes && options.quest.notes && (
-                <div className="simulation-context-preview">
-                  <strong>Task notes included exactly as saved</strong>
-                  <pre>{options.quest.notes}</pre>
-                </div>
-              )}
-            </fieldset>
-            <fieldset className="simulation-fieldset">
-              <legend>
-                Library context <span>(optional Â· up to 5)</span>
-              </legend>
-              {options.items.length ? (
-                options.items.map((item) => (
-                  <label className="simulation-check" key={item.id}>
-                    <input
-                      type="checkbox"
-                      checked={itemIds.includes(item.id)}
-                      onChange={() => toggleItem(item.id)}
-                      disabled={
-                        !itemIds.includes(item.id) && itemIds.length >= 5
-                      }
-                    />{" "}
-                    <span>{item.title}</span>
-                  </label>
-                ))
-              ) : (
-                <p className="simulation-muted">
-                  No library context available.
-                </p>
-              )}
-              {selectedItems.length > 0 && (
-                <details className="simulation-context-preview">
-                  <summary>
-                    Selected library context Â· {selectedItems.length}/5
-                  </summary>
-                  {selectedItems.map((item) => (
-                    <div key={item.id}>
-                      <span>{item.title}</span>
-                      <pre>{item.body}</pre>
-                    </div>
-                  ))}
-                </details>
-              )}
-            </fieldset>
+            <p className="simulation-muted">
+              Momentum attaches task context and linked Library excerpts.
+            </p>
           </>
         )}
         {preflight && (
@@ -1161,18 +949,6 @@ export function SimulationRun({
     }
   }, [load, pending, publishChange]);
 
-  const assignment = useMemo<Partial<AssignmentValues> | undefined>(() => {
-    const scope = payload?.run.scope;
-    if (!scope) return undefined;
-    return {
-      goal: scope.goal,
-      includeQuestNotes: scope.questNotes !== null,
-      context: scope.assignmentContext?.selection,
-      items: scope.items.map(({ id, version }) => ({ id, version })),
-      priorArtifactMode: "full" as const,
-    };
-  }, [payload]);
-
   const runLink = inline && (
     <Link href={`/runs/${encodeURIComponent(runId)}`}>View run</Link>
   );
@@ -1419,12 +1195,12 @@ export function SimulationRun({
       />
     </div>
   );
-  const revisionDialog = revisionOpener && assignment && (
+  const revisionDialog = revisionOpener && (
     <AssignmentDialog
       opener={revisionOpener}
       onClose={() => setRevisionOpener(null)}
       initialQuestId={run.questId}
-      initialAssignment={assignment}
+      initialGoal={scope.goal}
       requiredFeedback
       initialFeedback={
         selectedPassage
@@ -1844,12 +1620,12 @@ export function SimulationRun({
       </details>
       {errorMessage}
       {revisionDialog}
-      {retryOpener && assignment && (
+      {retryOpener && (
         <AssignmentDialog
           opener={retryOpener}
           onClose={() => setRetryOpener(null)}
           initialQuestId={run.questId}
-          initialAssignment={assignment}
+          initialGoal={scope.goal}
           commandRunId={run.id}
           commandVersion={run.version}
           commandAction="retry"

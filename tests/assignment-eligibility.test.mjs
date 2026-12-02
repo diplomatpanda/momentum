@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
 import { withDisposableDatabase } from "./disposable-database.mjs";
+import { canonicalJson } from "../scripts/m20-canonical-json.mjs";
 import { HarnessRegistry } from "../worker-dist/worker/adapters/registry.js";
 import { MockAdapter } from "../worker-dist/worker/adapters/mock.js";
 import { createWorker } from "../worker-dist/worker/engine.js";
@@ -58,9 +59,6 @@ test(
           requestId: randomUUID(),
           questVersion: task.version,
           goal: "Prepare a draft",
-          includeQuestNotes: true,
-          context: { quest: false, project: false },
-          items: [source],
         };
         const {
           readGeneralistPreflightRequest,
@@ -75,14 +73,53 @@ test(
           () =>
             readGeneralistAssignment({
               ...input,
-              capabilityIds: ["external_action"],
+              items: [],
             }),
-          { status: 400 },
+          { status: 409 },
         );
         assert.throws(
           () => readGeneralistAssignment({ ...input, selection: "auto" }),
           { status: 409 },
         );
+        const [legacyTask] =
+          await sql`INSERT INTO quests(id,request_id,title,status,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},'Legacy request','ready',now(),now()) RETURNING id,version`;
+        const manual = readGeneralistAssignment({
+          ...input,
+          requestId: randomUUID(),
+          questVersion: legacyTask.version,
+          includeQuestNotes: false,
+          context: { quest: false, project: false },
+          items: [],
+          preflightFingerprint: "f".repeat(64),
+        });
+        await assert.rejects(
+          loaded.runs.assignSimulation(legacyTask.id, manual),
+          { status: 409, message: /Reload Momentum/ },
+        );
+        const archivedRequest = { ...manual };
+        delete archivedRequest.legacyGeneralistContext;
+        const requestFingerprint = createHash("sha256")
+          .update("momentum:quest-run-request:v1\0")
+          .update(
+            canonicalJson({
+              action: "assign",
+              questId: legacyTask.id,
+              assignment: archivedRequest,
+            }),
+          )
+          .digest("hex");
+        const admittedId = randomUUID();
+        await sql`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,scenario,scope,status,adapter_id)
+          VALUES(${admittedId},${legacyTask.id},${manual.agentId},${manual.requestId},'draft','{}'::jsonb,'cancelled','opencode-go')`;
+        await sql`INSERT INTO run_events(id,run_id,sequence,type,payload)
+          VALUES(${randomUUID()},${admittedId},1,'queued',${sql.json({ requestFingerprint })})`;
+        await report(undefined);
+        assert.deepEqual(
+          await loaded.runs.assignSimulation(legacyTask.id, manual),
+          { run: { id: admittedId }, created: false },
+        );
+        await report(native);
         const retry = {
           action: "retry",
           runId: previous.id,
@@ -154,6 +191,155 @@ test(
         await sql`DELETE FROM schema_migrations WHERE id='0074_generalist_run_identity'`;
         assert.equal((await GET()).status, 503);
       } finally {
+        loaded.restore();
+      }
+    }),
+);
+
+test(
+  "Generalist automatically orders linked Library context and caps it at five",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  () =>
+    withDisposableDatabase("generalist_context_order", async ({ sql, url }) => {
+      const loaded = await importDal(url);
+      const priorDraftSetting =
+        process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION;
+      try {
+        const { OPENCODE_GO_MODEL, OPENCODE_GO_HARNESS } = loaded.harness;
+        const generalist = {
+          id: "generalist",
+          model: OPENCODE_GO_MODEL,
+          version: "1.19.3",
+          fingerprint: "a".repeat(64),
+        };
+        await sql`INSERT INTO worker_heartbeat(id,checked_at,harnesses)
+          VALUES (1,now()+interval '30 seconds',${sql.json([
+            {
+              ...OPENCODE_GO_HARNESS,
+              available: true,
+              model: generalist.model,
+              version: generalist.version,
+              generalist,
+            },
+          ])})
+          ON CONFLICT (id) DO UPDATE SET checked_at=EXCLUDED.checked_at,harnesses=EXCLUDED.harnesses`;
+        const [project] = await sql`INSERT INTO projects
+          (id,request_id,name,description,state,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},'Context project','Description','active',now(),now())
+          RETURNING id`;
+        const [group] = await sql`INSERT INTO quest_groups
+          (id,request_id,project_id,title,notes,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},${project.id},'Context quest','Notes',now(),now())
+          RETURNING id`;
+        const items = [];
+        for (const title of [
+          "Direct source",
+          "Task link",
+          "Project A",
+          "Project B",
+          "Project C",
+          "Project D",
+          "Project E",
+        ]) {
+          const [item] = await sql`INSERT INTO content_items
+            (id,request_id,kind,title,body,status,created_at,updated_at,captured_at)
+            VALUES (${randomUUID()},${randomUUID()},'Note',${title},${title},'active',now(),now(),now())
+            RETURNING id,version`;
+          items.push(item);
+        }
+        const [task] = await sql`INSERT INTO quests
+          (id,request_id,quest_group_id,title,notes,status,source_item_id,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},${group.id},'Context task','Task notes','ready',${items[0].id},now(),now())
+          RETURNING id,version`;
+        await sql`INSERT INTO quest_library_items(quest_id,item_id)
+          VALUES (${task.id},${items[1].id}),(${task.id},${items[2].id})`;
+        await sql`INSERT INTO project_library_items(project_id,item_id)
+          VALUES (${project.id},${items[2].id}),(${project.id},${items[3].id}),(${project.id},${items[4].id}),(${project.id},${items[5].id}),(${project.id},${items[6].id})`;
+        await sql`UPDATE quests SET notes=${"界".repeat(12_000)} WHERE id=${task.id}`;
+        await sql`UPDATE quest_groups SET notes=${"界".repeat(12_000)} WHERE id=${group.id}`;
+        await sql`UPDATE projects SET description=${"界".repeat(12_000)} WHERE id=${project.id}`;
+        const { readGeneralistAssignment } = await loaded.runInput();
+        const assignment = readGeneralistAssignment({
+          selection: "generalist",
+          requestId: randomUUID(),
+          questVersion: task.version,
+          goal: "Use the linked context",
+        });
+        const preflight = await loaded.runs.getRunPreflight(task.id, {
+          assignment,
+          action: { action: "assign" },
+        });
+        assert.deepEqual(
+          preflight.scope.items.map(({ title }) => title),
+          ["Direct source", "Project A", "Task link", "Project B", "Project C"],
+        );
+        assert.ok(
+          preflight.contextNotices?.some((notice) => notice.includes("five")),
+        );
+        assert.ok(
+          preflight.contextNotices?.filter((notice) =>
+            notice.includes("shortened"),
+          ).length >= 3,
+        );
+        assert.ok(preflight.limits.estimatedBytes <= preflight.limits.maxBytes);
+        assert.deepEqual(
+          preflight.scope.assignmentContext.project.id,
+          project.id,
+        );
+        await sql`UPDATE content_items SET body='Changed source',version=version+1
+          WHERE id=${items[0].id}`;
+        await assert.rejects(
+          loaded.runs.assignSimulation(task.id, {
+            ...assignment,
+            preflightFingerprint: preflight.fingerprint,
+          }),
+          (error) => error.status === 409,
+        );
+
+        const current = await loaded.runs.getRunPreflight(task.id, {
+          assignment,
+          action: { action: "assign" },
+        });
+        await sql`UPDATE quests SET status='review' WHERE id=${task.id}`;
+        const priorId = randomUUID();
+        await sql`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,scenario,scope,status,review_state)
+          VALUES(${priorId},${task.id},${assignment.agentId},${randomUUID()},'draft',
+            ${sql.json(current.scope)},'completed','pending')`;
+        process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION = "1";
+        const action = {
+          action: "revise",
+          runId: priorId,
+          version: 1,
+          note: "Clarify the outcome.",
+        };
+        const revision = () =>
+          loaded.runs.getRunPreflight(task.id, { assignment, action });
+        assert.match(
+          (await revision()).contextNotices.join(" "),
+          /previous draft is unavailable/i,
+        );
+        const previousBody = "Draft ending. ".repeat(400);
+        const checksum = createHash("sha256")
+          .update(previousBody)
+          .digest("hex");
+        await sql`INSERT INTO run_artifacts(id,run_id,body,checksum)
+          VALUES(${randomUUID()},${priorId},${previousBody},${checksum})`;
+        const reviewed = await revision();
+        const prior = reviewed.scope.priorArtifact;
+        assert.equal(prior.checksum, checksum);
+        assert.ok(prior.end > 0 && prior.end <= 4_000);
+        assert.equal(prior.body, previousBody.slice(0, prior.end));
+        await sql`UPDATE content_items SET body='Revised again',version=version+1
+          WHERE id=${items[0].id}`;
+        const omittedDraft = await revision();
+        assert.equal(omittedDraft.scope.priorArtifact, undefined);
+        assert.match(omittedDraft.contextNotices.join(" "), /sources changed/);
+        assert.notEqual(omittedDraft.fingerprint, reviewed.fingerprint);
+      } finally {
+        if (priorDraftSetting === undefined)
+          delete process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION;
+        else
+          process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION = priorDraftSetting;
         loaded.restore();
       }
     }),

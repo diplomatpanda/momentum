@@ -282,6 +282,7 @@ export async function supportsBundleMigrations(source) {
     "0072_scratch_task_receipt_provenance",
     "0073_crew_profiles_assets",
     "0074_generalist_run_identity",
+    "0075_generalist_prompt",
   ]) {
     const index = expected.indexOf(migration);
     if (

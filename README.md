@@ -97,7 +97,7 @@ from the same page, and use its history to open the generated work.
 
 With the web app and database running, start the worker with the same `DATABASE_URL` and the isolated OpenCode Go configuration. Run `npm run worker:build` and `npm run worker`. The worker reports when Generalist is available. Edit the task delegation prompt from **Settings → Task delegation**.
 
-Choose **Assign to Generalist** from a ready task or Hideout. Edit the goal and review the task notes, parent context, and any selected Library excerpts before choosing **Start**. The approved context goes to DeepSeek V4.1 Flash through OpenCode Go. Accept a finished draft to finish the task, or request changes to create a linked attempt. Assignment requires an online review.
+Choose **Assign to Generalist** from a ready task or Hideout. Edit the goal and review the automatically attached task notes, parent context, and linked Library excerpts before choosing **Start**. The approved context goes to DeepSeek V4.1 Flash through OpenCode Go. Accept a finished result to finish the task, or request changes to create a linked attempt. Assignment requires an online review.
 
 ## Configure OpenCode
 

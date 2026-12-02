@@ -3,8 +3,9 @@
 Open **Settings → Task delegation** to edit the versioned task prompt.
 
 Choose **Assign to Generalist** on a ready task or on Hideout. Confirm the
-goal, task notes, parent summaries, and any Library excerpts before selecting
-**Start**. OpenCode Go uses DeepSeek V4.1 Flash for task drafts. The worker
+goal and the automatically attached task notes, parent summaries, and linked
+Library excerpts before selecting **Start**. OpenCode Go uses DeepSeek V4.1 Flash
+for task assignments. The worker
 verifies the Generalist configuration before sending the confirmed input.
 Retry and revision use the same online review and preserve the prior attempt.
 

@@ -32,8 +32,6 @@ test("only eight concurrent assignments are admitted and a full queue still repl
           questVersion: 1,
           selection: "generalist",
           goal: "Exercise the waiting queue.",
-          includeQuestNotes: false,
-          items: [],
         };
         const response = await request.post(`${url}/preflight`, { data });
         expect(response.ok()).toBeTruthy();

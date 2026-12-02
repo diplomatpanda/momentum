@@ -87,8 +87,6 @@ test("preflight returns a stable server-owned assignment read model", async ({
       questVersion: options.quest.version,
       selection: "generalist",
       goal: "Draft a short fixture result.",
-      includeQuestNotes: false,
-      items: [],
     } as const;
     const first = await request.post(`/api/quests/${quest.id}/runs/preflight`, {
       data: body,
@@ -101,15 +99,21 @@ test("preflight returns a stable server-owned assignment read model", async ({
         companion: { id: string; name: string; equippedCapabilities: string[] };
         permissions: { effective: string[] };
         sources: unknown[];
+        contextNotices?: string[];
         limits: { estimatedBytes: number; maxBytes: number };
-        scope: { goal: string; items: unknown[]; questNotes: string | null };
+        scope: {
+          goal: string;
+          items: unknown[];
+          questNotes: string | null;
+          assignmentContext?: { project?: { id: string } };
+        };
       };
     };
     expect(firstBody.preflight.fingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect(firstBody.preflight.quest).toMatchObject({
       id: quest.id,
       version: quest.version,
-      notes: "",
+      notes: "A bounded fixture for assignment review.",
     });
     expect(firstBody.preflight.companion.name).toBe("Generalist");
     expect(firstBody.preflight.permissions.effective).toContain("write_draft");
@@ -117,8 +121,11 @@ test("preflight returns a stable server-owned assignment read model", async ({
     expect(firstBody.preflight.scope).toMatchObject({
       goal: body.goal,
       items: [],
-      questNotes: null,
+      questNotes: "A bounded fixture for assignment review.",
     });
+    expect(firstBody.preflight.scope.assignmentContext?.project?.id).toBe(
+      project.id,
+    );
     expect(firstBody.preflight.limits.estimatedBytes).toBeLessThanOrEqual(
       firstBody.preflight.limits.maxBytes,
     );
@@ -154,6 +161,7 @@ test("preflight returns a stable server-owned assignment read model", async ({
       { change: { harnessId: "mock" }, status: 400 },
       { change: { capabilityIds: ["write_draft"] }, status: 400 },
       { change: { workflowPromptKey: "weekly-closeout" }, status: 400 },
+      { change: { items: [] }, status: 409 },
     ]) {
       const denied = await request.post(
         `/api/quests/${quest.id}/runs/preflight`,

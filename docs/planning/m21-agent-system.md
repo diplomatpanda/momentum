@@ -35,25 +35,15 @@ with `npx playwright test tests/revision-review.spec.ts`.
 
 M21-01 depends on the existing registry and policy data. M21-02 can proceed with MockAdapter and should precede new harness adapters. M21-03 feeds M17 assistant review and M18 harness comparison. The first PR is the preflight read model and fixture tests. M21 exits when an owner can inspect an assignment, recover a deliberately interrupted run, compare attempts, trace sources, and accept or revise without hidden side effects.
 
-### Assignment scenario disclosure
+### Task assignment confirmation
 
-The assignment form shows a Scenario choice only when the selected harness
-supports the simulated approval checkpoint. Harnesses that support draft work
-only submit the existing `draft` value automatically. Switching away from a
-harness with simulated approval derives `draft` before preflight, while the
-server still validates the submitted scenario and stores it in the accepted
-scope. Existing attempts retain their recorded scenario for review and retry.
-
-The assignment form labels simulated runs. Start checks the scope on the server
-and queues new assignments in one action. Start is disabled for companions
-without effective Draft writing permission. Revision and retry show their scope
-for review before starting.
-
-Auto is the default for new task assignments and uses local matching. The
-server considers the goal and task title first, followed by task notes and
-related titles and tags. Only enabled companions with available runners and
-Draft writing are eligible. The [preflight ADR](../adr/0012-quest-assignment-preflight.md)
-describes the request boundary.
+Generalist handles new task assignments, retries, and revisions. Momentum
+attaches task notes, available parent context, and linked Library excerpts.
+Review shows the scope before Start. The server recomputes it at admission and
+queues the attempt only if it matches the reviewed scope and the runner is
+available. Existing attempts retain their recorded scopes for run review.
+The [Generalist ADR](../adr/0048-opencode-generalist.md) describes the current
+request boundary.
 
 ## Verified release
 

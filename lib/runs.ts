@@ -63,6 +63,7 @@ export type RunScope = {
   questTitle: string;
   questNotes: string | null;
   assignmentContext?: AssignmentContextSnapshot;
+  contextNotices?: string[];
   generalist?: GeneralistDescriptor;
   crewAssets?: CrewAssetSnapshot[];
   items: ScopeItem[];
@@ -207,6 +208,8 @@ export type Assignment = {
   preflightFingerprint?: string;
   priorArtifactMode?: "full" | "excerpt" | "omit";
   workflowPromptKey?: WorkflowPromptKey;
+  legacyGeneralistContext?: true;
+  contextNotices?: string[];
 };
 
 export type PreflightAction = {
@@ -264,6 +267,7 @@ export type RunPreflight = {
     capabilities: CapabilityId[];
     scenario: boolean;
   };
+  contextNotices?: string[];
   scope: RunScope;
 };
 
