@@ -14,6 +14,7 @@ import {
   ListsToggle,
   markdownShortcutPlugin,
   MDXEditor,
+  type MDXEditorMethods,
   quotePlugin,
   Separator,
   thematicBreakPlugin,
@@ -31,6 +32,7 @@ export type MarkdownNoteEditorProps = {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  autoFocus?: boolean;
 };
 
 function PlainCodeEditor({ code }: { code: string }) {
@@ -67,8 +69,11 @@ export default function MarkdownNoteEditor({
   value,
   onChange,
   disabled,
+  autoFocus,
 }: MarkdownNoteEditorProps) {
   const lastEditorValue = useRef(value);
+  const formattedEditor = useRef<MDXEditorMethods>(null);
+  const sourceInput = useRef<HTMLTextAreaElement>(null);
   const [parseError, setParseError] = useState(false);
   const [editorVersion, setEditorVersion] = useState(0);
   const [sourceMode, setSourceMode] = useState(false);
@@ -80,6 +85,16 @@ export default function MarkdownNoteEditor({
     setEditorVersion((current) => current + 1);
   }, [value]);
 
+  useEffect(() => {
+    if (!autoFocus || disabled) return;
+    const frame = requestAnimationFrame(() => {
+      if (parseError || sourceMode)
+        sourceInput.current?.focus({ preventScroll: true });
+      else formattedEditor.current?.focus(undefined, { preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [autoFocus, disabled, editorVersion, parseError, sourceMode]);
+
   if (parseError) {
     return (
       <div className="markdown-note-editor markdown-note-editor-fallback">
@@ -88,6 +103,7 @@ export default function MarkdownNoteEditor({
         </p>
         <textarea
           id={id}
+          ref={sourceInput}
           value={value}
           onChange={(event) => {
             lastEditorValue.current = event.target.value;
@@ -122,6 +138,7 @@ export default function MarkdownNoteEditor({
       {sourceMode ? (
         <textarea
           id={`${id}-source`}
+          ref={sourceInput}
           value={value}
           onChange={(event) => {
             lastEditorValue.current = event.target.value;
@@ -138,6 +155,7 @@ export default function MarkdownNoteEditor({
           translation={editorTranslation}
           className="momentum-markdown-theme"
           markdown={value}
+          ref={formattedEditor}
           trim={false}
           readOnly={disabled}
           suppressHtmlProcessing

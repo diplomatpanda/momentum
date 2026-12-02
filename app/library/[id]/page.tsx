@@ -54,8 +54,6 @@ export default async function LibraryItemPage({
   const editorItem: LibraryEditorItem = {
     id: item.id,
     kind: item.kind,
-    noteSubtype: item.noteSubtype,
-    noteSubtypes: item.noteSubtypes,
     title: item.title,
     body: item.body,
     originalUrl: item.originalUrl,

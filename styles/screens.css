@@ -195,6 +195,43 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.library-note-field-heading {
+  display: flex;
+  align-items: start;
+  gap: 6px;
+}
+.library-note-field-heading h1 {
+  min-width: 0;
+}
+.library-inline-title-field input {
+  font: bold clamp(1.45rem, 4vw, 2rem) / 1.2 var(--serif);
+}
+.library-inline-clickable,
+.library-editable-note-body .markdown-note-view {
+  cursor: text;
+}
+.library-inline-edit-button {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+}
+.library-editable-note-body {
+  position: relative;
+}
+.library-body-edit-button {
+  position: absolute;
+  inset-inline-end: 4px;
+  inset-block-start: 4px;
+  z-index: 1;
+}
+.library-editable-note-body
+  .markdown-note-view
+  > :nth-child(1 of :not(.note-source-anchor)) {
+  padding-inline-end: 34px;
+}
+.library-note-details > .secondary-button {
+  margin-top: 12px;
+}
 .library-note-page-actions {
   display: flex;
   align-items: center;

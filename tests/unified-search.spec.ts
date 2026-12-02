@@ -31,7 +31,9 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
   }
   try {
     await page.goto(path);
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Edit details", exact: true })
+      .click();
     await addTag(" Field    Notes ");
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await expect(
@@ -70,13 +72,18 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
     );
     const desktop = await other.newPage();
     await desktop.goto(path);
-    await desktop.getByRole("button", { name: "Edit", exact: true }).click();
+    await desktop
+      .getByRole("button", { name: "Edit details", exact: true })
+      .click();
     await desktop.getByLabel("Tags", { exact: true }).fill("desktop");
     await desktop.getByLabel("Tags", { exact: true }).press("Enter");
     await expect(desktop.getByText("Saved", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByRole("button", { name: "Reapply my edits" }).click();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await page
+      .getByRole("button", { name: "Edit details", exact: true })
+      .click();
     await page.getByRole("button", { name: "Remove tag field notes" }).click();
     await expect
       .poll(
