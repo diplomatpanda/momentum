@@ -64,7 +64,7 @@ field. Closing the dialog ends the batch.
 - Review items opens the reader for pending decisions below the toolbar. Subtype and tag counts match the current search and filters.
 - Saved items use preview cards with their type, source, and available excerpt.
 - Tags opens a searchable group list with counts and an Untagged option. Delete moves a note to Archive and offers Undo. Scratch items appear in their own list.
-- Notes display formatted Markdown. Click the title or body to edit it in place, and use Edit details for context, tags, and review fields. Editors on a note share one autosaving draft.
+- Notes display formatted Markdown. Click the title or body to edit it in place. Tags sit below the title and share the autosaving draft. The editor’s paperclip uploads to the gallery. Archive and Restore sit at the bottom of the page.
 - Settings → Archive lists archived items for individual restore. Daily retention removes eligible unlinked items after 30 days.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make task / Skip / Archive.
 - Library shows the saved source passage and linked tasks. The repair queue groups unresolved links by their literal target.

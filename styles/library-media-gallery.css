@@ -266,15 +266,6 @@
   cursor: pointer;
 }
 
-.attachment-picker-button input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
 .attachment-picker .form-note {
   margin: 0;
 }

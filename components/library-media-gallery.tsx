@@ -6,6 +6,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download, ImageOff } from "lucide-react";
+import { ATTACHMENT_UPLOAD_SAVED_EVENT } from "../lib/attachment-outbox";
+import type { AttachmentUploadReceipt } from "../lib/attachment-upload-contract";
 
 export type LibraryGalleryAttachment = {
   id: string;
@@ -108,12 +110,20 @@ function isPlaceholder(attachment: LibraryGalleryAttachment) {
 function mergeAttachmentRows(
   current: LibraryGalleryAttachment[],
   incoming: LibraryGalleryAttachment[],
+  options: { partial?: boolean } = {},
 ) {
   const currentById = new Map(
     current.map((attachment) => [attachment.id, attachment]),
   );
+  const incomingIds = new Set(incoming.map((attachment) => attachment.id));
   return orderAttachments([
     ...current.filter(isPlaceholder),
+    ...(options.partial
+      ? current.filter(
+          (attachment) =>
+            !isPlaceholder(attachment) && !incomingIds.has(attachment.id),
+        )
+      : []),
     ...incoming.map((attachment) => {
       const previous = currentById.get(attachment.id);
       const viewFields = previous
@@ -209,6 +219,24 @@ export function LibraryMediaGallery({
   useEffect(() => {
     latestAttachments.current = orderedAttachments;
   }, [orderedAttachments]);
+  useEffect(() => {
+    const onAttachmentSaved = (event: Event) => {
+      const receipt = (event as CustomEvent<AttachmentUploadReceipt>).detail;
+      const attachment = receipt?.attachment;
+      if (!attachment || attachment.contentItemId !== itemId) return;
+      setOrderedAttachments((current) =>
+        mergeAttachmentRows(current, [attachment], { partial: true }),
+      );
+      setActiveId((current) => current ?? attachment.id);
+      setOrderMessage("Attachment saved to gallery.");
+    };
+    window.addEventListener(ATTACHMENT_UPLOAD_SAVED_EVENT, onAttachmentSaved);
+    return () =>
+      window.removeEventListener(
+        ATTACHMENT_UPLOAD_SAVED_EVENT,
+        onAttachmentSaved,
+      );
+  }, [itemId]);
   useEffect(() => {
     const id = focusAfterOrder.current;
     if (!id) return;

@@ -20,7 +20,7 @@ After converting a Scratch item to a Task, add it to This Week from Tasks or fro
 
 Use the search controls in Library, Tasks, and the offline workspace to find saved records. Library results open their saved records. Use the **Tags** icon to search tag groups, view counts, and open a group. Move a Scratch item to **Note** when you want it in Library.
 
-On a note, click the title or body to edit it in place. Use **Edit details** for context, tags, and review fields. Edits autosave together. Choose **Done** to close the controls, or **Source** in the body editor to edit Markdown directly. **Delete** on a note card moves it to Archive and offers Undo. Open **Settings → Archive** to search for and restore archived items. The worker removes unlinked items after 30 days in Archive. Items with saved links, stored attachments or workflow history stay available.
+On a note, click the title or body to edit it in place. Add and remove tags below the title. Edits autosave together. Choose **Done** to close the editor or **Source** to work directly in Markdown. Use the editor’s paperclip to upload files to the note’s gallery. **Archive** is at the bottom of the note. **Delete** on a note card moves it to Archive and offers Undo. Open **Settings → Archive** to search for and restore archived items. The worker removes unlinked items after 30 days in Archive. Items with saved links, stored attachments or workflow history stay available.
 
 Browse, Notes, and Archive load 25 cards at a time. Select
 **Load more** to reach older items. Returning from a saved item restores the
@@ -44,9 +44,8 @@ Open **Settings → Backups** to check verified backup contents and the last suc
 
 ## Review a saved collection
 
-In a note, open **Edit details** to set its Stage and optional Priority. Saved links show these controls under **Edit**.
-Open **Library → More in Library → Collections**, select a collection, and use **Edit rule** to preview a rule to
-match a Stage and sort by Priority. Save the reviewed rule, then use
+Open a saved collection and use **Edit rule** to preview a rule that
+matches stored Stage values and sorts by Priority. Save the reviewed rule, then use
 **Refresh** to update its list. Manually pinned items stay first. Review
 decisions stay with their canonical items, including when an item leaves
 the filter and returns later.

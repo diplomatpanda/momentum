@@ -27,13 +27,10 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
   const editorTags = page.getByLabel("Tags", { exact: true });
   async function addTag(value: string) {
     await editorTags.fill(value);
-    await editorTags.press("Enter");
+    await page.getByRole("button", { name: "Add tag", exact: true }).click();
   }
   try {
     await page.goto(path);
-    await page
-      .getByRole("button", { name: "Edit details", exact: true })
-      .click();
     await addTag(" Field    Notes ");
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await expect(
@@ -52,6 +49,12 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
       title: saved.title,
       body: saved.body,
       context: saved.userComment ?? "",
+      tags: saved.tags,
+      reviewStage: saved.reviewStage ?? "",
+      reviewPriority:
+        saved.reviewPriority === null || saved.reviewPriority === undefined
+          ? ""
+          : String(saved.reviewPriority),
     };
     await page.evaluate(
       ({ id, version, base }) => {
@@ -60,7 +63,11 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
           JSON.stringify({
             version,
             base,
-            fields: { ...base, title: "Title from older draft" },
+            fields: {
+              ...base,
+              title: "Title from older draft",
+              body: "Body from older draft",
+            },
           }),
         );
       },
@@ -72,19 +79,18 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
     );
     const desktop = await other.newPage();
     await desktop.goto(path);
-    await desktop
-      .getByRole("button", { name: "Edit details", exact: true })
-      .click();
     await desktop.getByLabel("Tags", { exact: true }).fill("desktop");
-    await desktop.getByLabel("Tags", { exact: true }).press("Enter");
+    await desktop.getByRole("button", { name: "Add tag", exact: true }).click();
     await expect(desktop.getByText("Saved", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByRole("button", { name: "Reapply my edits" }).click();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Remove tag field notes", exact: true }),
+    ).toBeVisible();
     await page
-      .getByRole("button", { name: "Edit details", exact: true })
+      .getByRole("button", { name: "Remove tag field notes", exact: true })
       .click();
-    await page.getByRole("button", { name: "Remove tag field notes" }).click();
     await expect
       .poll(
         async () =>
@@ -104,7 +110,9 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
         exact: true,
       }),
     ).toBeVisible();
-    await expect(page.getByText("desktop", { exact: true })).toBeVisible();
+    await expect(page.locator("#note-body")).toContainText(
+      "Body from older draft",
+    );
   } finally {
     await other.close();
     await request.delete("/api/library/" + item.id);

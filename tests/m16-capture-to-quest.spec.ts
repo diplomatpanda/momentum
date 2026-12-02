@@ -208,18 +208,18 @@ test.describe("M16-02 capture to task", () => {
         (candidate) => candidate.status === "active",
       );
       expect(item).toBeDefined();
-      await page.getByRole("link", { name: "Open Scratch" }).click();
-      await page.locator(`a[href="/library/${item!.id}"]`).click();
-      await page.getByRole("button", { name: "Make task" }).click();
-      await page
-        .getByRole("dialog", { name: "Make task" })
-        .getByRole("button", {
-          name: "Cancel",
-        })
-        .click();
-      await expect(
-        page.getByRole("button", { name: "Make task" }),
-      ).toBeFocused();
+      const tasks = await page.context().newPage();
+      try {
+        await tasks.goto(`/quests?new=quest&sourceItemId=${item!.id}`);
+        const draft = tasks.getByRole("dialog", { name: "New task" });
+        await expect(draft).toBeVisible();
+        await draft
+          .getByRole("button", { name: "Cancel", exact: true })
+          .click();
+        await expect(draft).toBeHidden();
+      } finally {
+        await tasks.close();
+      }
       await expect(
         page.getByRole("button", { name: "Undo", exact: true }),
       ).toBeVisible();

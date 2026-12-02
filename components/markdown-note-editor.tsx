@@ -24,7 +24,7 @@ import {
   UndoRedo,
 } from "@mdxeditor/editor";
 import "@mdxeditor/editor/style.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { defaultUrlTransform } from "react-markdown";
 
 export type MarkdownNoteEditorProps = {
@@ -33,6 +33,7 @@ export type MarkdownNoteEditorProps = {
   onChange: (value: string) => void;
   disabled?: boolean;
   autoFocus?: boolean;
+  attachmentPicker?: ReactNode;
 };
 
 function PlainCodeEditor({ code }: { code: string }) {
@@ -70,6 +71,7 @@ export default function MarkdownNoteEditor({
   onChange,
   disabled,
   autoFocus,
+  attachmentPicker,
 }: MarkdownNoteEditorProps) {
   const lastEditorValue = useRef(value);
   const formattedEditor = useRef<MDXEditorMethods>(null);
@@ -101,6 +103,9 @@ export default function MarkdownNoteEditor({
         <p className="form-note" role="alert">
           Opened in Source mode to preserve this note’s Markdown.
         </p>
+        {attachmentPicker && (
+          <div className="markdown-note-editor-modebar">{attachmentPicker}</div>
+        )}
         <textarea
           id={id}
           ref={sourceInput}
@@ -134,6 +139,7 @@ export default function MarkdownNoteEditor({
         >
           {sourceMode ? "Formatted" : "Source"}
         </button>
+        {attachmentPicker}
       </div>
       {sourceMode ? (
         <textarea
