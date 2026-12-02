@@ -20,8 +20,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { normalizeTags } from "../lib/tags";
-import type { LibraryNoteSubtype } from "../lib/library-note";
-import { libraryNoteSubtypes } from "../lib/library-note";
+import {
+  LIBRARY_NOTE_SUBTYPES,
+  libraryNoteSubtypes,
+  type LibraryNoteSubtype,
+} from "../lib/library-note";
 import { LibraryAttachmentPicker } from "./library-attachment-picker";
 import { LibraryMediaGallery } from "./library-media-gallery";
 import { LibraryItemPreview } from "./library-item-preview";
@@ -150,13 +153,6 @@ function storeDraft(id: string, draft: Draft | null) {
 }
 
 const libraryReturnSubscribe = () => () => undefined;
-
-const editableSubtypes: LibraryNoteSubtype[] = [
-  "resource",
-  "gallery",
-  "link",
-  "tool",
-];
 
 function readLibraryReturn(fallback: string) {
   if (typeof window === "undefined") return fallback;
@@ -410,18 +406,23 @@ export default function LibraryItemEditor({
   }
 
   function toggleSubtype(subtype: LibraryNoteSubtype) {
+    const selected = libraryNoteSubtypes(item.kind, tags).includes(subtype);
+    let nextTags: string[];
+    try {
+      nextTags = selected
+        ? tags.filter((tag) => tag.replace(/^(subtype|type):/, "") !== subtype)
+        : normalizeTags([...tags, `subtype:${subtype}`]);
+    } catch (error) {
+      setTagMessage(
+        error instanceof Error ? error.message : "Enter valid tags.",
+      );
+      return;
+    }
+    if (sameTags(tags, nextTags)) return;
     const current = beginEdit("tags");
     if (!current) return;
-    const has = libraryNoteSubtypes(item.kind, current.fields.tags).includes(
-      subtype,
-    );
-    const tags = current.fields.tags.filter((tag) => {
-      const value = tag.toLowerCase();
-      return value !== `subtype:${subtype}` && value !== `type:${subtype}`;
-    });
-    if (!has) tags.push(`subtype:${subtype}`);
-    updateDraft({ ...current, fields: { ...current.fields, tags } });
-    setTagMessage(`${subtype} subtype ${has ? "removed" : "added"}.`);
+    updateDraft({ ...current, fields: { ...current.fields, tags: nextTags } });
+    setTagMessage(`${subtype} subtype ${selected ? "removed" : "added"}.`);
     if (feedback.state !== "conflict" && feedback.state !== "saving")
       setFeedback({ state: "idle" });
   }
@@ -615,8 +616,7 @@ export default function LibraryItemEditor({
           role="group"
           aria-label="Note subtypes"
         >
-          <span className="form-note">Note subtypes</span>
-          {editableSubtypes.map((subtype) => {
+          {LIBRARY_NOTE_SUBTYPES.map((subtype) => {
             const selected = libraryNoteSubtypes(item.kind, tags).includes(
               subtype,
             );
@@ -626,7 +626,9 @@ export default function LibraryItemEditor({
                 type="button"
                 className={selected ? "tag-chip selected" : "tag-chip"}
                 aria-pressed={selected}
-                disabled={!canEdit}
+                disabled={
+                  !canEdit || (item.kind === "Link" && subtype === "link")
+                }
                 onClick={() => toggleSubtype(subtype)}
               >
                 {subtype}
@@ -790,8 +792,6 @@ export default function LibraryItemEditor({
             </button>
           ) : null}
         </div>
-        {(!archived || tags.length > 0) && tagEditor}
-
         {conflict && (
           <div className="editor-callout editor-conflict" role="alert">
             <p>
@@ -954,6 +954,7 @@ export default function LibraryItemEditor({
             {feedback.text}
           </p>
         )}
+        {(!archived || tags.length > 0) && tagEditor}
         <button
           ref={archiveControl}
           type="button"

@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { LIBRARY_NOTE_SUBTYPES } from "../lib/library-note";
 import { isLocalTestTarget } from "./local-test-target";
 
 test.beforeEach(async ({ baseURL }) => {
@@ -16,6 +17,43 @@ async function createNote(request: APIRequestContext, text: string) {
     version: number;
   };
 }
+
+test("places all subtype choices below the note and above Archive", async ({
+  page,
+  request,
+}) => {
+  const item = await createNote(request, "Choose a subtype " + randomUUID());
+  await page.goto(`/library/${item.id}`);
+
+  const footer = page.locator(".library-note-footer");
+  const subtypes = footer.getByRole("group", { name: "Note subtypes" });
+  const tags = footer.getByLabel("Tags", { exact: true });
+  await expect(subtypes.getByRole("button")).toHaveText([
+    ...LIBRARY_NOTE_SUBTYPES,
+  ]);
+  await expect(
+    subtypes.getByText("Note subtypes", { exact: true }),
+  ).toHaveCount(0);
+  await expect(tags).toBeVisible();
+  await expect(footer.locator("input ~ button")).toHaveText("Add tag");
+  await expect(footer.locator(".tag-editor + button")).toHaveText("Archive");
+
+  const reference = subtypes.getByRole("button", {
+    name: "reference",
+    exact: true,
+  });
+  await reference.click();
+  await expect(reference).toHaveAttribute("aria-pressed", "true");
+  const note = subtypes.getByRole("button", { name: "note", exact: true });
+  await note.click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Done", exact: true }),
+  ).toHaveCount(0);
+  await page.reload();
+  await expect(reference).toHaveAttribute("aria-pressed", "true");
+  await expect(note).toHaveAttribute("aria-pressed", "true");
+});
 
 test("activates title, note text, and tags into one shared draft", async ({
   page,

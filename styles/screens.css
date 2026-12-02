@@ -202,9 +202,10 @@
 }
 .library-note-field-heading h1 {
   min-width: 0;
+  font: bold clamp(1.875rem, 2.9vw, 2.5rem) / 1.12 var(--serif);
 }
 .library-inline-title-field input {
-  font: bold clamp(1.45rem, 4vw, 2rem) / 1.2 var(--serif);
+  font: bold clamp(1.4rem, 3.8vw, 1.9rem) / 1.2 var(--serif);
 }
 .library-inline-clickable,
 .library-editable-note-body .markdown-note-view {
@@ -335,6 +336,11 @@
   color: var(--ink);
   background: rgba(115, 92, 139, 0.2);
   font-size: 0.82rem;
+}
+.tag-subtype-controls .tag-chip[aria-pressed="true"] {
+  border-color: var(--plum);
+  background: var(--surface-2);
+  color: var(--plum);
 }
 .tag-chip button {
   display: inline-grid;

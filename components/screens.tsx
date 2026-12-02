@@ -985,9 +985,17 @@ export function LibraryScreen({
                           </>
                         )}
                         {card.tags.length > 0 && (
-                          <span className="item-project">
-                            {card.tags.map((tag) => `#${tag}`).join(" ")}
-                          </span>
+                          <div
+                            className="tag-chips"
+                            role="group"
+                            aria-label="Tags"
+                          >
+                            {card.tags.map((tag) => (
+                              <span className="tag-chip" key={tag}>
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </div>
                     </Link>
