@@ -11,6 +11,23 @@ import { createWorker } from "../worker-dist/worker/engine.js";
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 
 test(
+  "readiness requires the Crew migration and accepts the fully migrated workspace",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  () =>
+    withDisposableDatabase("momentum_crew_ready", async ({ sql, url }) => {
+      const loaded = await importDal(url);
+      try {
+        const { GET } = await loaded.readiness();
+        assert.equal((await GET()).status, 200);
+        await sql`DELETE FROM schema_migrations WHERE id='0073_crew_profiles_assets'`;
+        assert.equal((await GET()).status, 503);
+      } finally {
+        loaded.restore();
+      }
+    }),
+);
+
+test(
   "assignment context follows the current parents and freezes at confirmation",
   { skip: !canUseDatabase, timeout: 90_000 },
   () =>
@@ -300,6 +317,7 @@ async function importDal(databaseUrl) {
       crew: await jiti.import("../lib/db/crew.ts"),
       harness: await jiti.import("../lib/harness.ts"),
       prompts: await jiti.import("../lib/db/prompts.ts"),
+      readiness: () => jiti.import("../app/ready/route.ts"),
       runs: await jiti.import("../lib/db/runs.ts"),
       workspace: await jiti.import("../lib/db/workspace.ts"),
       restore() {
