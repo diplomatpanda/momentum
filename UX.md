@@ -60,7 +60,8 @@ field. Closing the dialog ends the batch.
 
 ## Library
 
-- Tabs show Browse, Review items, Archived, and People. Saved links to Notes and Discover still open those views.
+- Icon tabs open Browse, Review items, Archived, and People. Saved links to Notes and Discover still open those views.
+- Separate toolbar icons open inline Search and Subtype. Browse and Archived also offer Multi-select and Needs filing toggles.
 - Saved items use preview cards with their type, source, and available excerpt.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.

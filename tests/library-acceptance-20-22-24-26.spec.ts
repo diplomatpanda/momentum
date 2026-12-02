@@ -78,7 +78,7 @@ test("Library normal entry point exposes Notes and Archived controls", async ({
   await expect(page.getByLabel("Archive month")).toBeVisible();
   await expect(page.getByLabel("Original type")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Select items" }),
+    page.getByRole("button", { name: "Multi-select", exact: true }),
   ).toBeVisible();
 });
 
