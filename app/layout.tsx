@@ -4,6 +4,7 @@ import { ServiceWorkerRegistration } from "../components/service-worker-registra
 import { WorkspaceShell } from "../components/workspace-shell";
 import "./globals.css";
 import "../styles/screens.css";
+import "../styles/markdown-note.css";
 import "./quests/workspace.css";
 import "../styles/workspace-library.css";
 import "../styles/hideout.css";

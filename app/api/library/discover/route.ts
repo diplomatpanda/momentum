@@ -40,6 +40,7 @@ export async function GET(request: Request) {
       getCurrentDiscoverItem(
         requestedProject ?? undefined,
         requestedArea ?? undefined,
+        { excludeScratch: true },
       ),
       getLibraryProjectOptions(),
       getLibraryAreaOptions(),
@@ -97,7 +98,9 @@ export async function POST(request: Request) {
         );
       const skippedUntil = await decideDiscoverItem(payload.itemId, action);
       return Response.json({
-        item: await getCurrentDiscoverItem(),
+        item: await getCurrentDiscoverItem(undefined, undefined, {
+          excludeScratch: true,
+        }),
         ...(skippedUntil ? { skippedUntil } : {}),
       });
     }
@@ -139,7 +142,11 @@ export async function POST(request: Request) {
           },
           { status: 409 },
         );
-      return Response.json({ item: await getCurrentDiscoverItem() });
+      return Response.json({
+        item: await getCurrentDiscoverItem(undefined, undefined, {
+          excludeScratch: true,
+        }),
+      });
     }
     if (action === "quest") {
       const { quest, created } = await convertLibraryItemToQuest({
@@ -150,7 +157,12 @@ export async function POST(request: Request) {
         markDiscoverKept: true,
       });
       return Response.json(
-        { quest, item: await getCurrentDiscoverItem() },
+        {
+          quest,
+          item: await getCurrentDiscoverItem(undefined, undefined, {
+            excludeScratch: true,
+          }),
+        },
         { status: created ? 201 : 200 },
       );
     }

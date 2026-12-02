@@ -186,8 +186,23 @@
   margin: 8px 0 0 20px;
 }
 
+.library-editor-heading {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 18px;
+}
 .library-editor-heading h1 {
+  margin: 0;
   overflow-wrap: anywhere;
+}
+.library-note-page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.library-note-page-actions .editor-actions {
+  margin-top: 0;
 }
 .editor-callout {
   display: grid;
@@ -252,9 +267,6 @@
 }
 .editor-toolbar {
   justify-content: space-between;
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
 }
 .editor-toolbar .editor-actions {
   margin-top: 0;
@@ -580,8 +592,7 @@
   background: #39354c;
 }
 .view-toggle,
-.library-tabs,
-.library-toolbar-actions {
+.library-tabs {
   display: inline-flex;
   gap: 4px;
   border: 1px solid var(--line);
@@ -930,14 +941,19 @@
   }
 }
 .library-toolbar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 1px;
   margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 2px;
 }
-.library-toolbar .library-tabs {
-  flex-wrap: nowrap;
-  margin-bottom: 0;
+.library-toolbar-views,
+.library-toolbar-actions {
+  display: flex;
+  gap: inherit;
 }
 .library-toolbar .library-toolbar-control {
   position: relative;
@@ -1049,11 +1065,60 @@
 }
 
 .library-card-row {
+  position: relative;
   display: grid;
   gap: 6px;
   align-content: start;
 }
 
+.library-delete-card {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.library-card-row:has(.library-delete-card)
+  .library-card-body
+  > :is(.item-kind, h2) {
+  padding-inline-end: 36px;
+}
+
+.library-tag-groups {
+  display: grid;
+  gap: 8px;
+  max-width: 32rem;
+  margin-bottom: 14px;
+}
+.library-tag-groups input {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.library-tag-groups ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.library-tag-groups button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.library-tag-groups button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface-2);
+}
 .library-grid-compact .library-card-row {
   grid-template-columns: minmax(0, 1fr) auto;
 }

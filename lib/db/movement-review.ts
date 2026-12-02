@@ -199,7 +199,12 @@ const itemSelect = (tx: Sql) => tx`
   LEFT JOIN review_collection_members m ON m.owner_key=r.owner_key AND m.collection_id=mc.id AND m.item_id=r.content_item_id`;
 
 export async function listMovementReview(
-  options: { state?: string; limit?: number; sort?: "queue" | "oldest" } = {},
+  options: {
+    state?: string;
+    limit?: number;
+    sort?: "queue" | "oldest";
+    excludeScratch?: boolean;
+  } = {},
 ) {
   const { sql } = getDb();
   const state =
@@ -208,6 +213,9 @@ export async function listMovementReview(
       ? options.state
       : null;
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
+  const scratchFilter = options.excludeScratch
+    ? sql`AND NOT (c.tags @> ARRAY['scratch']::text[])`
+    : sql``;
   const rows = await sql`
     SELECT r.id,r.content_item_id,r.canonical_source_item_id,r.source_id,r.source_checksum,r.source_version,r.occurrence_key,
       COALESCE(m.position,r.position) AS position,r.position AS source_position,
@@ -220,7 +228,7 @@ export async function listMovementReview(
       AND s.source_checksum=r.source_checksum AND s.source_version=r.source_version
     LEFT JOIN review_collections mc ON mc.owner_key=r.owner_key AND mc.request_id=${REVIEW_COLLECTION_REQUEST_ID} AND mc.status='active'
     LEFT JOIN review_collection_members m ON m.owner_key=r.owner_key AND m.collection_id=mc.id AND m.item_id=r.content_item_id
-    WHERE r.owner_key=${OWNER} AND (
+    WHERE r.owner_key=${OWNER} ${scratchFilter} AND (
       ${state}::text IS NULL
       OR (${state}='pending' AND m.member_status='active' AND m.decision='pending')
       OR (${state}='kept' AND m.member_status='active' AND m.decision='accepted')
@@ -231,8 +239,13 @@ export async function listMovementReview(
   return rows.map(mapItem);
 }
 
-export async function getMovementReviewCounts() {
+export async function getMovementReviewCounts(
+  options: { excludeScratch?: boolean } = {},
+) {
   const { sql } = getDb();
+  const scratchFilter = options.excludeScratch
+    ? sql`AND NOT (c.tags @> ARRAY['scratch']::text[])`
+    : sql``;
   const rows = await sql`
     SELECT CASE
       WHEN m.member_status='removed' THEN 'deleted'
@@ -252,7 +265,7 @@ export async function getMovementReviewCounts() {
     LEFT JOIN review_collection_members m
       ON m.owner_key=r.owner_key AND m.collection_id=mc.id
       AND m.item_id=r.content_item_id
-    WHERE r.owner_key=${OWNER}
+    WHERE r.owner_key=${OWNER} ${scratchFilter}
     GROUP BY lane
   `;
   return rows.reduce(
@@ -270,6 +283,17 @@ export async function getMovementReviewItem(id: string, includeDeleted = true) {
   const { sql } = getDb();
   const rows =
     await sql`${itemSelect(sql)} WHERE r.owner_key=${OWNER} AND r.id=${id}${includeDeleted ? sql`` : sql` AND r.state <> 'deleted'`}`;
+  return rows[0] ? mapItem(rows[0]) : null;
+}
+
+export async function getPendingLibraryReviewItem(id: string) {
+  const { sql } = getDb();
+  const rows = await sql`${itemSelect(sql)}
+    WHERE r.owner_key=${OWNER}
+      AND (r.id=${id} OR r.content_item_id=${id} OR r.canonical_source_item_id=${id})
+      AND m.member_status='active' AND m.decision='pending'
+      AND NOT (c.tags @> ARRAY['scratch']::text[])
+    ORDER BY (r.id=${id}) DESC, r.created_at DESC LIMIT 1`;
   return rows[0] ? mapItem(rows[0]) : null;
 }
 

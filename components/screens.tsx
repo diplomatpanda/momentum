@@ -10,6 +10,7 @@ import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import {
   ClipboardCheck,
+  Trash2,
   Library as LibraryIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -539,7 +540,7 @@ const libraryTabIcons: Partial<Record<LibraryTab, LucideIcon>> = {
 export function libraryTabHref(tab: LibraryTab) {
   if (tab === "Browse") return "/library";
   if (tab === "Archived") return "/settings/archive";
-  if (tab === "Review") return "/movement/review?from=library";
+  if (tab === "Review") return "/library?view=review";
   return `/library?view=${tab.toLowerCase()}`;
 }
 
@@ -572,11 +573,13 @@ export function LibraryScreen({
   savedTab,
   realOnly = false,
   discoverContent,
+  reviewContent,
   peopleContent,
   libraryFilterControls,
   libraryActions,
   onRestoreLibraryCard,
-  restoreLibraryCardPending = false,
+  onDeleteLibraryCard,
+  cardActionPending = false,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onOpenLibraryCard?: (item: LibraryCard) => void;
@@ -587,11 +590,13 @@ export function LibraryScreen({
   archived?: Capture[];
   savedTab?: LibraryTab;
   discoverContent?: ReactNode;
+  reviewContent?: ReactNode;
   peopleContent?: ReactNode;
   libraryFilterControls?: ReactNode;
   libraryActions?: ReactNode;
   onRestoreLibraryCard?: (card: LibraryCard) => void;
-  restoreLibraryCardPending?: boolean;
+  onDeleteLibraryCard?: (card: LibraryCard, opener: HTMLButtonElement) => void;
+  cardActionPending?: boolean;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -674,10 +679,11 @@ export function LibraryScreen({
           : tab === "Archived"
             ? archived
             : [];
-  const showingCards = realOnly && tab !== "People" && tab !== "Discover";
+  const showingCards =
+    realOnly && tab !== "People" && tab !== "Discover" && tab !== "Review";
   const tabList =
     realOnly && tab === "Archived" ? null : directView ? (
-      <nav className="library-tabs" aria-label="Library views">
+      <nav className="library-toolbar-views" aria-label="Library views">
         {tabs.map((value) => (
           <Link
             key={value}
@@ -739,7 +745,11 @@ export function LibraryScreen({
         />
       )}
       {realOnly ? (
-        <div className="library-toolbar">
+        <div
+          className="library-toolbar"
+          role="group"
+          aria-label="Library toolbar"
+        >
           {tabList}
           {libraryActions}
         </div>
@@ -806,192 +816,216 @@ export function LibraryScreen({
           {peopleContent}
         </div>
       )}
-      {tab !== "Discover" && tab !== "People" && (
-        <div
-          className={
-            realOnly
-              ? "library-grid saved-library-grid library-grid-preview"
-              : "library-grid library-grid-compact"
-          }
-          id="library-panel"
-          {...panelAttributes}
-        >
-          {fixtureItems.map((item) => (
-            <button
-              className="library-card"
-              type="button"
-              key={item.id}
-              onClick={() => onOpenItem?.(item)}
-            >
-              <div
-                className={`library-art library-art-${item.kind.toLowerCase()}`}
-              >
-                <CampIcon
-                  name={
-                    item.kind === "Note"
-                      ? "library"
-                      : item.kind === "Video"
-                        ? "journey"
-                        : "spark"
-                  }
-                />
-              </div>
-              <div className="library-card-body">
-                <span className="item-kind">
-                  {item.kind} Â· {item.source}
-                </span>
-                <h2>{item.title}</h2>
-                <p>{readableLibraryExcerpt(item.detail, 360)}</p>
-                {item.project && (
-                  <span className="item-project">{item.project}</span>
-                )}
-              </div>
-            </button>
-          ))}
-          {sessionCaptures.map((capture) => {
-            const card = (
-              <div className="library-art library-art-note">
-                <CampIcon name="capture" />
-              </div>
-            );
-            const body = (
-              <>
-                {card}
-                <div className="library-card-body">
-                  <span className="item-kind">
-                    {realOnly
-                      ? capture.kind === "Link"
-                        ? "Saved link"
-                        : capture.kind === "Review"
-                          ? "Review item"
-                          : "Saved note"
-                      : "Demo capture"}
-                  </span>
-                  <h2>{capture.title ?? capture.text}</h2>
-                  <p>
-                    {readableLibraryExcerpt(
-                      capture.context ??
-                        (realOnly ? capture.text.trim() : "Raw capture"),
-                      360,
-                    )}
-                  </p>
-                </div>
-              </>
-            );
-            return realOnly ? (
-              <Link
-                className="library-card"
-                href={`/library/${encodeURIComponent(capture.id)}`}
-                key={capture.id}
-              >
-                {body}
-              </Link>
-            ) : (
+      {tab === "Review" && realOnly && (
+        <div id="library-panel" {...panelAttributes}>
+          {reviewContent}
+        </div>
+      )}
+      {tab !== "Discover" &&
+        tab !== "People" &&
+        !(realOnly && tab === "Review") && (
+          <div
+            className={
+              realOnly
+                ? "library-grid saved-library-grid library-grid-preview"
+                : "library-grid library-grid-compact"
+            }
+            id="library-panel"
+            {...panelAttributes}
+          >
+            {fixtureItems.map((item) => (
               <button
                 className="library-card"
                 type="button"
-                key={capture.id}
-                onClick={() =>
-                  onOpenItem?.({
-                    id: capture.id,
-                    title: capture.text,
-                    kind: /^https?:\/\//i.test(capture.text.trim())
-                      ? "Link"
-                      : "Note",
-                    source: "Captured this session",
-                    detail: capture.context ?? "Raw capture",
-                    status: "active",
-                  })
-                }
+                key={item.id}
+                onClick={() => onOpenItem?.(item)}
               >
-                {body}
+                <div
+                  className={`library-art library-art-${item.kind.toLowerCase()}`}
+                >
+                  <CampIcon
+                    name={
+                      item.kind === "Note"
+                        ? "library"
+                        : item.kind === "Video"
+                          ? "journey"
+                          : "spark"
+                    }
+                  />
+                </div>
+                <div className="library-card-body">
+                  <span className="item-kind">
+                    {item.kind} Â· {item.source}
+                  </span>
+                  <h2>{item.title}</h2>
+                  <p>{readableLibraryExcerpt(item.detail, 360)}</p>
+                  {item.project && (
+                    <span className="item-project">{item.project}</span>
+                  )}
+                </div>
               </button>
-            );
-          })}
-          {showingCards &&
-            cards.map((card) => {
-              const domain = librarySourceDomain(card.source);
-              const excerpt =
-                card.searchSnippet ?? readableLibraryExcerpt(card.excerpt, 360);
-              const hasExcerpt =
-                excerpt && excerpt !== card.title && excerpt !== card.source;
-              const titleOnly =
-                card.kind === "Note" &&
-                card.status !== "archived" &&
-                !hasExcerpt &&
-                !card.tags.length;
-              return (
-                <article className="library-card-row" key={card.id}>
-                  <Link
-                    className={`library-card library-card-compact${titleOnly ? " library-card-title-only" : ""}`}
-                    href={`/library/${encodeURIComponent(card.id)}`}
-                    data-library-card-id={card.id}
-                    onClick={() => onOpenLibraryCard?.(card)}
-                  >
-                    <div className="library-card-body">
-                      <span className="item-kind">
-                        {card.kind === "Review"
-                          ? "Review item"
-                          : `Saved ${card.kind.toLowerCase()}`}
-                        {domain && !card.title.includes(domain)
-                          ? ` · ${domain}`
-                          : ""}
-                      </span>
-                      <h2>{card.title}</h2>
-                      {hasExcerpt && <p>{excerpt}</p>}
-                      {card.status === "archived" && (
-                        <time
-                          className="item-kind"
-                          dateTime={card.archivedAt ?? card.updatedAt}
-                        >
-                          Archived{" "}
-                          {new Date(
-                            card.archivedAt ?? card.updatedAt,
-                          ).toLocaleDateString()}
-                        </time>
+            ))}
+            {sessionCaptures.map((capture) => {
+              const card = (
+                <div className="library-art library-art-note">
+                  <CampIcon name="capture" />
+                </div>
+              );
+              const body = (
+                <>
+                  {card}
+                  <div className="library-card-body">
+                    <span className="item-kind">
+                      {realOnly
+                        ? capture.kind === "Link"
+                          ? "Saved link"
+                          : capture.kind === "Review"
+                            ? "Review item"
+                            : "Saved note"
+                        : "Demo capture"}
+                    </span>
+                    <h2>{capture.title ?? capture.text}</h2>
+                    <p>
+                      {readableLibraryExcerpt(
+                        capture.context ??
+                          (realOnly ? capture.text.trim() : "Raw capture"),
+                        360,
                       )}
-                      {card.kind === "Review" && (
-                        <>
-                          <span className="item-kind">
-                            Age{" "}
-                            {Math.max(
-                              0,
-                              Math.floor(
-                                (now - Date.parse(card.updatedAt)) / 86400000,
-                              ),
-                            )}{" "}
-                            days
-                          </span>
-                          <span className="item-kind">
-                            Decision: {card.reviewDecision ?? "not recorded"}
-                          </span>
-                        </>
-                      )}
-                      {card.tags.length > 0 && (
-                        <span className="item-project">
-                          {card.tags.map((tag) => `#${tag}`).join(" ")}
-                        </span>
-                      )}
-                    </div>
-                  </Link>
-                  {card.status === "archived" &&
-                    card.version !== undefined &&
-                    onRestoreLibraryCard && (
-                      <button
-                        className="secondary-button library-restore-row"
-                        type="button"
-                        aria-label={`Restore ${card.title}`}
-                        disabled={restoreLibraryCardPending}
-                        onClick={() => onRestoreLibraryCard(card)}
-                      >
-                        Restore
-                      </button>
-                    )}
-                </article>
+                    </p>
+                  </div>
+                </>
+              );
+              return realOnly ? (
+                <Link
+                  className="library-card"
+                  href={`/library/${encodeURIComponent(capture.id)}`}
+                  key={capture.id}
+                >
+                  {body}
+                </Link>
+              ) : (
+                <button
+                  className="library-card"
+                  type="button"
+                  key={capture.id}
+                  onClick={() =>
+                    onOpenItem?.({
+                      id: capture.id,
+                      title: capture.text,
+                      kind: /^https?:\/\//i.test(capture.text.trim())
+                        ? "Link"
+                        : "Note",
+                      source: "Captured this session",
+                      detail: capture.context ?? "Raw capture",
+                      status: "active",
+                    })
+                  }
+                >
+                  {body}
+                </button>
               );
             })}
-        </div>
-      )}
+            {showingCards &&
+              cards.map((card) => {
+                const domain = librarySourceDomain(card.source);
+                const excerpt =
+                  card.searchSnippet ??
+                  readableLibraryExcerpt(card.excerpt, 360);
+                const hasExcerpt =
+                  excerpt && excerpt !== card.title && excerpt !== card.source;
+                const titleOnly =
+                  card.kind === "Note" &&
+                  card.status !== "archived" &&
+                  !hasExcerpt &&
+                  !card.tags.length;
+                return (
+                  <article className="library-card-row" key={card.id}>
+                    <Link
+                      className={`library-card library-card-compact${titleOnly ? " library-card-title-only" : ""}`}
+                      href={`/library/${encodeURIComponent(card.id)}`}
+                      data-library-card-id={card.id}
+                      onClick={() => onOpenLibraryCard?.(card)}
+                    >
+                      <div className="library-card-body">
+                        <span className="item-kind">
+                          {card.kind === "Review"
+                            ? "Review item"
+                            : `Saved ${card.kind.toLowerCase()}`}
+                          {domain && !card.title.includes(domain)
+                            ? ` · ${domain}`
+                            : ""}
+                        </span>
+                        <h2>{card.title}</h2>
+                        {hasExcerpt && <p>{excerpt}</p>}
+                        {card.status === "archived" && (
+                          <time
+                            className="item-kind"
+                            dateTime={card.archivedAt ?? card.updatedAt}
+                          >
+                            Archived{" "}
+                            {new Date(
+                              card.archivedAt ?? card.updatedAt,
+                            ).toLocaleDateString()}
+                          </time>
+                        )}
+                        {card.kind === "Review" && (
+                          <>
+                            <span className="item-kind">
+                              Age{" "}
+                              {Math.max(
+                                0,
+                                Math.floor(
+                                  (now - Date.parse(card.updatedAt)) / 86400000,
+                                ),
+                              )}{" "}
+                              days
+                            </span>
+                            <span className="item-kind">
+                              Decision: {card.reviewDecision ?? "not recorded"}
+                            </span>
+                          </>
+                        )}
+                        {card.tags.length > 0 && (
+                          <span className="item-project">
+                            {card.tags.map((tag) => `#${tag}`).join(" ")}
+                          </span>
+                        )}
+                      </div>
+                    </Link>
+                    {card.kind === "Note" &&
+                      card.status === "active" &&
+                      card.version !== undefined &&
+                      onDeleteLibraryCard && (
+                        <button
+                          className="icon-button library-delete-card"
+                          type="button"
+                          aria-label={`Delete ${card.title}`}
+                          disabled={cardActionPending}
+                          onClick={(event) =>
+                            onDeleteLibraryCard(card, event.currentTarget)
+                          }
+                        >
+                          <Trash2 size={16} aria-hidden="true" />
+                        </button>
+                      )}
+                    {card.status === "archived" &&
+                      card.version !== undefined &&
+                      onRestoreLibraryCard && (
+                        <button
+                          className="secondary-button library-restore-row"
+                          type="button"
+                          aria-label={`Restore ${card.title}`}
+                          disabled={cardActionPending}
+                          onClick={() => onRestoreLibraryCard(card)}
+                        >
+                          Restore
+                        </button>
+                      )}
+                  </article>
+                );
+              })}
+          </div>
+        )}
       {showingCards && cardsLoadMoreError && (
         <div className="demo-callout" role="alert">
           <span>{cardsLoadMoreError}</span>

@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import {
   MovementReviewWorkspace,
   type ReviewLane,
@@ -19,12 +20,12 @@ export default async function MovementReviewPage({
   const params = await searchParams;
   const item = Array.isArray(params.item) ? params.item[0] : params.item;
   const from = Array.isArray(params.from) ? params.from[0] : params.from;
-  const pendingOnly = from === "library";
   const laneValue = Array.isArray(params.lane) ? params.lane[0] : params.lane;
-  const initialLane: ReviewLane =
-    !pendingOnly && ["pending", "deferred", "deleted"].includes(laneValue ?? "")
-      ? (laneValue as ReviewLane)
-      : "pending";
+  const initialLane: ReviewLane = ["pending", "deferred", "deleted"].includes(
+    laneValue ?? "",
+  )
+    ? (laneValue as ReviewLane)
+    : "pending";
   const positionValue = Array.isArray(params.position)
     ? params.position[0]
     : params.position;
@@ -35,17 +36,22 @@ export default async function MovementReviewPage({
     initialPosition > 0
       ? initialPosition
       : undefined;
+  if (from === "library") {
+    const query = new URLSearchParams({ view: "review" });
+    if (item) query.set("item", item);
+    if (validPosition) query.set("position", String(validPosition));
+    redirect(`/library?${query}`);
+  }
   return (
     <section aria-labelledby="movement-review-page-title">
       <h1 className="sr-only" id="movement-review-page-title">
         Movement Review
       </h1>
       <MovementReviewWorkspace
-        key={`${item ?? ""}:${initialLane}:${validPosition ?? ""}:${pendingOnly ? "library" : "all"}`}
+        key={`${item ?? ""}:${initialLane}:${validPosition ?? ""}`}
         initialItemId={item}
         initialLane={initialLane}
         initialPosition={validPosition}
-        pendingOnly={pendingOnly}
       />
     </section>
   );

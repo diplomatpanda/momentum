@@ -136,7 +136,7 @@ test.describe("bounded saved Library browse", () => {
       )
       .toBe(true);
     await page.goto("/library?view=review");
-    await expect(page).toHaveURL(/\/movement\/review\?from=library$/);
+    await expect(page).toHaveURL(/\/library\?view=review$/);
     await page.goto("/library?status=archived");
     await expect(page).toHaveURL(/\/settings\/archive$/);
   });

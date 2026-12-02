@@ -53,8 +53,15 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
   });
   try {
     const desktop = await other.newPage();
-    await desktop.goto("/library");
     const detailPath = "/library/" + item.id;
+    await desktop.goto("/library?q=" + encodeURIComponent(item.title));
+    await expect(
+      desktop.getByText("0 saved items", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      desktop.locator('main a[href="' + detailPath + '"]'),
+    ).toHaveCount(0);
+    await desktop.goto("/scratch");
     await desktop.locator('main a[href="' + detailPath + '"]').click();
     await expect(desktop).toHaveURL(new RegExp(detailPath + "$"));
     await desktop.reload();

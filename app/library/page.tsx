@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { SavedLibrary } from "../../components/saved-library";
+import { MovementReviewWorkspace } from "../../components/movement-review";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Library" };
@@ -25,7 +26,26 @@ export default async function LibraryPage({
       query.delete("view");
       redirect(query.size ? `/settings/archive?${query}` : "/settings/archive");
     }
-    if (view === "review") redirect("/movement/review?from=library");
   }
-  return <SavedLibrary />;
+  const item = query.get("item") ?? undefined;
+  const positionValue = query.get("position");
+  const position = positionValue ? Number(positionValue) : undefined;
+  const validPosition =
+    typeof position === "number" &&
+    Number.isSafeInteger(position) &&
+    position > 0
+      ? position
+      : undefined;
+  const reviewContent =
+    view === "review" ? (
+      <MovementReviewWorkspace
+        key={`${item ?? ""}:${validPosition ?? ""}`}
+        initialItemId={item}
+        initialLane="pending"
+        initialPosition={validPosition}
+        pendingOnly
+        embedded
+      />
+    ) : undefined;
+  return <SavedLibrary reviewContent={reviewContent} />;
 }

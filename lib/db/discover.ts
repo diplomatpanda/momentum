@@ -36,7 +36,14 @@ async function selectDiscoverItem(
   tx: SqlExecutor,
   projectId: string | null,
   areaId: string | null = null,
+  options: { excludeScratch?: boolean } = {},
 ) {
+  const scratchFilter = options.excludeScratch
+    ? tx`AND NOT EXISTS (
+        SELECT 1 FROM unnest(c.tags) AS scratch_tag(tag)
+        WHERE lower(trim(scratch_tag.tag)) = 'scratch'
+      )`
+    : tx``;
   const linked =
     projectId || areaId
       ? await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
@@ -74,6 +81,7 @@ async function selectDiscoverItem(
                 ))
           ))
         AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
+        ${scratchFilter}
       ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`
       : [];
   if (linked[0]) return mapDiscover(linked[0], "linked");
@@ -96,6 +104,7 @@ async function selectDiscoverItem(
         WHERE q.source_item_id = c.id
       )
       AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
+      ${scratchFilter}
     ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`;
   return recent[0] ? mapDiscover(recent[0], "recent") : null;
 }

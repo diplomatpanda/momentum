@@ -165,7 +165,7 @@ test("Library needs-filing filter excludes tags, projects, and collections befor
   }
 });
 
-test("Library note headings and paragraphs expose copyable stable links", async ({
+test("Library note headings and paragraphs keep their existing destinations", async ({
   page,
   request,
   baseURL,
@@ -180,18 +180,12 @@ test("Library note headings and paragraphs expose copyable stable links", async 
   expect(created.status()).toBe(201);
   const item = (await created.json()).item as { id: string };
   try {
-    await page
-      .context()
-      .grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.goto(`/library/${item.id}`);
+    await page.goto(`/library/${item.id}#source-line-2`);
+    await expect(page.locator("#note-heading-1")).toHaveCount(1);
+    await expect(page.locator("#source-line-2")).toHaveCount(1);
     await expect(
-      page.getByRole("button", { name: "Copy heading link: Evidence heading" }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", {
-        name: "Copy paragraph link: A precise paragraph for a task.",
-      }),
-    ).toBeVisible();
+      page.getByRole("navigation", { name: "Copy note links" }),
+    ).toHaveCount(0);
   } finally {
     await request.delete(`/api/library/${item.id}`);
   }

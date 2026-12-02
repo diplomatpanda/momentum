@@ -27,6 +27,12 @@
   min-width: 0;
 }
 
+/* The Library owns the toolbar and page heading when Review is embedded. */
+.movement-review-embedded {
+  min-height: 0;
+  margin-top: 0.25rem;
+}
+
 .movement-review-lanes {
   display: flex;
   flex-wrap: nowrap;
