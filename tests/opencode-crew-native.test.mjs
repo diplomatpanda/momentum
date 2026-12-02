@@ -75,14 +75,16 @@ async function address(server) {
 
 for (const hosted of [false, true]) {
   test(
-    `pinned OpenCode completes a scoped search and draft via ${hosted ? "Go gateway" : "local inference"}`,
+    hosted
+      ? "pinned OpenCode Generalist drafts without tools via Go gateway"
+      : "pinned OpenCode completes a scoped search and draft via local inference",
     { skip: !runtime, timeout: 50_000, concurrency: false },
     async () => {
       const requests = [];
       const root = await mkdtemp(join(tmpdir(), "momentum-native-crew-"));
       const provider = hosted ? "opencode-go" : "momentum";
       const model = hosted ? "deepseek-v4.1-flash" : "draft";
-      const inferenceHost = hosted ? "momentum-go" : "momentum-model";
+      const managedInference = hosted ? "momentum-go" : "momentum-model";
       const stream = inference(model, requests, { useTool: !hosted });
       const listener = hosted
         ? createGoGateway(
@@ -209,7 +211,7 @@ for (const hosted of [false, true]) {
                 npm: "@ai-sdk/openai-compatible",
                 name: "Fixture",
                 options: {
-                  baseURL: `http://${inferenceHost}:8080/v1`,
+                  baseURL: base + "/v1",
                   apiKey: "fixture-only",
                 },
                 models: {
@@ -232,16 +234,7 @@ for (const hosted of [false, true]) {
         );
         child = spawn(
           exe,
-          [
-            "serve",
-            "--print-logs",
-            "--log-level",
-            "DEBUG",
-            "--hostname",
-            "127.0.0.1",
-            "--port",
-            port,
-          ],
+          ["serve", "--hostname", "127.0.0.1", "--port", port],
           {
             cwd: sandbox,
             windowsHide: true,
@@ -275,7 +268,9 @@ for (const hosted of [false, true]) {
         const signal = AbortSignal.timeout(35_000);
         let healthy;
         while (!healthy && !signal.aborted && child.exitCode === null) {
-          healthy = await fetch(runner + "/global/health", { signal })
+          healthy = await fetch(runner + "/global/health", {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(1_000)]),
+          })
             .then((response) => response.json())
             .catch(() => undefined);
           if (!healthy) await delay(200);
@@ -284,7 +279,9 @@ for (const hosted of [false, true]) {
         if (!hosted) {
           let ids;
           while (!ids && !signal.aborted && child.exitCode === null) {
-            ids = await fetch(runner + "/experimental/tool/ids", { signal })
+            ids = await fetch(runner + "/experimental/tool/ids", {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(1_000)]),
+            })
               .then((response) => response.json())
               .catch(() => undefined);
             if (!ids) await delay(200);
@@ -296,13 +293,15 @@ for (const hosted of [false, true]) {
         const adapter = new OpenCodeAdapter(
           `${provider}/${model}`,
           runner,
-          (url, options) =>
-            fetch(
-              String(url)
-                .replace("http://momentum-go:8080", base)
-                .replace("http://momentum-model:8080", base),
-              options,
-            ),
+          async (url, options) => {
+            const response = await fetch(url, options);
+            if (url !== runner + "/config/providers" || !response.ok)
+              return response;
+            const config = await response.json();
+            assert.equal(config.providers[0].options.baseURL, base + "/v1");
+            config.providers[0].options.baseURL = `http://${managedInference}:8080/v1`;
+            return Response.json(config);
+          },
         );
         const connection = await adapter.check(signal);
         assert.equal(connection.available, true, JSON.stringify(connection));
