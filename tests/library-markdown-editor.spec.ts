@@ -13,9 +13,12 @@ test("edits formatted notes with emphasis, links, and code", async ({
   expect(saved.status()).toBe(201);
   const { item } = await saved.json();
   await page.goto("/library/" + item.id);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Edit note text", exact: true })
+    .click();
   const editable = page.locator(".markdown-note-content");
   await expect(editable).toHaveAccessibleName("Note text");
+  await expect(editable).toBeFocused();
   await editable.fill("Formatted text");
   await editable.press("Control+a");
   await page.getByLabel("Bold", { exact: true }).click();
@@ -31,7 +34,14 @@ test("edits formatted notes with emphasis, links, and code", async ({
     editable.getByRole("link", { name: "Formatted text" }),
   ).toHaveAttribute("href", "https://example.test/reference");
 
-  await editable.press("Control+End");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await editable.evaluate((element) => {
+    element.focus();
+    const selection = window.getSelection();
+    selection?.selectAllChildren(element);
+    selection?.collapseToEnd();
+  });
+  await editable.press("End");
   await editable.press("Enter");
   await page
     .getByRole("button", { name: "Insert Code Block", exact: true })
@@ -39,6 +49,10 @@ test("edits formatted notes with emphasis, links, and code", async ({
   await page
     .getByRole("textbox", { name: "Code block", exact: true })
     .fill("sample code");
+  await expect(
+    editable.getByRole("link", { name: "Formatted text" }),
+  ).toBeVisible();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   for (const width of [320, 393, 1366]) {
     await page.setViewportSize({ width, height: 900 });
     expect(
@@ -55,7 +69,7 @@ test("edits formatted notes with emphasis, links, and code", async ({
   }
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Edit", exact: true }),
+    page.getByRole("button", { name: "Edit note text", exact: true }),
   ).toBeVisible();
   await page.reload();
   const rendered = page.locator("#note-body");
@@ -82,17 +96,22 @@ test("falls back to original source for unsupported Markdown", async ({
   expect(saved.status()).toBe(201);
   const { item } = await saved.json();
   await page.goto("/library/" + item.id);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Edit note text", exact: true })
+    .click();
   await expect(page.locator("main").getByRole("alert")).toContainText(
     "Source mode",
   );
   const source = page.locator("textarea.markdown-note-source");
   await expect(source).toHaveValue(markdown);
   await source.fill(markdown + "\nEdited source.\n");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.locator("#note-body")).toContainText("Edited source.");
-  const retrieved = await request.get("/api/library/" + item.id);
-  expect((await retrieved.json()).item.body).toBe(
-    markdown + "\nEdited source.\n",
-  );
+  await expect
+    .poll(async () => {
+      const retrieved = await request.get("/api/library/" + item.id);
+      return (await retrieved.json()).item.body;
+    })
+    .toBe(markdown + "\nEdited source.\n");
 });

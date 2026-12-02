@@ -41,6 +41,10 @@ test("Markdown reading preserves line and heading destinations without loading r
   await expect(
     body.getByRole("heading", { name: "Field notes", level: 2 }),
   ).toBeVisible();
+  await expect(body.locator(".note-source-anchor").first()).toHaveAttribute(
+    "id",
+    "source-line-1",
+  );
   await expect(body.locator("h2 #note-heading-1")).toHaveCount(1);
   await expect(body.locator("h2 #source-line-1")).toHaveCount(1);
   await expect(
@@ -73,7 +77,9 @@ test("switching between formatted and source views preserves untouched Markdown"
   expect(saved.status()).toBe(201);
   const { item } = await saved.json();
   await page.goto("/library/" + item.id);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Edit note text", exact: true })
+    .click();
   await expect(page.locator(".markdown-note-content")).toBeVisible();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await expect(page.locator("textarea.markdown-note-source")).toHaveValue(
@@ -83,7 +89,7 @@ test("switching between formatted and source views preserves untouched Markdown"
   await expect(page.locator(".markdown-note-content")).toBeVisible();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Edit", exact: true }),
+    page.getByRole("button", { name: "Edit note text", exact: true }),
   ).toBeVisible();
   const retrieved = await request.get("/api/library/" + item.id);
   expect((await retrieved.json()).item).toMatchObject({

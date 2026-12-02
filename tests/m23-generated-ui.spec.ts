@@ -241,7 +241,7 @@ test.describe("M23 generated collection rule UI", () => {
     }
     for (const [index, item] of items.entries()) {
       await page.goto(`/library/${item.id}`);
-      await page.getByRole("button", { name: "Edit" }).click();
+      await page.getByRole("button", { name: "Edit details" }).click();
       await page.getByLabel("Review stage (optional)").fill(stage);
       await page
         .getByLabel("Review priority (1–999, optional)")
@@ -306,7 +306,7 @@ test.describe("M23 generated collection rule UI", () => {
     ).toBeVisible();
 
     await page.goto(`/library/${items[2].id}`);
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "Edit details" }).click();
     await page.getByLabel("Review priority (1–999, optional)").fill("5");
     await Promise.all([
       page.waitForResponse(

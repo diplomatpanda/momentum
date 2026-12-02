@@ -28,13 +28,12 @@ test("autosaved title and context survive archive and restore on the original UR
   const source = "https://EXAMPLE.test/reading/" + randomUUID() + "%2f";
   const original = "  " + source + "  ";
   const item = await createItem(request, original, "  Original context  ");
-  const title = "Field guide " + item.id;
+  const title = item.title;
   const context = "  Compare the first pass with the corrected notes.  ";
   const path = "/library/" + item.id;
   await page.goto(path);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByLabel("Note text")).toHaveCount(0);
-  await page.getByLabel("Title", { exact: true }).fill(title);
   await page.getByLabel("Context", { exact: true }).fill(context);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -109,7 +108,9 @@ test("editor keeps a draft through a failed request and a reload", async ({
       });
     });
     await page.goto(path);
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Edit note text", exact: true })
+      .click();
     const text = "  Edited note\nSecond line  ";
     await page.getByRole("button", { name: "Source", exact: true }).click();
     const sourceBody = page.locator("textarea.markdown-note-source");
@@ -119,7 +120,10 @@ test("editor keeps a draft through a failed request and a reload", async ({
     ).toBeVisible();
     await expect(sourceBody).toHaveValue(text);
     await page.reload();
-    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    const edit = page.getByRole("button", {
+      name: "Edit note text",
+      exact: true,
+    });
     if (await edit.isVisible()) await edit.click();
     await page.getByRole("button", { name: "Source", exact: true }).click();
     await expect(sourceBody).toHaveValue(text);
@@ -131,7 +135,6 @@ test("editor keeps a draft through a failed request and a reload", async ({
     const savedBody = await request.get("/api/library/" + item.id);
     expect((await savedBody.json()).item.body).toBe(text);
 
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
     for (const width of [320, 393, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       expect(
@@ -162,7 +165,7 @@ test("lost autosave response resolves as saved without a second edit", async ({
       await route.abort();
     });
     await page.goto("/library/" + item.id);
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("button", { name: "Edit title", exact: true }).click();
     await page.getByLabel("Title", { exact: true }).fill("Autosave delivered");
     const retry = page.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeVisible();
@@ -190,11 +193,16 @@ test("stale autosave preserves a local draft across a second browser edit", asyn
   try {
     const desktop = await other.newPage();
     await page.goto(path);
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("button", { name: "Edit title", exact: true }).click();
     await desktop.goto(path);
-    await desktop.getByRole("button", { name: "Edit", exact: true }).click();
+    await desktop
+      .getByRole("button", { name: "Edit title", exact: true })
+      .click();
     const desktopTitle = desktop.getByLabel("Title", { exact: true });
     await desktopTitle.fill("Current desktop title");
+    await desktop
+      .getByRole("button", { name: "Edit details", exact: true })
+      .click();
     await desktop
       .getByLabel("Context", { exact: true })
       .fill("Independent desktop context");
