@@ -86,6 +86,14 @@
   border-radius: 1rem;
   background: rgba(23, 26, 49, 0.9);
 }
+
+.embeddedPanel {
+  border: 0;
+  border-radius: 0;
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+}
 .sidebar {
   padding: 0.75rem;
   align-self: start;

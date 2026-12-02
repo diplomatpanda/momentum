@@ -184,7 +184,7 @@ function readLibraryReturn(fallback: string) {
     const value = window.sessionStorage.getItem("momentum:library-return");
     if (!value) return fallback;
     const url = new URL(value, window.location.origin);
-    if (url.origin !== window.location.origin || url.pathname !== "/library")
+    if (url.origin !== window.location.origin || url.pathname !== fallback)
       return fallback;
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
@@ -256,10 +256,12 @@ export default function LibraryItemEditor({
   const [tagMessage, setTagMessage] = useState<string | null>(null);
   const [readingMode, setReadingMode] = useState(false);
   const [copyAnchorStatus, setCopyAnchorStatus] = useState("");
-  const savedLibraryReturn = useSyncExternalStore(
+  const archived = item.status === "archived";
+  const defaultBackHref = archived ? "/settings/archive" : "/library";
+  const backHref = useSyncExternalStore(
     libraryReturnSubscribe,
-    () => readLibraryReturn("/library"),
-    () => "/library",
+    () => readLibraryReturn(defaultBackHref),
+    () => defaultBackHref,
   );
   const draftRef = useRef<Draft | null>(null);
   const writing = useRef(false);
@@ -271,8 +273,6 @@ export default function LibraryItemEditor({
   const note = !(
     item.noteSubtypes ?? (item.kind === "Link" ? ["link"] : [])
   ).includes("link");
-  const archived = item.status === "archived";
-  const backHref = archived ? "/library?status=archived" : savedLibraryReturn;
   const editing = draft !== null && !archived;
   const dirty = draft !== null && !sameFields(draft.fields, draft.base);
   const invalidTitle = editing && !draft.fields.title.trim();
@@ -628,7 +628,8 @@ export default function LibraryItemEditor({
   return (
     <article id="source-note" className="library-detail library-editor">
       <Link className="detail-link" href={backHref}>
-        <ArrowLeft size={16} aria-hidden="true" /> Back to Library
+        <ArrowLeft size={16} aria-hidden="true" />
+        {archived ? "Back to Archive" : "Back to Library"}
       </Link>
       <div className="library-editor-heading">
         <div>

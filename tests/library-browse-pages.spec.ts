@@ -136,28 +136,9 @@ test.describe("bounded saved Library browse", () => {
       )
       .toBe(true);
     await page.goto("/library?view=review");
-    await expect(page.getByRole("tab", { name: "Review items" })).toBeVisible();
-    await expect(page).toHaveURL(/view=review/);
-    await expect
-      .poll(() =>
-        requests.some(
-          (url) =>
-            url.searchParams.get("kind") === "review" &&
-            url.searchParams.get("status") === "active",
-        ),
-      )
-      .toBe(true);
-    await page.getByRole("tab", { name: "Archived" }).click();
-    await expect(page).toHaveURL(/status=archived/);
-    await expect
-      .poll(() =>
-        requests.some(
-          (url) =>
-            url.searchParams.get("kind") === null &&
-            url.searchParams.get("status") === "archived",
-        ),
-      )
-      .toBe(true);
+    await expect(page).toHaveURL(/\/movement\/review\?from=library$/);
+    await page.goto("/library?status=archived");
+    await expect(page).toHaveURL(/\/settings\/archive$/);
   });
 
   test("keeps preview cards compact with the reduced grid gap", async ({

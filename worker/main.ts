@@ -1,5 +1,6 @@
 import { createWorker } from "./engine";
 import { purgeMovementReviewInTransaction } from "../lib/movement-review-purge";
+import { purgeArchivedLibraryInTransaction } from "../lib/archive-retention-purge";
 import { rolloverInTransaction } from "../lib/db/weekly-rollover";
 import { currentWorkspaceWeek } from "../lib/weekly-shortlist";
 import {
@@ -11,6 +12,9 @@ import {
 const databaseUrl = process.env.DATABASE_URL?.trim() || "";
 const healthOnly = process.argv.includes("--health");
 const requireOpenCode = process.argv.includes("--require-opencode");
+const archiveRetentionDryRun = process.argv.includes(
+  "--archive-retention-dry-run",
+);
 const requiredRunner =
   process.env.MOMENTUM_OPENCODE_MODEL?.trim() === OPENCODE_GO_MODEL
     ? OPENCODE_GO_HARNESS.id
@@ -38,11 +42,28 @@ async function run() {
   if (healthOnly) return health();
   if (!databaseUrl) throw new Error("DATABASE_URL is required for the worker");
   const worker = createWorker(databaseUrl);
+  if (archiveRetentionDryRun) {
+    try {
+      const result = await worker.sql.begin((tx) =>
+        purgeArchivedLibraryInTransaction(tx, {
+          dryRun: archiveRetentionDryRun,
+        }),
+      );
+      console.log(
+        JSON.stringify({ job: "library-archive-retention", ...result }),
+      );
+    } finally {
+      await worker.sql.end({ timeout: 5 }).catch(() => undefined);
+    }
+    return;
+  }
   const stopping = new AbortController();
   const stop = () => {
     stopping.abort();
   };
   const purgeEnabled = process.env.MOMENTUM_ENABLE_REVIEW_PURGE === "1";
+  const archiveRetentionEnabled =
+    process.env.MOMENTUM_ENABLE_LIBRARY_ARCHIVE_PURGE === "1";
   function maintenanceFailure(
     job: string,
     operationId: string,
@@ -89,6 +110,7 @@ async function run() {
   const rolloverTimer = setInterval(rollover, 60_000);
   rollover();
   let nextReviewSweep = 0;
+  let nextArchiveRetentionSweep = 0;
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   try {
@@ -108,6 +130,33 @@ async function run() {
             crypto.randomUUID(),
             cause,
             nextReviewSweep,
+          );
+        }
+      }
+      if (
+        archiveRetentionEnabled &&
+        !stopping.signal.aborted &&
+        Date.now() >= nextArchiveRetentionSweep
+      ) {
+        nextArchiveRetentionSweep = Date.now() + 24 * 60 * 60 * 1000;
+        const operationId = crypto.randomUUID();
+        try {
+          const result = await worker.sql.begin((tx) =>
+            purgeArchivedLibraryInTransaction(tx),
+          );
+          console.log(
+            JSON.stringify({
+              job: "library-archive-retention",
+              operationId,
+              ...result,
+            }),
+          );
+        } catch (cause) {
+          maintenanceFailure(
+            "library-archive-retention",
+            operationId,
+            cause,
+            nextArchiveRetentionSweep,
           );
         }
       }

@@ -69,12 +69,25 @@
   border-top: 1px solid var(--line);
 }
 
+.archiveCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.15rem;
+}
+
 @media (max-width: 560px) {
   .page {
     padding: 1rem 0;
   }
 
   .header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .archiveCard {
     align-items: flex-start;
     flex-direction: column;
   }

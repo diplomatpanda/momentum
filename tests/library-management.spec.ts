@@ -66,17 +66,16 @@ test("autosaved title and context survive archive and restore on the original UR
     await expect(
       page.getByRole("button", { name: "Edit", exact: true }),
     ).toHaveCount(0);
-    await page.getByRole("link", { name: /back to library/i }).click();
-    await expect(page.getByRole("tab", { name: "Archived" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await page
+      .getByRole("link", { name: /back to (library|archive)/i })
+      .click();
+    await expect(page).toHaveURL(/\/settings\/archive$/);
+    await expect(
+      page.getByRole("heading", { name: "Archive", exact: true }),
+    ).toBeVisible();
     await expect(page.locator('main a[href="' + path + '"]')).toContainText(
       title,
     );
-    await page.getByRole("tab", { name: "Browse" }).click();
-    await expect(page.locator('main a[href="' + path + '"]')).toHaveCount(0);
-    await page.getByRole("tab", { name: "Archived" }).click();
     await page.locator('main a[href="' + path + '"]').click();
     await page.getByRole("button", { name: "Restore", exact: true }).click();
     await expect(

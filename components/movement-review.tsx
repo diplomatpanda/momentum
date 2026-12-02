@@ -89,10 +89,12 @@ export function MovementReviewWorkspace({
   initialItemId,
   initialLane = "pending",
   initialPosition,
+  pendingOnly = false,
 }: {
   initialItemId?: string;
   initialLane?: ReviewLane;
   initialPosition?: number;
+  pendingOnly?: boolean;
 }) {
   const [items, setItems] = useState<MovementReviewItem[]>([]);
   const [index, setIndex] = useState(0);
@@ -133,13 +135,7 @@ export function MovementReviewWorkspace({
   const [applying, setApplying] = useState(false);
   const actionInFlight = useRef(false);
   const reviewItemHeadingRef = useRef<HTMLHeadingElement>(null);
-  const initialSelectionRef = useRef(
-    initialItemId ??
-      (typeof window !== "undefined"
-        ? (window.sessionStorage.getItem("momentum:movement-review-current") ??
-          undefined)
-        : undefined),
-  );
+  const initialSelectionRef = useRef(initialItemId);
   const listRequestRef = useRef(0);
   const currentItemRef = useRef<string | undefined>(undefined);
   const headingFocusId = useRef<string | null>(null);
@@ -151,7 +147,10 @@ export function MovementReviewWorkspace({
     setError(null);
     setUnavailable(false);
     try {
-      const query = new URLSearchParams(requestedId ? {} : { state: lane });
+      const query = new URLSearchParams({
+        state: pendingOnly ? "pending" : requestedId ? "" : lane,
+      });
+      if (!query.get("state")) query.delete("state");
       if (requestedId) query.set("item", requestedId);
       const body = await api<
         | {
@@ -162,13 +161,19 @@ export function MovementReviewWorkspace({
         | MovementReviewItem[]
       >(`/api/movement/review?${query.toString()}`);
       if (requestNumber !== listRequestRef.current) return;
-      const loaded = Array.isArray(body)
+      const loadedFromServer = Array.isArray(body)
         ? body
         : [...(body.items ?? []), ...(body.item ? [body.item] : [])].filter(
             (entry, entryIndex, all) =>
               all.findIndex((candidate) => candidate.id === entry.id) ===
               entryIndex,
           );
+      // Library Review is a pending-only entry point. The API preserves a
+      // selected item for historical deep links, so scope the result here as
+      // well to prevent a stale session selection from bypassing the queue.
+      const loaded = pendingOnly
+        ? loadedFromServer.filter((entry) => entry.state === "pending")
+        : loadedFromServer;
       if (!Array.isArray(body) && body.counts) {
         setLaneCounts((current) => ({ ...current, ...body.counts }));
       }
@@ -204,7 +209,11 @@ export function MovementReviewWorkspace({
       if (requestNumber !== listRequestRef.current) return;
       if (requestedId) {
         initialSelectionRef.current = undefined;
-        setLane("pending");
+        if (pendingOnly || lane === "pending") {
+          window.setTimeout(() => void loadItems(), 0);
+        } else {
+          setLane("pending");
+        }
         return;
       }
       setItems([]);
@@ -216,9 +225,18 @@ export function MovementReviewWorkspace({
     } finally {
       if (requestNumber === listRequestRef.current) setLoading(false);
     }
-  }, [initialPosition, lane]);
+  }, [initialPosition, lane, pendingOnly]);
 
   useEffect(() => {
+    if (!listRequestRef.current && !initialSelectionRef.current) {
+      try {
+        initialSelectionRef.current =
+          sessionStorage.getItem("momentum:movement-review-current") ??
+          undefined;
+      } catch {
+        // The queue is usable when browser storage is disabled.
+      }
+    }
     const timer = window.setTimeout(() => void loadItems(), 0);
     return () => window.clearTimeout(timer);
   }, [loadItems]);
@@ -504,9 +522,10 @@ export function MovementReviewWorkspace({
         const position =
           items.findIndex((entry) => entry.id === activeItem.id) + 1;
         const returnQuery = new URLSearchParams({
-          lane,
+          lane: pendingOnly ? "pending" : lane,
           item: activeItem.id,
           position: String(Math.max(1, position)),
+          ...(pendingOnly ? { from: "library" } : {}),
         });
         const base =
           kind === "note"
@@ -568,36 +587,38 @@ export function MovementReviewWorkspace({
 
   return (
     <div className="movement-review" data-testid="movement-review">
-      <nav className="movement-review-lanes" aria-label="Review list status">
-        {(Object.keys(laneLabels) as ReviewLane[]).map((value) => (
-          <button
-            key={value}
-            type="button"
-            className={value === lane ? "is-active" : undefined}
-            aria-current={value === lane ? "page" : undefined}
-            aria-describedby={
-              laneCounts[value] === undefined
-                ? undefined
-                : `review-lane-count-${value}`
-            }
-            disabled={applying}
-            onClick={() => {
-              setLane(value);
-              setIndex(0);
-              setNotice(null);
-              setPreview(null);
-            }}
-          >
-            {laneLabels[value]}
-            {laneCounts[value] !== undefined && (
-              <span id={`review-lane-count-${value}`} aria-hidden="true">
-                {" "}
-                ({laneCounts[value]})
-              </span>
-            )}
-          </button>
-        ))}
-      </nav>
+      {!pendingOnly && (
+        <nav className="movement-review-lanes" aria-label="Review list status">
+          {(Object.keys(laneLabels) as ReviewLane[]).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={value === lane ? "is-active" : undefined}
+              aria-current={value === lane ? "page" : undefined}
+              aria-describedby={
+                laneCounts[value] === undefined
+                  ? undefined
+                  : `review-lane-count-${value}`
+              }
+              disabled={applying}
+              onClick={() => {
+                setLane(value);
+                setIndex(0);
+                setNotice(null);
+                setPreview(null);
+              }}
+            >
+              {laneLabels[value]}
+              {laneCounts[value] !== undefined && (
+                <span id={`review-lane-count-${value}`} aria-hidden="true">
+                  {" "}
+                  ({laneCounts[value]})
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+      )}
       <p className="movement-review-guide-link">
         <Link href="/movement">Review guide</Link>
       </p>
@@ -633,7 +654,11 @@ export function MovementReviewWorkspace({
           aria-labelledby="review-empty-title"
         >
           <h2 id="review-empty-title">{laneLabels[lane]} is clear</h2>
-          <p>No records are in this lane.</p>
+          <p>
+            {pendingOnly
+              ? "No decisions are waiting."
+              : "No records are in this lane."}
+          </p>
           <button
             type="button"
             className="secondary-button"

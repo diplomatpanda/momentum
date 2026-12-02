@@ -75,10 +75,11 @@ test("Library normal entry point exposes Notes and Archived controls", async ({
   await expect(page.getByRole("searchbox", { name: "Tags" })).toBeVisible();
   await expect(page.getByLabel("Match tags")).toBeVisible();
   await page.goto("/library?status=archived");
+  await expect(page).toHaveURL(/\/settings\/archive$/);
   await expect(page.getByLabel("Archive month")).toBeVisible();
   await expect(page.getByLabel("Original type")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Multi-select", exact: true }),
+    page.getByRole("heading", { name: "Archive", exact: true }),
   ).toBeVisible();
 });
 

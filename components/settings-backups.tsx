@@ -158,91 +158,89 @@ export function SettingsBackups() {
     snapshot?.progress.state === "queued" ||
     snapshot?.progress.state === "running";
   return (
-    <div className={styles.section}>
-      <div className={styles.body}>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={openCreate}
-            disabled={
-              busy ||
-              loading ||
-              !snapshot ||
-              jobActive ||
-              snapshot.capabilities.canCreate === false
-            }
-          >
-            Create backup
-          </button>
-          <button
-            type="button"
-            className="button button-ghost"
-            onClick={openRestoreSelected}
-            disabled={
-              busy ||
-              loading ||
-              !snapshot ||
-              jobActive ||
-              !selectedBackupId ||
-              snapshot.capabilities.canRestore === false
-            }
-          >
-            Load backup
-          </button>
-          <span className={styles.retention}>
-            Daily at 03:30 · 14 verified copies retained
-          </span>
-        </div>
-        {loading && <p role="status">Loading backup status…</p>}
-        {error && (
-          <p className="workspace-notice" role="alert">
-            {error}
-          </p>
-        )}
-        {message && (
-          <p className="form-note" role="status">
-            {message}
-          </p>
-        )}
-        {snapshot && (
-          <>
-            <p className={styles.progress} role="status">
-              {snapshot.progress.state === "idle"
-                ? "No backup job is running."
-                : snapshot.progress.message}
-            </p>
-            {snapshot.backups.length ? (
-              <div className={styles.list} aria-label="Verified backups">
-                {snapshot.backups.map((backup) => (
-                  <label className={styles.card} key={backup.id}>
-                    <input
-                      type="radio"
-                      name="settings-backup"
-                      value={backup.id}
-                      checked={selectedBackupId === backup.id}
-                      onChange={() => setSelectedBackupId(backup.id)}
-                      disabled={busy || jobActive}
-                    />
-                    <div>
-                      <h3>{backup.name}</h3>
-                      <p className={styles.meta}>
-                        {formatDate(backup.createdAt)} ·{" "}
-                        {formatBytes(backup.sizeBytes)}
-                      </p>
-                      <p>{backup.contentSummary}</p>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            ) : (
-              <p className={styles.empty}>
-                No verified backups are available yet.
-              </p>
-            )}
-          </>
-        )}
+    <div className={styles.body}>
+      <div className={styles.actions}>
+        <button
+          type="button"
+          className="button button-primary"
+          onClick={openCreate}
+          disabled={
+            busy ||
+            loading ||
+            !snapshot ||
+            jobActive ||
+            snapshot.capabilities.canCreate === false
+          }
+        >
+          Create backup
+        </button>
+        <button
+          type="button"
+          className="button button-ghost"
+          onClick={openRestoreSelected}
+          disabled={
+            busy ||
+            loading ||
+            !snapshot ||
+            jobActive ||
+            !selectedBackupId ||
+            snapshot.capabilities.canRestore === false
+          }
+        >
+          Load backup
+        </button>
+        <span className={styles.retention}>
+          Daily at 03:30 · 14 verified copies retained
+        </span>
       </div>
+      {loading && <p role="status">Loading backup status…</p>}
+      {error && (
+        <p className="workspace-notice" role="alert">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p className="form-note" role="status">
+          {message}
+        </p>
+      )}
+      {snapshot && (
+        <>
+          <p className={styles.progress} role="status">
+            {snapshot.progress.state === "idle"
+              ? "No backup job is running."
+              : snapshot.progress.message}
+          </p>
+          {snapshot.backups.length ? (
+            <div className={styles.list} aria-label="Verified backups">
+              {snapshot.backups.map((backup) => (
+                <label className={styles.card} key={backup.id}>
+                  <input
+                    type="radio"
+                    name="settings-backup"
+                    value={backup.id}
+                    checked={selectedBackupId === backup.id}
+                    onChange={() => setSelectedBackupId(backup.id)}
+                    disabled={busy || jobActive}
+                  />
+                  <div>
+                    <h3>{backup.name}</h3>
+                    <p className={styles.meta}>
+                      {formatDate(backup.createdAt)} ·{" "}
+                      {formatBytes(backup.sizeBytes)}
+                    </p>
+                    <p>{backup.contentSummary}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <p className={styles.empty}>
+              No verified backups are available yet.
+            </p>
+          )}
+        </>
+      )}
       {dialogOpen && (
         <Dialog
           title={selectedBackup ? "Load backup" : "Create backup"}

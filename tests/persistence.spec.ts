@@ -93,7 +93,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
           ).items.length,
       )
       .toBe(0);
-    await desktop.goto("/library?status=archived");
+    await desktop.goto("/settings/archive");
     await expect(
       desktop.locator('main a[href="' + detailPath + '"]'),
     ).toBeVisible();

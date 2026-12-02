@@ -14,7 +14,7 @@ for (const width of [393, 1920]) {
       const mainStyle = getComputedStyle(main);
       const pageRect = page.getBoundingClientRect();
       const mainRect = main.getBoundingClientRect();
-      const sectionRects = ["Backups", "Sync"].map((label) => {
+      const sectionRects = ["Backups", "Sync", "Archive"].map((label) => {
         const section = document.querySelector<HTMLElement>(
           `section[aria-label="${label}"]`,
         )!;
@@ -37,6 +37,9 @@ for (const width of [393, 1920]) {
       expect(section.width).toBeCloseTo(layout.pageWidth, 0);
       expect(section.x).toBeCloseTo(layout.pageX, 0);
     }
+    await expect(
+      page.getByRole("link", { name: "Open archive" }),
+    ).toHaveAttribute("href", "/settings/archive");
     if (width > 1100)
       expect(layout.sectionRects[0].width).toBeGreaterThan(1120);
     expect(

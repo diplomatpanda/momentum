@@ -10,7 +10,6 @@ import {
 } from "react";
 import Link from "next/link";
 import { createBrowserRequestId } from "../lib/browser-request-id";
-import { PeopleFollowUpPanel as FollowUpPanel } from "./people-follow-up-panel";
 import { PeopleRelationshipTargetPicker } from "./people-relationship-target-picker";
 import { projectHref, taskHref } from "../lib/workspace-destinations";
 
@@ -21,7 +20,6 @@ type Person = {
   displayName: string;
   organization: string | null;
   notes: string;
-  nextFollowUpOn?: string | null;
   version: number;
   contactChannels: ContactChannel[];
   aliases: Array<{ alias: string }>;
@@ -31,10 +29,6 @@ type Interaction = {
   occurredAt: string;
   summary: string;
   channel: string;
-  followUpOn: string | null;
-  followUpStatus: "none" | "pending" | "snoozed" | "completed";
-  followUpSnoozedUntil: string | null;
-  followUpCompletedAt: string | null;
   sourceItemId: string | null;
   sourceItemVersion: number | null;
   version: number;
@@ -76,7 +70,6 @@ type InteractionDraft = {
   occurredAt: string;
   channel: string;
   summary: string;
-  followUpOn: string;
   sourceItemId: string;
   sourceItemVersion: number | null;
 };
@@ -89,12 +82,6 @@ type InteractionForm = {
   error: string | null;
   conflict: Interaction | null;
   saving: boolean;
-};
-type PersonFollowUpAction = "complete" | "snooze" | "reschedule";
-type ResultingInteractionInput = {
-  occurredAt: string;
-  summary: string;
-  channel: string;
 };
 type PersonDetail = {
   interactions: Interaction[];
@@ -111,7 +98,6 @@ type PersonDetail = {
   linking: boolean;
   removingId: string | null;
   removingBusy: boolean;
-  followUpPendingId: string | null;
 };
 type Candidate = {
   id: string;
@@ -217,19 +203,11 @@ function formatDateTime(value: string) {
       });
 }
 
-function followUpStatusLabel(status: Interaction["followUpStatus"]) {
-  if (status === "pending") return "Pending";
-  if (status === "snoozed") return "Snoozed";
-  if (status === "completed") return "Completed";
-  return "No follow-up";
-}
-
 function blankInteractionDraft(): InteractionDraft {
   return {
     occurredAt: localDateTime(new Date()),
     channel: "",
     summary: "",
-    followUpOn: "",
     sourceItemId: "",
     sourceItemVersion: null,
   };
@@ -240,7 +218,6 @@ function interactionDraftFor(item: Interaction): InteractionDraft {
     occurredAt: localDateTime(item.occurredAt),
     channel: item.channel,
     summary: item.summary,
-    followUpOn: item.followUpOn ?? "",
     sourceItemId: item.sourceItemId ?? "",
     sourceItemVersion: item.sourceItemVersion,
   };
@@ -266,7 +243,6 @@ function emptyPersonDetail(): PersonDetail {
     linking: false,
     removingId: null,
     removingBusy: false,
-    followUpPendingId: null,
   };
 }
 
@@ -500,7 +476,6 @@ function PersonDetailPanel({
   onStartEdit,
   onDraftChange,
   onSave,
-  onFollowUpAction,
   onLoadLatest,
   onRetryDraft,
   onLink,
@@ -519,12 +494,6 @@ function PersonDetailPanel({
     value: InteractionDraft[K],
   ) => void;
   onSave: () => void;
-  onFollowUpAction: (
-    interaction: Interaction,
-    action: PersonFollowUpAction,
-    date?: string,
-    resultingInteraction?: ResultingInteractionInput,
-  ) => void;
   onLoadLatest: () => void;
   onRetryDraft: () => void;
   onLink: (kind: PersonDetail["linkKind"], targetId: string) => void;
@@ -533,29 +502,6 @@ function PersonDetailPanel({
   onRemoveConfirm: (relationship: RelatedWork) => void;
 }) {
   const form = detail.form;
-  const [followUpDates, setFollowUpDates] = useState<Record<string, string>>(
-    {},
-  );
-  const [resultInteractionId, setResultInteractionId] = useState<string | null>(
-    null,
-  );
-  const [resultInteraction, setResultInteraction] =
-    useState<ResultingInteractionInput | null>(null);
-  const [allowDuplicateFollowUp, setAllowDuplicateFollowUp] = useState(false);
-  const editingInteraction =
-    form?.mode === "edit"
-      ? detail.interactions.find((item) => item.id === form.interactionId)
-      : null;
-  const duplicateFollowUp =
-    form?.mode === "create" &&
-    Boolean(form.draft.followUpOn) &&
-    detail.interactions.some(
-      (item) =>
-        item.followUpStatus !== "none" &&
-        item.followUpStatus !== "completed" &&
-        item.summary.trim().toLocaleLowerCase() ===
-          form.draft.summary.trim().toLocaleLowerCase(),
-    );
   const removeConfirmRef = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -619,7 +565,6 @@ function PersonDetailPanel({
                   type="button"
                   className="secondary-button"
                   onClick={(event) => {
-                    setAllowDuplicateFollowUp(false);
                     onStartCreate(event.currentTarget);
                   }}
                 >
@@ -641,227 +586,6 @@ function PersonDetailPanel({
                       <span className="item-kind">{interaction.channel}</span>
                     </div>
                     <p>{interaction.summary}</p>
-                    {interaction.followUpStatus !== "none" && (
-                      <div className="interaction-follow-up-state">
-                        <span className="form-note">
-                          Follow-up:{" "}
-                          {followUpStatusLabel(interaction.followUpStatus)}
-                          {interaction.followUpOn
-                            ? ` · ${interaction.followUpOn}`
-                            : ""}
-                        </span>
-                        {interaction.followUpStatus === "snoozed" &&
-                          interaction.followUpSnoozedUntil && (
-                            <span className="form-note">
-                              Snoozed until{" "}
-                              <time dateTime={interaction.followUpSnoozedUntil}>
-                                {interaction.followUpSnoozedUntil}
-                              </time>
-                            </span>
-                          )}
-                        {interaction.followUpStatus === "completed" &&
-                          interaction.followUpCompletedAt && (
-                            <span className="form-note">
-                              Completed{" "}
-                              {formatDateTime(interaction.followUpCompletedAt)}
-                            </span>
-                          )}
-                        {interaction.followUpStatus !== "completed" && (
-                          <>
-                            <label
-                              className="form-note"
-                              htmlFor={`person-follow-up-date-${interaction.id}`}
-                            >
-                              New action date
-                            </label>
-                            <input
-                              id={`person-follow-up-date-${interaction.id}`}
-                              type="date"
-                              value={
-                                followUpDates[interaction.id] ??
-                                interaction.followUpSnoozedUntil ??
-                                ""
-                              }
-                              disabled={
-                                detail.followUpPendingId === interaction.id
-                              }
-                              onChange={(event) =>
-                                setFollowUpDates((current) => ({
-                                  ...current,
-                                  [interaction.id]: event.target.value,
-                                }))
-                              }
-                            />
-                            <div className="people-actions">
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={detail.followUpPendingId !== null}
-                                onClick={() =>
-                                  onFollowUpAction(interaction, "complete")
-                                }
-                              >
-                                Complete
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={detail.followUpPendingId !== null}
-                                onClick={() => {
-                                  setResultInteractionId(interaction.id);
-                                  setResultInteraction({
-                                    occurredAt: localDateTime(new Date()),
-                                    channel: interaction.channel,
-                                    summary: "",
-                                  });
-                                }}
-                              >
-                                Complete with note
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={
-                                  detail.followUpPendingId !== null ||
-                                  !followUpDates[interaction.id]
-                                }
-                                onClick={() =>
-                                  onFollowUpAction(
-                                    interaction,
-                                    "snooze",
-                                    followUpDates[interaction.id],
-                                  )
-                                }
-                              >
-                                Snooze
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={
-                                  detail.followUpPendingId !== null ||
-                                  !followUpDates[interaction.id]
-                                }
-                                onClick={() =>
-                                  onFollowUpAction(
-                                    interaction,
-                                    "reschedule",
-                                    followUpDates[interaction.id],
-                                  )
-                                }
-                              >
-                                Reschedule
-                              </button>
-                            </div>
-                            {resultInteractionId === interaction.id &&
-                              resultInteraction && (
-                                <div className="interaction-follow-up-result">
-                                  <p className="form-note">
-                                    Optionally record what happened. This is
-                                    saved atomically with completion.
-                                  </p>
-                                  <label
-                                    htmlFor={`result-interaction-date-${interaction.id}`}
-                                  >
-                                    Result occurred at
-                                  </label>
-                                  <input
-                                    id={`result-interaction-date-${interaction.id}`}
-                                    type="datetime-local"
-                                    value={resultInteraction.occurredAt}
-                                    onChange={(event) =>
-                                      setResultInteraction((current) =>
-                                        current
-                                          ? {
-                                              ...current,
-                                              occurredAt: event.target.value,
-                                            }
-                                          : current,
-                                      )
-                                    }
-                                  />
-                                  <label
-                                    htmlFor={`result-interaction-channel-${interaction.id}`}
-                                  >
-                                    Result channel
-                                  </label>
-                                  <input
-                                    id={`result-interaction-channel-${interaction.id}`}
-                                    value={resultInteraction.channel}
-                                    maxLength={80}
-                                    onChange={(event) =>
-                                      setResultInteraction((current) =>
-                                        current
-                                          ? {
-                                              ...current,
-                                              channel: event.target.value,
-                                            }
-                                          : current,
-                                      )
-                                    }
-                                  />
-                                  <label
-                                    htmlFor={`result-interaction-summary-${interaction.id}`}
-                                  >
-                                    Result summary
-                                  </label>
-                                  <textarea
-                                    id={`result-interaction-summary-${interaction.id}`}
-                                    value={resultInteraction.summary}
-                                    rows={2}
-                                    maxLength={10000}
-                                    required
-                                    onChange={(event) =>
-                                      setResultInteraction((current) =>
-                                        current
-                                          ? {
-                                              ...current,
-                                              summary: event.target.value,
-                                            }
-                                          : current,
-                                      )
-                                    }
-                                  />
-                                  <div className="people-actions">
-                                    <button
-                                      type="button"
-                                      className="primary-button"
-                                      disabled={
-                                        detail.followUpPendingId !== null ||
-                                        !resultInteraction.summary.trim() ||
-                                        !resultInteraction.channel.trim() ||
-                                        !resultInteraction.occurredAt
-                                      }
-                                      onClick={() => {
-                                        onFollowUpAction(
-                                          interaction,
-                                          "complete",
-                                          undefined,
-                                          resultInteraction,
-                                        );
-                                        setResultInteractionId(null);
-                                        setResultInteraction(null);
-                                      }}
-                                    >
-                                      Complete and save note
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="secondary-button"
-                                      onClick={() => {
-                                        setResultInteractionId(null);
-                                        setResultInteraction(null);
-                                      }}
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                          </>
-                        )}
-                      </div>
-                    )}
                     {interaction.sourceItemId && (
                       <Link
                         className="people-source-link"
@@ -880,7 +604,6 @@ function PersonDetailPanel({
                       type="button"
                       className="secondary-button"
                       onClick={(event) => {
-                        setAllowDuplicateFollowUp(false);
                         onStartEdit(interaction, event.currentTarget);
                       }}
                     >
@@ -894,7 +617,6 @@ function PersonDetailPanel({
                   className="interaction-form"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (duplicateFollowUp && !allowDuplicateFollowUp) return;
                     onSave();
                   }}
                   onKeyDown={(event) => {
@@ -942,24 +664,6 @@ function PersonDetailPanel({
                       </div>
                     </div>
                   )}
-                  {duplicateFollowUp && !allowDuplicateFollowUp && (
-                    <div
-                      className="editor-callout editor-conflict"
-                      role="alert"
-                    >
-                      <p>
-                        This person already has an open follow-up with the same
-                        topic. Review it before creating another.
-                      </p>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        onClick={() => setAllowDuplicateFollowUp(true)}
-                      >
-                        Create another follow-up anyway
-                      </button>
-                    </div>
-                  )}
                   <label htmlFor={`interaction-date-${person.id}`}>
                     Occurred at
                   </label>
@@ -998,38 +702,6 @@ function PersonDetailPanel({
                     maxLength={10000}
                     required
                   />
-                  {form.mode === "create" ? (
-                    <>
-                      <label htmlFor={`interaction-follow-up-${person.id}`}>
-                        Follow-up date (optional)
-                      </label>
-                      <input
-                        id={`interaction-follow-up-${person.id}`}
-                        type="date"
-                        value={form.draft.followUpOn}
-                        onChange={(event) =>
-                          onDraftChange("followUpOn", event.target.value)
-                        }
-                      />
-                    </>
-                  ) : (
-                    <div className="interaction-follow-up-state">
-                      <span className="form-note">
-                        Follow-up:{" "}
-                        {editingInteraction
-                          ? followUpStatusLabel(
-                              editingInteraction.followUpStatus,
-                            )
-                          : "Current state unavailable"}
-                        {editingInteraction?.followUpOn
-                          ? ` · ${editingInteraction.followUpOn}`
-                          : ""}
-                      </span>
-                      <span className="form-note">
-                        Use the follow-up controls on this interaction card.
-                      </span>
-                    </div>
-                  )}
                   <label htmlFor={`interaction-source-${person.id}`}>
                     Source note (optional)
                   </label>
@@ -1518,7 +1190,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     };
     if (form.mode === "create") {
       payload.requestId = form.requestId ?? createBrowserRequestId();
-      payload.followUpOn = form.draft.followUpOn || null;
     } else payload.version = form.version;
     let response: Response;
     let body: { error?: string; interaction?: Interaction } = {};
@@ -1605,79 +1276,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     }
     updateDetail(personId, (current) => ({ ...current, form: null }));
     await loadPersonDetails(personId);
-  };
-
-  const applyFollowUpAction = async (
-    personId: string,
-    interaction: Interaction,
-    action: PersonFollowUpAction,
-    date?: string,
-    resultingInteraction?: ResultingInteractionInput,
-  ) => {
-    if (action !== "complete" && !date) {
-      updateDetail(personId, (current) => ({
-        ...current,
-        status: "Choose a date before changing this follow-up.",
-      }));
-      return;
-    }
-    updateDetail(personId, (current) => ({
-      ...current,
-      followUpPendingId: interaction.id,
-      status: null,
-    }));
-    try {
-      const response = await fetch(
-        `/api/people/${personId}/interactions/${interaction.id}/follow-up`,
-        {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            requestId: createBrowserRequestId(),
-            action,
-            version: interaction.version,
-            expectedFollowUpOn: interaction.followUpOn,
-            expectedSnoozedUntil: interaction.followUpSnoozedUntil,
-            ...(action === "snooze" ? { until: date } : {}),
-            ...(action === "reschedule" ? { followUpOn: date } : {}),
-            ...(resultingInteraction ? { resultingInteraction } : {}),
-          }),
-        },
-      );
-      const body = (await response.json().catch(() => ({}))) as {
-        error?: string;
-      };
-      if (!response.ok) {
-        updateDetail(personId, (current) => ({
-          ...current,
-          followUpPendingId: null,
-          status:
-            response.status === 409
-              ? "This follow-up changed elsewhere. Reloaded the latest state."
-              : (body.error ?? "The follow-up could not be updated."),
-        }));
-        await loadPersonDetails(personId);
-        return;
-      }
-      const label =
-        action === "complete"
-          ? "Follow-up completed."
-          : action === "snooze"
-            ? "Follow-up snoozed."
-            : "Follow-up rescheduled.";
-      updateDetail(personId, (current) => ({
-        ...current,
-        followUpPendingId: null,
-        status: label,
-      }));
-      await loadPersonDetails(personId);
-    } catch {
-      updateDetail(personId, (current) => ({
-        ...current,
-        followUpPendingId: null,
-        status: "The follow-up could not be confirmed. Try again.",
-      }));
-    }
   };
 
   const loadLatestInteraction = (personId: string) =>
@@ -1981,9 +1579,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
           </p>
         </div>
         <div className="people-intro-actions">
-          <Link className="secondary-button" href="#next-action-title">
-            Follow-ups
-          </Link>
           <button
             className="primary-button"
             type="button"
@@ -1993,7 +1588,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
           </button>
         </div>
       </div>
-      <FollowUpPanel />
       {editor && (
         <PersonEditor
           editor={editor}
@@ -2134,14 +1728,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
                     <span>Not shared unless selected for an agent.</span>
                     {person.notes || "None"}
                   </p>
-                  {person.nextFollowUpOn && (
-                    <p className="form-note">
-                      <strong>Next follow-up:</strong>{" "}
-                      <time dateTime={person.nextFollowUpOn}>
-                        {person.nextFollowUpOn}
-                      </time>
-                    </p>
-                  )}
                   {person.contactChannels.length > 0 && (
                     <div>
                       <strong>Contact details</strong>
@@ -2198,20 +1784,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
                         changeInteractionDraft(person.id, field, value)
                       }
                       onSave={() => void saveInteraction(person.id)}
-                      onFollowUpAction={(
-                        interaction,
-                        action,
-                        date,
-                        resultingInteraction,
-                      ) =>
-                        void applyFollowUpAction(
-                          person.id,
-                          interaction,
-                          action,
-                          date,
-                          resultingInteraction,
-                        )
-                      }
                       onLoadLatest={() => loadLatestInteraction(person.id)}
                       onRetryDraft={() => retryInteractionDraft(person.id)}
                       onLink={(kind, targetId) => {

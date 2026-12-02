@@ -9,10 +9,8 @@ import { CampNavigation } from "./camp-navigation";
 import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import {
-  Archive,
   ClipboardCheck,
   Library as LibraryIcon,
-  Users,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -536,13 +534,12 @@ const libraryTabIcons: Partial<Record<LibraryTab, LucideIcon>> = {
   Browse: LibraryIcon,
   Notes: LibraryIcon,
   Review: ClipboardCheck,
-  Archived: Archive,
-  People: Users,
 };
 
 export function libraryTabHref(tab: LibraryTab) {
   if (tab === "Browse") return "/library";
-  if (tab === "Archived") return "/library?status=archived";
+  if (tab === "Archived") return "/settings/archive";
+  if (tab === "Review") return "/movement/review?from=library";
   return `/library?view=${tab.toLowerCase()}`;
 }
 
@@ -573,18 +570,13 @@ export function LibraryScreen({
   onLoadMore,
   archived = [],
   savedTab,
-  onTabChange,
   realOnly = false,
   discoverContent,
   peopleContent,
   libraryFilterControls,
   libraryActions,
-  reviewPendingCount,
-  reviewResumeId,
   onRestoreLibraryCard,
   restoreLibraryCardPending = false,
-  selectedCardIds = [],
-  onToggleCard,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onOpenLibraryCard?: (item: LibraryCard) => void;
@@ -594,17 +586,12 @@ export function LibraryScreen({
   cardsTotal?: number;
   archived?: Capture[];
   savedTab?: LibraryTab;
-  onTabChange?: (value: LibraryTab) => void;
   discoverContent?: ReactNode;
   peopleContent?: ReactNode;
   libraryFilterControls?: ReactNode;
   libraryActions?: ReactNode;
-  reviewPendingCount?: number | null;
-  reviewResumeId?: string | null;
   onRestoreLibraryCard?: (card: LibraryCard) => void;
   restoreLibraryCardPending?: boolean;
-  selectedCardIds?: string[];
-  onToggleCard?: (id: string) => void;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -623,9 +610,9 @@ export function LibraryScreen({
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
   const tabs: LibraryTab[] = realOnly
-    ? ["Browse", "Review", "Archived", "People"]
+    ? ["Browse", "Review"]
     : ["Discover", "Browse", "Notes", "Archived"];
-  const directView = !tabs.includes(tab);
+  const directView = realOnly || !tabs.includes(tab);
   const panelAttributes = directView
     ? { role: "region" as const, "aria-label": tab }
     : { role: "tabpanel" as const, "aria-labelledby": `library-tab-${tab}` };
@@ -644,10 +631,6 @@ export function LibraryScreen({
       </>
     );
   };
-  const selectTab = (value: LibraryTab) => {
-    if (onTabChange) onTabChange(value);
-    else setTab(value);
-  };
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const index = tabs.indexOf(tab);
     const next =
@@ -662,7 +645,7 @@ export function LibraryScreen({
               : -1;
     if (next >= 0) {
       event.preventDefault();
-      selectTab(tabs[next]);
+      setTab(tabs[next]);
       window.requestAnimationFrame(() =>
         document.getElementById(`library-tab-${tabs[next]}`)?.focus(),
       );
@@ -692,49 +675,62 @@ export function LibraryScreen({
             ? archived
             : [];
   const showingCards = realOnly && tab !== "People" && tab !== "Discover";
-  const tabList = directView ? (
-    <nav className="library-tabs" aria-label="Library views">
-      {tabs.map((value) => (
-        <Link
-          key={value}
-          href={libraryTabHref(value)}
-          className={realOnly ? "library-toolbar-control" : undefined}
-          aria-label={realOnly ? tabLabel(value) : undefined}
-        >
-          {tabControlContent(value)}
-        </Link>
-      ))}
-    </nav>
-  ) : (
-    <div className="library-tabs" role="tablist" aria-label="Library views">
-      {tabs.map((value) => (
-        <button
-          key={value}
-          id={`library-tab-${value}`}
-          role="tab"
-          tabIndex={tab === value ? 0 : -1}
-          aria-selected={tab === value}
-          aria-controls="library-panel"
-          aria-label={realOnly ? tabLabel(value) : undefined}
-          className={
-            realOnly
-              ? `library-toolbar-control${tab === value ? " active" : ""}`
-              : tab === value
-                ? "active"
-                : ""
-          }
-          onKeyDown={onTabKeyDown}
-          onClick={() => selectTab(value)}
-        >
-          {tabControlContent(value)}
-        </button>
-      ))}
-    </div>
-  );
+  const tabList =
+    realOnly && tab === "Archived" ? null : directView ? (
+      <nav className="library-tabs" aria-label="Library views">
+        {tabs.map((value) => (
+          <Link
+            key={value}
+            href={libraryTabHref(value)}
+            className={realOnly ? "library-toolbar-control" : undefined}
+            aria-label={realOnly ? tabLabel(value) : undefined}
+            aria-current={tab === value ? "page" : undefined}
+          >
+            {tabControlContent(value)}
+          </Link>
+        ))}
+      </nav>
+    ) : (
+      <div className="library-tabs" role="tablist" aria-label="Library views">
+        {tabs.map((value) => (
+          <button
+            key={value}
+            id={`library-tab-${value}`}
+            role="tab"
+            tabIndex={tab === value ? 0 : -1}
+            aria-selected={tab === value}
+            aria-controls="library-panel"
+            aria-label={realOnly ? tabLabel(value) : undefined}
+            className={
+              realOnly
+                ? `library-toolbar-control${tab === value ? " active" : ""}`
+                : tab === value
+                  ? "active"
+                  : ""
+            }
+            onKeyDown={onTabKeyDown}
+            onClick={() => setTab(value)}
+          >
+            {tabControlContent(value)}
+          </button>
+        ))}
+      </div>
+    );
   return (
     <>
       {realOnly ? (
-        <h1 className="sr-only">Library</h1>
+        tab === "Archived" ? (
+          <>
+            <Link className="link-button" href="/settings">
+              Back to Settings
+            </Link>
+            <h1>Archive</h1>
+          </>
+        ) : (
+          <h1 className="sr-only" data-library-workspace>
+            Library
+          </h1>
+        )
       ) : (
         <ScreenHeading
           eyebrow="Saved material"
@@ -820,43 +816,6 @@ export function LibraryScreen({
           id="library-panel"
           {...panelAttributes}
         >
-          {tab === "Review" && (
-            <div className="library-review-queue">
-              <div>
-                <strong>
-                  Review items
-                  {reviewPendingCount !== null &&
-                    reviewPendingCount !== undefined &&
-                    ` (${reviewPendingCount} pending)`}
-                </strong>
-                <span>Work through one saved item at a time.</span>
-              </div>
-              {reviewPendingCount === 0 ? (
-                <Link className="secondary-button" href="/scratch">
-                  Open Scratch
-                </Link>
-              ) : (
-                <span className="library-review-actions">
-                  <Link
-                    className="secondary-button"
-                    href={
-                      reviewResumeId
-                        ? `/movement/review?item=${encodeURIComponent(reviewResumeId)}`
-                        : "/movement/review"
-                    }
-                  >
-                    {reviewResumeId ? "Resume review" : "Start reviewing"}
-                  </Link>
-                  <Link
-                    className="link-button"
-                    href="/movement/review?state=pending&sort=oldest"
-                  >
-                    Start with oldest
-                  </Link>
-                </span>
-              )}
-            </div>
-          )}
           {fixtureItems.map((item) => (
             <button
               className="library-card"
@@ -954,21 +913,17 @@ export function LibraryScreen({
               const domain = librarySourceDomain(card.source);
               const excerpt =
                 card.searchSnippet ?? readableLibraryExcerpt(card.excerpt, 360);
+              const hasExcerpt =
+                excerpt && excerpt !== card.title && excerpt !== card.source;
+              const titleOnly =
+                card.kind === "Note" &&
+                card.status !== "archived" &&
+                !hasExcerpt &&
+                !card.tags.length;
               return (
                 <article className="library-card-row" key={card.id}>
-                  {onToggleCard && (
-                    <label className="library-card-select">
-                      <input
-                        type="checkbox"
-                        checked={selectedCardIds.includes(card.id)}
-                        onChange={() => onToggleCard(card.id)}
-                        aria-label={`Select ${card.title}`}
-                      />
-                      <span>Select</span>
-                    </label>
-                  )}
                   <Link
-                    className="library-card library-card-compact"
+                    className={`library-card library-card-compact${titleOnly ? " library-card-title-only" : ""}`}
                     href={`/library/${encodeURIComponent(card.id)}`}
                     data-library-card-id={card.id}
                     onClick={() => onOpenLibraryCard?.(card)}
@@ -983,9 +938,7 @@ export function LibraryScreen({
                           : ""}
                       </span>
                       <h2>{card.title}</h2>
-                      {excerpt &&
-                        excerpt !== card.title &&
-                        excerpt !== card.source && <p>{excerpt}</p>}
+                      {hasExcerpt && <p>{excerpt}</p>}
                       {card.status === "archived" && (
                         <time
                           className="item-kind"

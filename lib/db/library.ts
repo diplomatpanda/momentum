@@ -3,6 +3,7 @@ import { getDb, newEntityId } from "./client";
 import { contentItems, type ContentItem } from "./schema";
 import { scratchTag, type LibraryContentKind } from "../library-kinds";
 import {
+  LIBRARY_NOTE_SUBTYPES,
   libraryNoteSubtype,
   libraryNoteSubtypes,
   tagsWithLibraryNoteSubtype,
@@ -135,6 +136,15 @@ type LibraryMatch = {
   subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
 };
 
+function matchesSubtype(subtype: LibraryNoteSubtype) {
+  const tagged = sql`(${contentItems.tags} @> ARRAY[${"subtype:" + subtype}]::text[]
+    OR ${contentItems.tags} @> ARRAY[${"type:" + subtype}]::text[]
+    OR ${contentItems.tags} @> ARRAY[${subtype}]::text[])`;
+  return subtype === "link"
+    ? sql`(${contentItems.kind} = 'Link' OR ${tagged})`
+    : tagged;
+}
+
 function libraryMatch(options: LibraryMatch) {
   const query = options.query?.trim() ?? "";
   const pattern = literalPattern(query);
@@ -198,11 +208,7 @@ function libraryMatch(options: LibraryMatch) {
         ? (Array.isArray(options.subtype)
             ? options.subtype
             : [options.subtype]
-          ).map((subtype) =>
-            subtype === "link"
-              ? sql`(${contentItems.kind} = 'Link' OR ${contentItems.tags} @> ARRAY['subtype:link']::text[] OR ${contentItems.tags} @> ARRAY['type:link']::text[] OR ${contentItems.tags} @> ARRAY['link']::text[])`
-              : sql`(${contentItems.tags} @> ARRAY[${"subtype:" + subtype}]::text[] OR ${contentItems.tags} @> ARRAY[${"type:" + subtype}]::text[] OR ${contentItems.tags} @> ARRAY[${subtype}]::text[])`,
-          )
+          ).map(matchesSubtype)
         : []),
     ],
     rank: query
@@ -223,26 +229,21 @@ export async function countLibraryCards(options: LibraryMatch) {
   return db.$count(contentItems, and(...libraryMatch(options).conditions));
 }
 
-export async function countLibraryNoteSubtypes(
-  statusFilter: ContentItemStatusFilter = "active",
-) {
-  const { sql } = getDb();
-  const rows = await sql<{ subtype: string; count: number }[]>`
-    SELECT CASE
-      WHEN kind='Link' OR tags @> ARRAY['subtype:link']::text[] OR tags @> ARRAY['type:link']::text[] OR tags @> ARRAY['link']::text[] THEN 'link'
-      WHEN tags @> ARRAY['subtype:resource']::text[] OR tags @> ARRAY['type:resource']::text[] OR tags @> ARRAY['resource']::text[] THEN 'resource'
-      WHEN tags @> ARRAY['subtype:gallery']::text[] OR tags @> ARRAY['type:gallery']::text[] OR tags @> ARRAY['gallery']::text[] THEN 'gallery'
-      WHEN tags @> ARRAY['subtype:tool']::text[] OR tags @> ARRAY['type:tool']::text[] OR tags @> ARRAY['tool']::text[] THEN 'tool'
-      ELSE 'note'
-    END AS subtype, count(*)::int
-    FROM content_items
-    WHERE owner_key='local' AND kind IN ('Note','Link')
-      AND (${statusFilter === "all"} OR status=${statusFilter})
-    GROUP BY 1 ORDER BY 1
-  `;
-  return Object.fromEntries(
-    rows.map((row) => [row.subtype, Number(row.count)]),
+export async function countLibraryNoteSubtypes(options: LibraryMatch) {
+  const { db } = getDb();
+  const columns = Object.fromEntries(
+    LIBRARY_NOTE_SUBTYPES.map((subtype) => [
+      subtype,
+      sql<number>`count(*) FILTER (WHERE ${matchesSubtype(subtype)})::int`.mapWith(
+        Number,
+      ),
+    ]),
   );
+  const [counts] = await db
+    .select(columns)
+    .from(contentItems)
+    .where(and(...libraryMatch({ ...options, subtype: undefined }).conditions));
+  return counts;
 }
 
 export async function listLibraryCardRows(

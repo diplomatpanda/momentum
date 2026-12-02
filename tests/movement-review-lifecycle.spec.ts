@@ -85,6 +85,13 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
       }
       const decided = await item();
       expect(decided.state).toBe(expectedState);
+      const pending = await request.get("/api/movement/review", {
+        params: { state: "pending", item: reviewId },
+      });
+      expect(pending.ok()).toBe(true);
+      expect((await pending.json()).items).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: reviewId })]),
+      );
       const libraryPath = `/api/library/${decided.contentItemId}`;
       const archivedResponse = await request.patch(libraryPath, {
         data: { version: decided.itemVersion, status: "archived" },

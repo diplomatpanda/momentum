@@ -13,16 +13,18 @@ export default async function MovementReviewPage({
     item?: string | string[];
     lane?: string | string[];
     position?: string | string[];
+    from?: string | string[];
   }>;
 }) {
   const params = await searchParams;
   const item = Array.isArray(params.item) ? params.item[0] : params.item;
+  const from = Array.isArray(params.from) ? params.from[0] : params.from;
+  const pendingOnly = from === "library";
   const laneValue = Array.isArray(params.lane) ? params.lane[0] : params.lane;
-  const initialLane: ReviewLane = ["pending", "deferred", "deleted"].includes(
-    laneValue ?? "",
-  )
-    ? (laneValue as ReviewLane)
-    : "pending";
+  const initialLane: ReviewLane =
+    !pendingOnly && ["pending", "deferred", "deleted"].includes(laneValue ?? "")
+      ? (laneValue as ReviewLane)
+      : "pending";
   const positionValue = Array.isArray(params.position)
     ? params.position[0]
     : params.position;
@@ -39,10 +41,11 @@ export default async function MovementReviewPage({
         Movement Review
       </h1>
       <MovementReviewWorkspace
-        key={`${item ?? ""}:${initialLane}:${validPosition ?? ""}`}
+        key={`${item ?? ""}:${initialLane}:${validPosition ?? ""}:${pendingOnly ? "library" : "all"}`}
         initialItemId={item}
         initialLane={initialLane}
         initialPosition={validPosition}
+        pendingOnly={pendingOnly}
       />
     </section>
   );

@@ -26,20 +26,24 @@ export async function GET(request: Request) {
       ? ((await getMovementReviewItem(itemId)) ??
         (await getMovementReviewByContentId(itemId)))
       : null;
-    if (itemId && !selected)
+    if (itemId && !selected && !state)
       return Response.json(
         { error: "Review item not found." },
         { status: 404 },
       );
     const items = await listMovementReview({
-      state: selected?.state ?? state,
+      state: state ?? selected?.state,
       limit: 500,
       sort,
     });
     // Keep the lane totals available for deep links and lane switches too, so
     // the archive never looks empty merely because the current lane is scoped.
     const counts = await getMovementReviewCounts();
-    if (selected && !items.some(({ id }) => selected.id === id))
+    if (
+      selected &&
+      (!state || selected.state === state) &&
+      !items.some(({ id }) => selected.id === id)
+    )
       items.push(selected);
     return Response.json(
       { items, counts },
