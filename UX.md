@@ -60,11 +60,11 @@ field. Closing the dialog ends the batch.
 
 ## Library
 
-- Icon tabs open Browse, Review items, Archived, and People. Saved links to Notes and Discover still open those views.
-- Separate toolbar icons open inline Search and Subtype. Browse and Archived also offer Multi-select and Needs filing toggles.
+- The Library toolbar puts Browse, Review items, Search, Subtype, and Needs filing on one row. Saved links to Notes, Discover, and People still open those views.
+- Review items opens the reader for pending decisions. Subtype counts match the current search and filters.
 - Saved items use preview cards with their type, source, and available excerpt.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
-- Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
+- Settings → Archive lists archived items for individual restore. Daily retention removes eligible unlinked items after 30 days.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make task / Skip / Archive.
 - Library shows the saved source passage and linked tasks. The repair queue groups unresolved links by their literal target.
 - Returning to a saved-item list restores its visible card within that view.

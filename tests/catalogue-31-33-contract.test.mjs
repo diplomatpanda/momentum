@@ -19,15 +19,12 @@ test("31 memory catalogue behaviors are exposed in the page and repair flow", as
   assert.match(db, /relatedProjects/);
 });
 
-test("32 collection index supports search, kind, backlog, pinning, and selection creation", async () => {
+test("32 collection index supports search, kind, backlog, and pinning", async () => {
   const index = await read("components/review-collections-index.tsx");
-  const library = await read("components/saved-library.tsx");
   assert.match(index, /Search collections/);
   assert.match(index, /collection.kind/);
   assert.match(index, /pendingCount/);
   assert.match(index, /Pin collection/);
-  assert.match(library, /Create from selection/);
-  assert.match(library, /Proposed name/);
 });
 
 test("33 collection detail supports resume, grouped rule changes, explanations, ordering, and session links", async () => {

@@ -107,6 +107,7 @@ async function integrationChecks() {
     );
     npm("run", "test:movement");
     npm("run", "test:worker");
+    node(["--test", "tests/archive-retention-purge.test.mjs"]);
     node(["--test", "tests/m20-movement-review-recovery.test.mjs"], {
       MOMENTUM_M20_FIXTURE_SERVICE: "1",
     });

@@ -12,7 +12,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Archived with an Undo action.
+**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Settings → Archive with an Undo action.
 
 After converting a Scratch item to a Task, add it to This Week from Tasks or from its detail page. Hideout shows how many directly listed tasks are complete.
 
@@ -20,9 +20,9 @@ After converting a Scratch item to a Task, add it to This Week from Tasks or fro
 
 Use the search controls in Library, Tasks, and the offline workspace to find saved records. Library results open their saved records and support filters for type and exact tag, or archived items.
 
-On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items and Archived shows items you can restore.
+On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items. Open **Settings → Archive** to search for and restore archived items. The worker removes unlinked items after 30 days in Archive. Items with saved links, stored attachments or workflow history stay available.
 
-Browse, Notes, Review items, and Archived load 25 cards at a time. Select
+Browse, Notes, and Archive load 25 cards at a time. Select
 **Load more** to reach older items. Returning from a saved item restores the
 card you opened and your position in the list.
 
@@ -53,16 +53,14 @@ the filter and returns later.
 
 ## Work through a review list
 
-Open **Library → Review items
-→ Start reviewing**. Choose **Review** on a Scratch item to add it to the
-queue. Review items also appear in Library and global Search.
+Open **Library → Review items** to enter the reader for pending decisions. Choose **Review** on a Scratch item to add it to the queue.
 
 Read the item and its inline text preview, then defer it or turn it into a
-saved note, task, or project. Open **Deferred** to convert a deferred item.
+saved note, task, or project. Open the standalone Movement Review reader to convert a deferred item.
 The Movement inbox appears in Collections with a link to its review controls.
 Item status appears above its title. Actions and
 Previous / Next stay in two sticky rails at the bottom of the Review page.
-Archive moves a Review item to Archived with Undo. Restore it before the
+Archive moves a Review item to Settings → Archive with Undo. Restore it before the
 displayed 30-day deadline. The review retention sweep removes expired items
 and their review-only assistant history. Linked native source notes and
 independently saved records stay available.
@@ -119,12 +117,9 @@ Live sends require `MOMENTUM_ENABLE_MOVEMENT_LIVE=1` and a healthy isolated
 OpenCode runner. The [Movement decision record](docs/adr/0029-movement-live-review.md)
 describes execution, rollback, and backup boundaries.
 
-## Manage People follow-ups
+## Open People profiles
 
-Open **Library → People → Follow-ups** to review overdue, today, upcoming,
-and completed items. Record a date when adding an interaction, and use its
-follow-up actions to snooze, complete, or reschedule it. The Unraid workspace
-uses America/New_York calendar dates.
+Use an existing People link to open a profile, edit relationships, or log an interaction.
 
 In **Movement → Guide**, enable People access to select one person and
 individual summaries. Before submitting, review the text and the named

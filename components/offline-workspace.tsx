@@ -366,7 +366,12 @@ function viewFromPath(path: string): View {
 export function OfflineWorkspace({
   initialPath,
   deviceOnly = false,
-}: { initialPath?: string; deviceOnly?: boolean } = {}) {
+  embedded = false,
+}: {
+  initialPath?: string;
+  deviceOnly?: boolean;
+  embedded?: boolean;
+} = {}) {
   const client = useMemo(() => getOfflineWorkspaceClient(), []);
   const [view, setView] = useState<View>(() =>
     viewFromPath(
@@ -841,6 +846,7 @@ export function OfflineWorkspace({
   const isOffline = !state.online;
   const devicePanel = (
     <DeviceView
+      embedded={embedded}
       state={state}
       shellReadiness={shellReadiness}
       quotaBytes={quotaBytes}
@@ -2052,6 +2058,7 @@ function PromptView({
   );
 }
 function DeviceView({
+  embedded = false,
   state,
   shellReadiness,
   quotaBytes,
@@ -2071,6 +2078,7 @@ function DeviceView({
   onCancel,
   onResolve,
 }: {
+  embedded?: boolean;
   state: OfflineWorkspaceState;
   shellReadiness: "checking" | "ready" | "unavailable";
   quotaBytes: number | null;
@@ -2100,7 +2108,9 @@ function DeviceView({
       : `${Math.ceil(bytes / 1024 / 1024)} MiB quota`;
   return (
     <>
-      <section className={styles.panel}>
+      <section
+        className={`${styles.panel} ${embedded ? styles.embeddedPanel : ""}`}
+      >
         <h2>Device status</h2>
         <div className={styles.status}>
           <i
@@ -2159,7 +2169,9 @@ function DeviceView({
           agent prompts.
         </p>
       </section>
-      <section className={styles.queue}>
+      <section
+        className={`${styles.queue} ${embedded ? styles.embeddedPanel : ""}`}
+      >
         <h2>Queued and conflicted work ({queue.length})</h2>
         {queue.some((entry) =>
           entry.error?.toLowerCase().includes("restore"),

@@ -100,8 +100,22 @@ export default function SettingsPage() {
           hidden={!openSections.sync}
         >
           {openSections.sync && (
-            <OfflineWorkspace initialPath="/device" deviceOnly />
+            <OfflineWorkspace initialPath="/device" deviceOnly embedded />
           )}
+        </div>
+      </section>
+
+      <section className={styles.section} id="archive" aria-label="Archive">
+        <div className={styles.archiveCard}>
+          <div>
+            <span className={styles.sectionLabel}>Archive</span>
+            <span className={styles.sectionHint}>
+              Browse and restore saved items that have been archived
+            </span>
+          </div>
+          <Link className="secondary-button" href="/settings/archive">
+            Open archive
+          </Link>
         </div>
       </section>
     </div>

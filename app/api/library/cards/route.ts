@@ -154,9 +154,7 @@ export async function GET(request: Request) {
     const [rows, total, subtypeCounts] = await Promise.all([
       listLibraryCardRows(filters, after),
       after ? undefined : countLibraryCards(filters),
-      !after && kind === "Note"
-        ? countLibraryNoteSubtypes(statusFilter)
-        : undefined,
+      after ? undefined : countLibraryNoteSubtypes(filters),
     ]);
     const page = rows.slice(0, 25);
     const last = rows.length > page.length ? page.at(-1) : undefined;

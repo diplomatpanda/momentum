@@ -921,14 +921,22 @@
   margin-bottom: 18px;
   flex-wrap: wrap;
 }
+.main-content:has([data-library-workspace]) {
+  padding-top: 55px;
+}
+@media (max-width: 640px) {
+  .main-content:has([data-library-workspace]) {
+    padding-top: 67px;
+  }
+}
 .library-toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 14px;
 }
 .library-toolbar .library-tabs {
+  flex-wrap: nowrap;
   margin-bottom: 0;
 }
 .library-toolbar .library-toolbar-control {
@@ -945,7 +953,7 @@
 }
 .library-toolbar
   .library-toolbar-control:is(
-    .active,
+    [aria-current="page"],
     [aria-pressed="true"],
     [aria-expanded="true"]
   ) {
@@ -980,26 +988,6 @@
 }
 .library-toolbar-control:is(:hover, :focus-visible) .library-toolbar-tooltip {
   display: block;
-}
-.library-review-queue {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--plum) 14%, var(--surface));
-}
-.library-review-queue strong,
-.library-review-queue span {
-  display: block;
-}
-.library-review-queue span {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 12px;
 }
 .discover-card {
   display: flex;
@@ -1078,35 +1066,16 @@
   min-height: 150px;
 }
 
-.library-card-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px 0;
-  color: var(--muted);
-  font-size: 12px;
+.library-grid-preview .library-card-title-only {
+  min-height: 44px;
 }
 
-.library-card-select input,
+.library-card-title-only .library-card-body {
+  padding-bottom: 8px;
+}
+
 .library-filter-check input {
   accent-color: var(--plum);
-}
-
-.library-selection-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 10px 0;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-2);
-}
-
-.library-selection-tools select {
-  min-height: 40px;
-  min-width: 180px;
 }
 
 .library-filter-check {
@@ -1349,13 +1318,6 @@
   .discover-card {
     align-items: start;
     flex-direction: column;
-  }
-  .library-review-queue {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .library-review-queue .secondary-button {
-    width: 100%;
   }
 }
 @media (max-width: 380px) {
