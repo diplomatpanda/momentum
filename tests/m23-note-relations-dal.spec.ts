@@ -197,9 +197,7 @@ test("triages a source reference, then replays an explicit fixture resolution", 
   };
   const unresolved = await createNoteRelation(input);
   try {
-    await page.goto("/library");
-    await page.getByText("More in Library", { exact: true }).click();
-    await page.getByRole("link", { name: "Unresolved note links" }).click();
+    await page.goto("/library/relations");
     await expect(page).toHaveURL(/\/library\/relations$/);
     const entry = page.locator(`a[href="/library/relations/${unresolved.id}"]`);
     await expect(entry).toBeVisible();

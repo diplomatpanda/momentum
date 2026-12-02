@@ -120,8 +120,12 @@ test.describe("bounded saved Library browse", () => {
     });
 
     await page.goto("/library");
-    await page.getByRole("tab", { name: "Notes" }).click();
+    await expect(page.getByRole("tab", { name: "Notes" })).toHaveCount(0);
+    await page.goto("/library?view=notes");
     await expect(page).toHaveURL(/view=notes/);
+    await expect(
+      page.getByRole("navigation", { name: "Library views" }),
+    ).toBeVisible();
     await expect
       .poll(() =>
         requests.some(
@@ -131,7 +135,8 @@ test.describe("bounded saved Library browse", () => {
         ),
       )
       .toBe(true);
-    await page.getByRole("tab", { name: "Review items" }).click();
+    await page.goto("/library?view=review");
+    await expect(page.getByRole("tab", { name: "Review items" })).toBeVisible();
     await expect(page).toHaveURL(/view=review/);
     await expect
       .poll(() =>
