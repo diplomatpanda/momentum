@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
+import { verifiedGeneralistHarness } from "./generalist-fixture";
 
 test("shows an unknown outcome and requires cleanup before one explicit retry", async ({
   baseURL,
@@ -8,18 +9,21 @@ test("shows an unknown outcome and requires cleanup before one explicit retry", 
   request,
 }) => {
   test.skip(
-    process.env.MOMENTUM_WORKER_TEST !== "1" ||
-      !isLocalTestTarget(baseURL) ||
+    !isLocalTestTarget(baseURL) ||
       !process.env.TEST_DATABASE_URL ||
       process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
-    "Use a disposable local database and fixture worker.",
+    "Use a disposable local database with the worker stopped.",
   );
   const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
   const questId = crypto.randomUUID();
   const originalId = crypto.randomUUID();
+  const checkedAt = new Date(Date.now() + 60_000).toISOString();
   const reason =
     "The workstation lease expired. The provider outcome is unknown.";
   try {
+    await sql`INSERT INTO worker_heartbeat(id,checked_at,harnesses)
+      VALUES (1,${checkedAt},${sql.json([verifiedGeneralistHarness])})
+      ON CONFLICT (id) DO UPDATE SET checked_at=EXCLUDED.checked_at,harnesses=EXCLUDED.harnesses`;
     const [agent] =
       await sql`SELECT id,version FROM agents WHERE template_id='scout'`;
     const goal = "Draft one sentence for the recovery fixture.";
@@ -35,15 +39,11 @@ test("shows an unknown outcome and requires cleanup before one explicit retry", 
 
     const draft = {
       requestId: crypto.randomUUID(),
-      agentId: agent.id,
-      agentVersion: agent.version,
+      selection: "generalist",
       questVersion: 1,
-      harnessId: "mock",
       goal,
       includeQuestNotes: false,
       items: [],
-      capabilityIds: ["write_draft"],
-      scenario: "draft",
     };
     const previewPath = `/api/quests/${questId}/runs/preflight`;
     const commandPath = `/api/runs/${originalId}/commands`;
@@ -115,6 +115,7 @@ test("shows an unknown outcome and requires cleanup before one explicit retry", 
       { id: run.id, previous_run_id: originalId },
     ]);
   } finally {
+    await sql`DELETE FROM worker_heartbeat WHERE id=1 AND checked_at=${checkedAt}`;
     await sql`DELETE FROM quests WHERE id=${questId}`;
     await sql.end();
   }

@@ -25,7 +25,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     "/%2f?source=Field%20Notes";
   const text = "  " + source + "  ";
   const context = "  Reference for the next Library review  ";
-  await page.goto("/crew");
+  await page.goto("/");
   await page
     .getByRole("button", { name: "Capture", exact: true })
     .first()

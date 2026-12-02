@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { currentWorkspaceWeek } from "../lib/weekly-shortlist";
 import { isLocalTestTarget } from "./local-test-target";
+import { verifiedGeneralistHarness } from "./generalist-fixture";
 import type {
   HideoutWork,
   HideoutWorkAgentCard,
@@ -290,7 +291,7 @@ test("works through weekly tasks, a quest, and agent decisions from Hideout", as
       page.getByRole("region", { name: "Agent work outside this week" }),
     ).toContainText("Prepare next week");
     const directDelegate = page.getByRole("button", {
-      name: "Delegate Check the staging site to Crew",
+      name: "Assign Check the staging site to Generalist",
     });
     await expect(directDelegate).toHaveText("");
     const assignmentOptions = (id: string) =>
@@ -331,7 +332,9 @@ test("works through weekly tasks, a quest, and agent decisions from Hideout", as
     ).toHaveCount(0);
     const blockedOptions = assignmentOptions(blockedId);
     await nested
-      .getByRole("button", { name: "Delegate Send the release notes to Crew" })
+      .getByRole("button", {
+        name: "Assign Send the release notes to Generalist",
+      })
       .click();
     expect(
       (await (await blockedOptions).json()).options.disabledReason,
@@ -440,7 +443,7 @@ test("works through weekly tasks, a quest, and agent decisions from Hideout", as
       .filter({ hasText: "Check the staging site" });
     await expect(
       completed.getByRole("button", {
-        name: "Delegate Check the staging site to Crew",
+        name: "Assign Check the staging site to Generalist",
       }),
     ).toBeDisabled();
     await completed
@@ -466,7 +469,7 @@ test("works through weekly tasks, a quest, and agent decisions from Hideout", as
   }
 });
 
-test("confirms a Crew assignment without leaving Hideout", async ({
+test("confirms a Generalist assignment without leaving Hideout", async ({
   page,
   request,
   baseURL,
@@ -480,16 +483,16 @@ test("confirms a Crew assignment without leaving Hideout", async ({
   const sql = postgres(url!, { max: 1 });
   const weekStart = currentWorkspaceWeek();
   const taskId = crypto.randomUUID();
-  const agentId = crypto.randomUUID();
   const title = `Check release packaging ${taskId.slice(0, 8)}`;
   let fixtureHeartbeat: string | undefined;
   const refreshHeartbeat = async () => {
     const now = new Date().toISOString();
     const [fixture] = await sql`
       INSERT INTO worker_heartbeat (id, checked_at, harnesses)
-      VALUES (1, ${now}, '[]'::jsonb)
-      ON CONFLICT (id) DO UPDATE SET checked_at=EXCLUDED.checked_at
-      WHERE worker_heartbeat.checked_at < now() - interval '12 seconds'
+      VALUES (1, ${now}, ${sql.json([verifiedGeneralistHarness])})
+      ON CONFLICT (id) DO UPDATE SET checked_at=EXCLUDED.checked_at,harnesses=EXCLUDED.harnesses
+      WHERE worker_heartbeat.checked_at = ${fixtureHeartbeat ?? null}
+        OR worker_heartbeat.checked_at < now() - interval '12 seconds'
       RETURNING id
     `;
     if (fixture) fixtureHeartbeat = now;
@@ -498,11 +501,6 @@ test("confirms a Crew assignment without leaving Hideout", async ({
   try {
     await sql`INSERT INTO quests (id, request_id, title, status, created_at, updated_at)
       VALUES (${taskId}, ${crypto.randomUUID()}, ${title}, 'ready', now(), now())`;
-    await sql`INSERT INTO agents (id, template_id, name, role, purpose, enabled, default_harness_id)
-      VALUES (${agentId}, ${`hideout-${agentId}`}, 'Release verifier', 'Scout',
-        'Check release packaging.', true, 'mock')`;
-    await sql`INSERT INTO agent_grants (agent_id, capability_id, enabled)
-      VALUES (${agentId}, 'write_draft', true)`;
     const { week } = await (
       await request.get("/api/weekly-shortlist?week=current")
     ).json();
@@ -519,20 +517,17 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     await page.goto("/");
     await refreshHeartbeat();
     await page
-      .getByRole("button", { name: `Delegate ${title} to Crew` })
+      .getByRole("button", { name: `Assign ${title} to Generalist` })
       .click();
     const dialog = page.getByRole("dialog", { name: /Assign/ });
     await expect(dialog.getByLabel("Goal")).toHaveValue(title);
     await dialog
       .getByLabel("Goal")
       .fill("Draft a release packaging checklist.");
+    await expect(dialog.getByText(/DeepSeek V4\.1 Flash/)).toBeVisible();
     await expect(
-      dialog.getByRole("option", { name: "Auto", exact: true }),
-    ).toHaveCount(1);
-    await expect(dialog.getByText(/Auto matches the task goal/)).toHaveCount(0);
-    await dialog
-      .getByRole("combobox", { name: "Companion" })
-      .selectOption(agentId);
+      dialog.getByRole("combobox", { name: "Companion" }),
+    ).toHaveCount(0);
     const runs = () => sql`
       SELECT r.id, r.adapter_id, e.type AS first_event FROM agent_runs r
       LEFT JOIN run_events e ON e.run_id=r.id AND e.sequence=1
@@ -553,7 +548,7 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     ).toBeVisible();
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
     await expect(page.locator(".simulation-success-note")).toContainText(
-      "Started with Release verifier.",
+      "Started with Generalist.",
     );
     const progress = page.getByRole("button", {
       name: new RegExp(`Queued.*${title}`),
@@ -565,7 +560,11 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     await expect(link).toBeVisible();
     const result = await runs();
     expect(result).toEqual([
-      { id: expect.any(String), adapter_id: "mock", first_event: "queued" },
+      {
+        id: expect.any(String),
+        adapter_id: "opencode-go",
+        first_event: "queued",
+      },
     ]);
     await expect(link).toHaveAttribute("href", `/runs/${result[0].id}`);
     await expect(page).toHaveURL("/");
@@ -574,7 +573,6 @@ test("confirms a Crew assignment without leaving Hideout", async ({
       await sql`DELETE FROM worker_heartbeat WHERE id=1 AND checked_at=${fixtureHeartbeat}`;
     await sql`DELETE FROM weekly_quest_memberships WHERE week_start=${weekStart} AND quest_id=${taskId}`;
     await sql`DELETE FROM quests WHERE id=${taskId}`;
-    await sql`DELETE FROM agents WHERE id=${agentId}`;
     await sql.end();
   }
 });

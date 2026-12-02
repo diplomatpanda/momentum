@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { OfflineWorkspace } from "../../components/offline-workspace";
 import { SettingsBackups } from "../../components/settings-backups";
 import styles from "./settings.module.css";
@@ -47,6 +48,9 @@ export default function SettingsPage() {
     <div className={styles.page}>
       <header className={styles.header}>
         <h1>Settings</h1>
+        <Link className="secondary-button" href="/prompts">
+          Task delegation
+        </Link>
       </header>
 
       <section className={styles.section} id="backups" aria-label="Backups">

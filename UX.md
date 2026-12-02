@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Crew, and Settings. Workshop controls are available from companion profiles, and Sync is available in Settings on phones and desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Scratch, Library, and Settings. Capture sits at the right edge of the desktop header and in the far-right slot of the mobile bar. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
@@ -31,10 +31,8 @@ field. Closing the dialog ends the batch.
 
 ## Hideout
 
-Workshop permissions are managed from companion profiles, without a global Hideout shortcut.
-
 1. Show the week in saved order. The **+** opens a form for a task title and optional notes. Saving adds the new task to This Week immediately. Unfinished work carries into the next week automatically.
-2. A Task card offers a completion checkmark and an action to delegate to Crew. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.
+2. A Task card offers a completion checkmark and an action to assign to Generalist. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.
 3. Agent progress appears below its task and updates in place. Off-week activity has a separate section. Expand a card to see the run, proposal, or draft.
 4. Completed work goes into a collapsed section. An empty week offers the same task creation control. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
 
@@ -54,19 +52,11 @@ Workshop permissions are managed from companion profiles, without a global Hideo
 - Show Task, Note, Review, and Archive in one row on every item. A task conversion archives the capture, copies its text and context to a new task, and offers a link and Undo. Note and Review conversions offer their own destination links. Failures leave the Scratch entry available.
 - **Delete** moves the capture to Archived and offers a link to restore it from its Library record.
 
-## Crew
+## Assignment and review
 
-- Distinct original character images, readable names and statuses. Status: Available, Queued, Working, Needs review, Blocked, Paused, Failed, Completed.
-- Recruitment enables a profile; it never implicitly provisions external provider access.
-- Character detail: role, purpose, active quest, prior runs, loadout, whether agent is connected and available.
-- Set the default harness on the companion's Crew profile. New assignments show Companion and Goal once the target is known. Goal starts with the task title. Auto is the default from tasks and Hideout. A Crew profile preselects its companion. Start validates and queues the assignment. Revision and retry show the effective harness and scope before confirmation.
-
-## Workshop
-
-- Recruited agent list → select agent → see gear paired with literal capability (web research, read Library, code workspace, draft writing, browser, external actions).
-- Toggles update **stored requested permissions**; the backend separately enforces which capabilities the selected connector can actually provide.
-- Always display "Requires approval" beside external writes/destructive operations. Tool grant cannot override owner approval.
-- Unavailable capabilities shown disabled with a human explanation; never fake availability.
+- A ready task offers **Assign to Generalist**. The goal starts with the task title. Task notes and available parent summaries start selected, while Library excerpts require selection.
+- **Review assignment** shows the hosted destination and approved input. **Start** queues the reviewed scope. Show a clear unavailable state if the runner cannot be verified.
+- Keep pending drafts and run history reachable from tasks and Hideout. Retry and revision link a newly reviewed Generalist attempt to the previous result.
 
 ## Library
 

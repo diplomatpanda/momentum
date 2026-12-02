@@ -54,7 +54,7 @@ export default async function RunsShortcut({
       page: Number(value("page")) || 1,
     });
   } catch {
-    redirect("/crew");
+    redirect("/tasks");
   }
 
   const run = data.records[0];
@@ -69,5 +69,5 @@ export default async function RunsShortcut({
     redirect("/runs?" + queue);
   }
 
-  redirect("/crew");
+  redirect("/tasks");
 }

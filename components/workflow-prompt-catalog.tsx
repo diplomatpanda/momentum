@@ -10,7 +10,6 @@ import {
   workflowPromptTokenIssues,
 } from "../lib/prompt-template";
 
-type Companion = { id: string; name: string };
 const labels: Record<WorkflowPromptKey, string> = {
   "quest-assignment": "Task delegation",
   "movement-guide": "Movement Guide",
@@ -28,17 +27,11 @@ const labels: Record<WorkflowPromptKey, string> = {
 
 export function WorkflowPromptCatalog({
   initialPrompts,
-  companions,
-  initialCompanionId = "",
 }: {
   initialPrompts: WorkflowPrompt[];
-  companions: Companion[];
-  initialCompanionId?: string;
 }) {
-  const [selectedKey, setSelectedKey] = useState<WorkflowPromptKey>(
-    initialCompanionId ? "quest-assignment" : "movement-guide",
-  );
-  const [companionId, setCompanionId] = useState(initialCompanionId);
+  const [selectedKey, setSelectedKey] =
+    useState<WorkflowPromptKey>("movement-guide");
   const [prompts, setPrompts] = useState(initialPrompts);
   const prompt = useMemo(
     () =>
@@ -77,19 +70,6 @@ export function WorkflowPromptCatalog({
   const [recoveredDraft, setRecoveredDraft] = useState(false);
   const promptInput = useRef<HTMLTextAreaElement>(null);
 
-  async function loadScope(nextCompanionId: string) {
-    setCompanionId(nextCompanionId);
-    const query = nextCompanionId
-      ? `?companionId=${encodeURIComponent(nextCompanionId)}`
-      : "";
-    const response = await fetch(`/api/prompts${query}`, { cache: "no-store" });
-    if (!response.ok) return;
-    const body = (await response.json()) as { prompts: WorkflowPrompt[] };
-    setPrompts(body.prompts);
-    const next = body.prompts.find((entry) => entry.key === selectedKey);
-    if (next) setDraft(next.body);
-  }
-
   function chooseKey(nextKey: WorkflowPromptKey) {
     setSelectedKey(nextKey);
     const next = prompts.find((entry) => entry.key === nextKey);
@@ -99,7 +79,7 @@ export function WorkflowPromptCatalog({
     setRecoveredDraft(false);
   }
 
-  const draftStorageKey = `momentum:workflow-prompt-draft:${selectedKey}:${companionId || "owner"}:v${prompt?.version ?? "new"}`;
+  const draftStorageKey = `momentum:workflow-prompt-draft:${selectedKey}:v${prompt?.version ?? "new"}`;
   const savedPromptBody = prompt?.body;
   useEffect(() => {
     if (!savedPromptBody) return;
@@ -150,66 +130,28 @@ export function WorkflowPromptCatalog({
   async function previewRealTask() {
     const task = tasks.find((entry) => entry.id === taskId);
     if (!task) return setError("Select a real task first.");
-    if (selectedKey === "quest-assignment") {
-      const problem = workflowPromptError(selectedKey, draft);
-      if (problem) return setError(problem);
-      const goal = task.title;
-      const companion = companions.find(({ id }) => id === companionId);
-      const parts = renderWorkflowPromptParts(draft, {
-        quest_title: task.title,
-        goal,
-        companion_name: companion?.name ?? "Companion",
-        companion_role: "Workspace helper",
-      });
-      const context = JSON.stringify(
-        { goal, task: task.title, notes: task.notes ?? "" },
-        null,
-        2,
-      );
-      setTaskPreview(parts.beforeContext + context + parts.afterContext);
-      setError("");
-      return;
-    }
-    const response = await fetch(`/api/quests/${task.id}/runs/preflight`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        selection: "auto",
-        requestId: crypto.randomUUID(),
-        questVersion: task.version,
-        goal: `Preview a bounded draft for ${task.title}.`,
-        executionMode: "simulated",
-      }),
+    const problem = workflowPromptError(selectedKey, draft);
+    if (problem) return setError(problem);
+    const parts = renderWorkflowPromptParts(draft, {
+      quest_title: task.title,
+      task_title: task.title,
+      item_title: task.title,
+      project_name: task.title,
+      source_title: task.title,
+      question: task.title,
+      goal: task.title,
+      week_start: "Current week",
+      session_minutes: "25",
+      companion_name: "Generalist",
+      companion_role: "OpenCode Go generalist",
     });
-    const body = (await response.json()) as {
-      assignment?: Record<string, unknown>;
-      preflight?: {
-        fingerprint?: string;
-        scope?: {
-          workflowPrompt?: { key: string; version: number; body: string };
-        };
-        destination?: { reason?: string };
-      };
-      error?: string;
-    };
-    if (!response.ok || !body.preflight)
-      return setError(
-        body.error ??
-          body.preflight?.destination?.reason ??
-          "The real task preview is unavailable.",
-      );
-    const snapshot = body.preflight.scope?.workflowPrompt;
-    setTaskPreview(
-      snapshot
-        ? `Task ${task.title} · ${snapshot.key} v${snapshot.version}\n${snapshot.body}`
-        : `Task ${task.title} is eligible for preview.`,
+    const context = JSON.stringify(
+      { task: task.title, goal: task.title, notes: task.notes ?? "" },
+      null,
+      2,
     );
-    if (body.assignment && body.preflight.fingerprint)
-      setRealAssignment({
-        taskId: task.id,
-        assignment: body.assignment,
-        fingerprint: body.preflight.fingerprint,
-      });
+    setTaskPreview(parts.beforeContext + context + parts.afterContext);
+    setRealAssignment(null);
     setError("");
   }
 
@@ -257,7 +199,6 @@ export function WorkflowPromptCatalog({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         key: selectedKey,
-        companionId: companionId || null,
         version: prompt.version,
         body: draft,
       }),
@@ -277,17 +218,15 @@ export function WorkflowPromptCatalog({
     setNotice("Prompt saved.");
   }
 
-  async function reset(inherit = false) {
+  async function reset() {
     if (!prompt) return;
     const response = await fetch("/api/prompts", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         key: selectedKey,
-        companionId: companionId || null,
         version: prompt.version,
-        reset: !inherit,
-        inherit,
+        reset: true,
       }),
     });
     const body = (await response.json()) as {
@@ -302,21 +241,13 @@ export function WorkflowPromptCatalog({
       ),
     );
     setDraft(body.prompt.body);
-    setNotice(
-      inherit
-        ? "Companion now inherits the owner prompt."
-        : "Default prompt restored.",
-    );
+    setNotice("Default prompt restored.");
   }
 
   async function loadHistory() {
-    const query = companionId
-      ? `?companionId=${encodeURIComponent(companionId)}`
-      : "";
-    const response = await fetch(
-      `/api/prompts/${selectedKey}/history${query}`,
-      { cache: "no-store" },
-    );
+    const response = await fetch(`/api/prompts/${selectedKey}/history`, {
+      cache: "no-store",
+    });
     if (!response.ok) return setError("Prompt history is unavailable.");
     const body = (await response.json()) as { history?: typeof history };
     setHistory(body.history ?? []);
@@ -329,7 +260,6 @@ export function WorkflowPromptCatalog({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         key: selectedKey,
-        companionId: companionId || null,
         version: prompt.version,
         historyVersion: version,
       }),
@@ -356,8 +286,8 @@ export function WorkflowPromptCatalog({
         goal: "What should happen next?",
         item_title: "Sample Library item",
         quest_title: "Sample task",
-        companion_name: "Companion",
-        companion_role: "Workspace helper",
+        companion_name: "Generalist",
+        companion_role: "OpenCode Go generalist",
       });
       return `${parts.beforeContext}[approved context preview]${parts.afterContext}`;
     } catch {
@@ -407,11 +337,7 @@ export function WorkflowPromptCatalog({
             }
           >
             {(Object.keys(labels) as WorkflowPromptKey[])
-              .filter((key) =>
-                initialCompanionId
-                  ? key === "quest-assignment"
-                  : key !== "quest-assignment",
-              )
+              .filter((key) => key !== "quest-assignment")
               .map((key) => (
                 <option key={key} value={key}>
                   {labels[key]}
@@ -436,29 +362,9 @@ export function WorkflowPromptCatalog({
             </select>
           </label>
         )}
-        {!initialCompanionId && (
-          <label>
-            Companion override
-            <select
-              value={companionId}
-              onChange={(event) => void loadScope(event.target.value)}
-            >
-              <option value="">Owner default</option>
-              {companions.map((companion) => (
-                <option key={companion.id} value={companion.id}>
-                  {companion.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
       </div>
       <h2 id="workflow-prompt-title">{labels[selectedKey]}</h2>
-      <p className="form-note">
-        {prompt.source === "owner"
-          ? "Using the owner default."
-          : "Companion-specific override."}
-      </p>
+      <p className="form-note">Applied to future Generalist delegations.</p>
       {recoveredDraft && (
         <p className="form-note" role="status">
           Recovered an unpublished local draft for this workflow.
@@ -539,19 +445,10 @@ export function WorkflowPromptCatalog({
         <button
           className="secondary-button"
           type="button"
-          onClick={() => void reset(false)}
+          onClick={() => void reset()}
         >
           Restore default
         </button>
-        {companionId && (
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => void reset(true)}
-          >
-            Use owner default
-          </button>
-        )}
         <button
           className="secondary-button"
           type="button"

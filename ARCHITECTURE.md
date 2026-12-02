@@ -31,7 +31,7 @@ runner uses a separate restricted container and the structured serve API.
 - Agent results are immutable artifacts until reviewed; acceptance creates a reviewed link or controlled change.
 - A run may resume after worker restart without duplicate effects; use idempotency keys and state transitions.
 - Add stable structured events (run created, queued, started, tool requested, needs approval, finished, accepted, failed) for timeline and UI refresh.
-- Keep adapter metadata immutable per attempt. A companion can use different compatible harnesses across quests without changing its identity or history.
+- Keep adapter metadata immutable per attempt. Task delegation uses OpenCode Go Generalist. Historical runs and specialized workflows retain their adapter metadata.
 - Calculate effective permissions as the intersection of owner grants, equipped capabilities, selected scope, adapter capabilities, and execution policy. Unsupported capabilities remain unavailable.
 
 Library notes and managed attachments hold reviewed source evidence. The migration records each source path, occurrence and SHA-256 checksum. Review reads native text and the worker receives only the records the owner selected. See [ADR 0042](docs/adr/0042-native-source-retirement.md).

@@ -5,8 +5,8 @@ import {
   Check,
   Home,
   Library as LibraryIcon,
-  MoreHorizontal,
   Plus,
+  Settings as SettingsIcon,
   Sparkles,
   StickyNote,
   X,
@@ -558,6 +558,7 @@ function NavIcon({ name }: { name: string }) {
   if (name === "quests") return <BookOpen {...props} />;
   if (name === "scratch") return <StickyNote {...props} />;
   if (name === "library") return <LibraryIcon {...props} />;
+  if (name === "settings") return <SettingsIcon {...props} />;
   return <Home {...props} />;
 }
 
@@ -566,12 +567,12 @@ const navItems = [
   { href: "/tasks", label: "Tasks", icon: "quests" },
   { href: "/scratch", label: "Scratch", icon: "scratch" },
   { href: "/library", label: "Library", icon: "library" },
+  { href: "/settings", label: "Settings", icon: "settings" },
 ];
 
 const utilitySections = new Map([
   ["/settings", "Settings"],
-  ["/crew", "Crew"],
-  ["/prompts", "Crew / Prompts"],
+  ["/prompts", "Task delegation"],
   ["/share", "Capture"],
   ["/movement", "Movement"],
   ["/movement/review", "Movement / Review"],
@@ -590,7 +591,6 @@ const detailSections = [
   ["/quests/", "Quest"],
   ["/library/relations/", "Library / Note relation"],
   ["/library/", "Library / Saved item"],
-  ["/crew/", "Crew / Companion"],
 ] as const;
 
 function LibraryBreadcrumb() {
@@ -601,23 +601,7 @@ function LibraryBreadcrumb() {
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { openCapture } = useCamp();
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [navigationCounts, setNavigationCounts] = useState<NavigationCounts>(
-    {},
-  );
-  const moreTrigger = useRef<HTMLButtonElement>(null);
-  const closeMore = useCallback(() => {
-    setMoreOpen(false);
-    moreTrigger.current?.focus();
-  }, []);
   const activePath = pathname.startsWith("/quests/") ? "/tasks" : pathname;
-  const crewActive =
-    pathname === "/crew" ||
-    pathname.startsWith("/crew/") ||
-    pathname === "/prompts";
-  const reviewActive = pathname === "/movement/review";
-  const settingsActive = pathname === "/settings";
-  const moreActive = crewActive || reviewActive || settingsActive;
   const section = navItems.find(({ href }) =>
     href === "/"
       ? pathname === "/"
@@ -629,46 +613,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
     section?.label ??
     "Hideout";
   const galleryRoute = pathname.startsWith("/fixtures");
-  useEffect(() => {
-    if (!moreOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMore();
-    };
-    const closeOutside = (event: MouseEvent) => {
-      if (
-        event.target instanceof Element &&
-        !event.target.closest("[data-more-nav]")
-      )
-        setMoreOpen(false);
-    };
-    const closeForHistory = () => setMoreOpen(false);
-    window.addEventListener("keydown", closeOnEscape);
-    window.addEventListener("click", closeOutside);
-    window.addEventListener("popstate", closeForHistory);
-    return () => {
-      window.removeEventListener("keydown", closeOnEscape);
-      window.removeEventListener("click", closeOutside);
-      window.removeEventListener("popstate", closeForHistory);
-    };
-  }, [closeMore, moreOpen]);
-  useEffect(() => {
-    if (!moreOpen) return;
-    const request = new AbortController();
-    void fetch("/api/navigation-counts", {
-      signal: request.signal,
-      cache: "no-store",
-    })
-      .then(async (response) => {
-        if (response.ok) {
-          const counts: NavigationCounts = await response.json();
-          if (!request.signal.aborted) setNavigationCounts(counts);
-        }
-      })
-      .catch(() => {
-        // The menu remains usable if optional workspace counts are unavailable.
-      });
-    return () => request.abort();
-  }, [moreOpen]);
   if (galleryRoute) return <>{children}</>;
   return (
     <div className="app-shell">
@@ -695,39 +639,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
-        <div className="sidebar-bottom">
-          <div className="more-desktop" data-more-nav>
-            <button
-              type="button"
-              className={`nav-link more-button${moreActive ? " active" : ""}`}
-              aria-expanded={moreOpen}
-              aria-controls={moreOpen ? "more-desktop-destinations" : undefined}
-              onClick={(event) => {
-                moreTrigger.current = event.currentTarget;
-                setMoreOpen((current) => !current);
-              }}
-            >
-              <MoreHorizontal size={18} aria-hidden="true" />
-              <span>More</span>
-            </button>
-            <MoreMenu
-              id="more-desktop-destinations"
-              crewActive={crewActive}
-              reviewActive={reviewActive}
-              counts={navigationCounts}
-              open={moreOpen}
-              onClose={closeMore}
-            />
-          </div>
-          <button
-            type="button"
-            className="capture-button"
-            onClick={openCapture}
-          >
-            <Plus size={17} />
-            Capture
-          </button>
-        </div>
       </aside>
       <header className="topbar">
         <div className="crumb">
@@ -749,6 +660,14 @@ export function AppChrome({ children }: { children: ReactNode }) {
             </strong>
           )}
         </div>
+        <button
+          type="button"
+          className="capture-button top-capture"
+          onClick={openCapture}
+        >
+          <Plus size={17} />
+          <span className="capture-label">Capture</span>
+        </button>
       </header>
       <main className="main-content">{children}</main>
       <nav className="bottom-nav" aria-label="Main navigation">
@@ -774,119 +693,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <Plus size={18} />
           <span>Capture</span>
         </button>
-        <div className="more-mobile" data-more-nav>
-          <button
-            type="button"
-            className={`bottom-link${moreActive ? " active" : ""}`}
-            aria-expanded={moreOpen}
-            aria-controls={moreOpen ? "more-mobile-destinations" : undefined}
-            onClick={(event) => {
-              moreTrigger.current = event.currentTarget;
-              setMoreOpen((current) => !current);
-            }}
-          >
-            <MoreHorizontal size={18} aria-hidden="true" />
-            <span>More</span>
-          </button>
-          <MoreMenu
-            id="more-mobile-destinations"
-            crewActive={crewActive}
-            reviewActive={reviewActive}
-            counts={navigationCounts}
-            open={moreOpen}
-            onClose={closeMore}
-          />
-        </div>
       </nav>
-    </div>
-  );
-}
-
-type NavigationCounts = { pendingReview?: number };
-
-function NavigationCount({ count, label }: { count?: number; label: string }) {
-  if (!count) return null;
-  return (
-    <>
-      <span className="more-count" aria-hidden="true">
-        {count}
-      </span>
-      <span className="sr-only">
-        {count} {label}
-      </span>
-    </>
-  );
-}
-
-function MoreMenu({
-  id,
-  crewActive,
-  reviewActive,
-  counts,
-  open,
-  onClose,
-}: {
-  id: string;
-  crewActive: boolean;
-  reviewActive: boolean;
-  counts: NavigationCounts;
-  open: boolean;
-  onClose: () => void;
-}) {
-  return open ? (
-    <Destinations
-      id={id}
-      counts={counts}
-      crewActive={crewActive}
-      reviewActive={reviewActive}
-      onClose={onClose}
-    />
-  ) : null;
-}
-
-const destinations = [
-  ["Crew", "/crew"],
-  ["Review queue", "/movement/review"],
-  ["Settings", "/settings"],
-] as const;
-function Destinations({
-  id,
-  counts,
-  crewActive,
-  reviewActive,
-  onClose,
-}: Omit<Parameters<typeof MoreMenu>[0], "open">) {
-  return (
-    <div
-      id={id}
-      className="more-panel"
-      role="group"
-      aria-label="More destinations"
-    >
-      {destinations.map(([label, href]) => {
-        const count =
-          href === "/movement/review" ? (
-            <NavigationCount
-              count={counts.pendingReview}
-              label="imported records to review"
-            />
-          ) : null;
-        const active =
-          (href === "/crew" && crewActive) ||
-          (href === "/movement/review" && reviewActive);
-        return (
-          <Link
-            className="more-destination"
-            key={href}
-            href={href}
-            onClick={onClose}
-            aria-current={active ? "page" : undefined}
-          >
-            {label}
-            {count}
-          </Link>
-        );
-      })}
     </div>
   );
 }

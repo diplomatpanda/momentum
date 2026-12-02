@@ -1,15 +1,12 @@
 # Agent execution
 
-Open **Crew → Prompts** to edit the shared task delegation template. Open a Crew profile to edit its prompt override, assets, runner, and permissions.
+Open **Settings → Task delegation** to edit the versioned task prompt.
 
-Open a ready task or a recruited companion's profile. Review the companion
-choice and the goal, which starts with the task title. A new assignment uses the companion's saved harness,
-the intersection of its grants and the harness's draft-writing capabilities,
-and an empty optional source selection. Review task notes and parent context
-before selecting **Start**. Run details show the harness, effective grants,
-and confirmed inputs. Auto matches task context with eligible companion specialties on the
-server without a model call. Matching context guides selection only. The
-selected companion's saved harness and the usual draft scope govern execution.
+Choose **Assign to Generalist** on a ready task or on Hideout. Confirm the
+goal, task notes, parent summaries, and any Library excerpts before selecting
+**Start**. OpenCode Go uses DeepSeek V4.1 Flash for task drafts. The worker
+verifies the Generalist configuration before sending the confirmed input.
+Retry and revision use the same online review and preserve the prior attempt.
 
 The worker claims a queued attempt. A successful run saves its output and
 moves the quest to Review. Accepting the output finishes the quest. Project
@@ -79,11 +76,9 @@ See the [workstation relay guide](docs/m6-workstation-relay-contract.md).
 
 ## Execution boundary
 
-Standard draft sessions deny tools. A task assignment that equips the reviewed
-Library search tool can search only its confirmed Library snapshots. See the
-[Crew assignment decision](docs/adr/0047-crew-assignment-snapshots.md).
-The model sees explicit input with source text separated from Crew instructions
-and returns a draft for review. General public web search for Review summaries is a
+Generalist task sessions deny tools. Library excerpts in the review are sent
+as evidence with the confirmed prompt. See the [Generalist decision](docs/adr/0048-opencode-generalist.md).
+General public web search for Review summaries is a
 Momentum-owned, bounded read performed by the isolated preview service, only
 when Field Glass is granted and the selected scope is one Review item. It
 searches through a fixed provider endpoint; it does not give OpenCode raw

@@ -102,9 +102,9 @@ test.describe("mobile run review recovery", () => {
       await expect(accept).toHaveCount(0);
       await page
         .getByRole("navigation", { name: "Run navigation" })
-        .getByRole("link", { name: "Back to Crew" })
+        .getByRole("link", { name: "Back to task", exact: true })
         .click();
-      await expect(page).toHaveURL(/\/crew$/);
+      await expect(page).toHaveURL(new RegExp(`/tasks/${questId}$`));
       expect(postCount).toBe(2);
       const [quest] = await sql`SELECT status FROM quests WHERE id=${questId}`;
       expect(quest.status).toBe("done");

@@ -5,13 +5,16 @@ import { isLocalTestTarget } from "./local-test-target";
 
 const promptUrl = "/api/prompts/quest-assignment";
 
-test("Crew opens the responsive Prompts editor", async ({ page }, testInfo) => {
-  await page.goto("/crew");
-  const tools = page.getByRole("navigation", { name: "Crew tools" });
-  await tools.getByRole("link", { name: "Prompts" }).click();
+test("Settings opens the responsive task delegation editor", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/settings");
+  await page
+    .getByRole("link", { name: "Task delegation", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/prompts$/);
   await expect(
-    page.getByRole("heading", { name: "Prompts", exact: true }),
+    page.getByRole("heading", { name: "Task delegation", exact: true }),
   ).toBeVisible();
   const questEditor = page.getByRole("region", { name: "Quest assignment" });
   await expect(
@@ -21,6 +24,9 @@ test("Crew opens the responsive Prompts editor", async ({ page }, testInfo) => {
   await expect(
     questEditor.getByText("{{context}}", { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByText("Companion override", { exact: true }),
+  ).toHaveCount(0);
   if (testInfo.project.name === "phone") {
     await page.setViewportSize({ width: 320, height: 740 });
   }

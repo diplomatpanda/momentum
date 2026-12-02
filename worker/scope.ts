@@ -15,6 +15,10 @@ import { readMovementSources } from "../lib/db/movement-sources";
 import { readMovementTarget } from "../lib/db/movement-sources";
 import { MOVEMENT_MAX_BYTES } from "../lib/movement-contract";
 import {
+  GENERALIST_AGENT_ID,
+  readGeneralistDescriptor,
+} from "../lib/generalist";
+import {
   CREW_LIBRARY_SEARCH,
   readAssignmentContextSnapshot,
   readCrewAssetSnapshots,
@@ -264,10 +268,13 @@ export function parseScope(value: unknown): RunScope | null {
     record.assignmentContext,
   );
   const crewAssets = readCrewAssetSnapshots(record.crewAssets);
+  const generalist = readGeneralistDescriptor(record.generalist);
   if (
     (record.assignmentContext !== undefined &&
       (!assignmentContext || kind !== "quest")) ||
-    (record.crewAssets !== undefined && (!crewAssets || kind !== "quest"))
+    (record.crewAssets !== undefined && (!crewAssets || kind !== "quest")) ||
+    (record.generalist !== undefined &&
+      (!generalist || kind !== "quest" || crewAssets?.length))
   )
     return null;
   if (guideSources === null || (isMovementLiveRunKind(kind) && !guideSources))
@@ -426,6 +433,7 @@ export function parseScope(value: unknown): RunScope | null {
     questTitle: record.questTitle,
     questNotes: record.questNotes,
     ...(assignmentContext ? { assignmentContext } : {}),
+    ...(generalist ? { generalist } : {}),
     ...(crewAssets ? { crewAssets } : {}),
     items: record.items as RunScope["items"],
     capabilityIds: record.capabilityIds,
@@ -510,6 +518,8 @@ export async function scopedPermissions(
     SELECT enabled,version FROM agents WHERE id=${run.agent_id} AND owner_key='local' FOR UPDATE
   `;
   if (!agent?.enabled) return "The companion is unavailable.";
+  if (Boolean(scope.generalist) !== (run.agent_id === GENERALIST_AGENT_ID))
+    return "The Generalist identity does not match the confirmed assignment.";
   if (
     isMovementLiveRunKind(run.run_kind) &&
     (!scope.movement || Number(agent.version) !== scope.movement.agentVersion)

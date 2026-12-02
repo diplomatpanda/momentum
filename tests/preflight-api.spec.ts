@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
+import { OPENCODE_GO_MODEL } from "../lib/harness";
 
 test("preflight returns a stable server-owned assignment read model", async ({
   baseURL,
@@ -9,9 +10,40 @@ test("preflight returns a stable server-owned assignment read model", async ({
   test.skip(
     testInfo.project.name !== "desktop" ||
       !isLocalTestTarget(baseURL) ||
-      process.env.MOMENTUM_WORKER_TEST !== "1",
-    "Use a disposable local database and fixture worker.",
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use an isolated local database.",
   );
+
+  // The endpoint only needs a server-owned heartbeat. Keep this fixture
+  // synthetic and disposable; no real OpenCode service or worker is needed.
+  const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+  const generalist = {
+    id: "generalist",
+    model: OPENCODE_GO_MODEL,
+    version: "1.19.3",
+    fingerprint: "a".repeat(64),
+  };
+  await sql`INSERT INTO worker_heartbeat(id, checked_at, harnesses)
+    VALUES (1, now() + interval '30 seconds', ${sql.json([
+      {
+        id: "opencode-go",
+        name: "OpenCode Go",
+        simulated: false,
+        capabilities: ["read_library", "write_draft"],
+        features: {
+          continuation: false,
+          toolApprovals: false,
+          simulatedApproval: false,
+        },
+        available: true,
+        model: OPENCODE_GO_MODEL,
+        version: generalist.version,
+        generalist,
+      },
+    ])})
+    ON CONFLICT (id) DO UPDATE
+      SET checked_at = EXCLUDED.checked_at, harnesses = EXCLUDED.harnesses`;
 
   const projectResponse = await request.post("/api/projects", {
     data: {
@@ -42,24 +74,21 @@ test("preflight returns a stable server-owned assignment read model", async ({
     const options = (await runsResponse.json()).options as {
       workerAvailable: boolean;
       quest: { version: number };
-      agents: { id: string; version: number; capabilityIds: string[] }[];
+      generalist?: { id: string; model: string; version: string };
     };
     expect(options.workerAvailable).toBe(true);
-    const agent = options.agents.find((entry) =>
-      entry.capabilityIds.includes("write_draft"),
-    );
-    expect(agent).toBeTruthy();
+    expect(options.generalist).toMatchObject({
+      id: "generalist",
+      model: OPENCODE_GO_MODEL,
+      version: generalist.version,
+    });
     const body = {
       requestId: crypto.randomUUID(),
       questVersion: options.quest.version,
-      agentId: agent!.id,
-      agentVersion: agent!.version,
-      harnessId: "mock",
+      selection: "generalist",
       goal: "Draft a short fixture result.",
       includeQuestNotes: false,
       items: [],
-      capabilityIds: ["write_draft"],
-      scenario: "draft",
     } as const;
     const first = await request.post(`/api/quests/${quest.id}/runs/preflight`, {
       data: body,
@@ -69,7 +98,7 @@ test("preflight returns a stable server-owned assignment read model", async ({
       preflight: {
         fingerprint: string;
         quest: { id: string; version: number; notes: string };
-        companion: { id: string; equippedCapabilities: string[] };
+        companion: { id: string; name: string; equippedCapabilities: string[] };
         permissions: { effective: string[] };
         sources: unknown[];
         limits: { estimatedBytes: number; maxBytes: number };
@@ -82,7 +111,7 @@ test("preflight returns a stable server-owned assignment read model", async ({
       version: quest.version,
       notes: "",
     });
-    expect(firstBody.preflight.companion.id).toBe(agent!.id);
+    expect(firstBody.preflight.companion.name).toBe("Generalist");
     expect(firstBody.preflight.permissions.effective).toContain("write_draft");
     expect(firstBody.preflight.sources).toEqual([]);
     expect(firstBody.preflight.scope).toMatchObject({
@@ -119,19 +148,20 @@ test("preflight returns a stable server-owned assignment read model", async ({
     expect((await replay.json()).preflight.fingerprint).toBe(
       firstBody.preflight.fingerprint,
     );
-    for (const invalid of [
-      { questVersion: body.questVersion + 1 },
-      { agentVersion: body.agentVersion + 1 },
-      { capabilityIds: ["write_draft", "web_research"] },
-      { harnessId: "unavailable-runner" },
+    for (const { change, status } of [
+      { change: { questVersion: body.questVersion + 1 }, status: 409 },
+      { change: { agentId: crypto.randomUUID() }, status: 400 },
+      { change: { harnessId: "mock" }, status: 400 },
+      { change: { capabilityIds: ["write_draft"] }, status: 400 },
+      { change: { workflowPromptKey: "weekly-closeout" }, status: 400 },
     ]) {
       const denied = await request.post(
         `/api/quests/${quest.id}/runs/preflight`,
         {
-          data: { ...body, ...invalid },
+          data: { ...body, ...change },
         },
       );
-      expect(denied.status()).toBe(409);
+      expect(denied.status()).toBe(status);
     }
     const after = await request.get(`/api/quests/${quest.id}/runs`);
     expect((await after.json()).runs).toEqual([]);
@@ -151,8 +181,9 @@ test("preflight returns a stable server-owned assignment read model", async ({
       acceptedPreflight: {
         fingerprint: confirmedBody.preflightFingerprint,
         questVersion: quest.version,
-        harnessId: "mock",
+        harnessId: "opencode-go",
       },
+      generalist,
     });
     const reloaded = await request.post(`/api/quests/${quest.id}/runs`, {
       data: confirmedBody,
@@ -185,6 +216,7 @@ test("preflight returns a stable server-owned assignment read model", async ({
           data: { version: current.version, state: "archived" },
         });
     }
+    await sql.end();
   }
 });
 

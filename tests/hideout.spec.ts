@@ -12,7 +12,7 @@ async function expectNoOverflow(page: Page) {
 }
 
 test.describe("M2-04 live Hideout", () => {
-  test("starts with actionable work and keeps More flat without Workshop", async ({
+  test("starts with actionable work and keeps Settings directly reachable", async ({
     page,
   }) => {
     await page.goto("/");
@@ -36,20 +36,9 @@ test.describe("M2-04 live Hideout", () => {
     );
     await expect(page.getByRole("heading", { name: "At camp" })).toHaveCount(0);
 
-    const more = page.getByRole("button", { name: "More", exact: true });
-    await more.press("Enter");
-    const destinations = page.getByRole("group", { name: "More destinations" });
     await expect(
-      destinations.getByRole("link", { name: /Review queue/ }),
-    ).toHaveAttribute("href", "/movement/review");
-    await expect(destinations.getByRole("link")).toHaveCount(3);
-    await expect(destinations.locator("h3")).toHaveCount(0);
-    await expect(destinations.getByRole("button")).toHaveCount(0);
-    await expect(
-      destinations.getByRole("link", { name: "Workshop", exact: true }),
-    ).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(more).toBeFocused();
+      page.getByRole("link", { name: "Settings", exact: true }),
+    ).toHaveAttribute("href", "/settings");
   });
 
   test("fits every required viewport and keeps bottom navigation clear", async ({

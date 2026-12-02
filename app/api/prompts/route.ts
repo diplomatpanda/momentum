@@ -13,15 +13,10 @@ import {
 export const dynamic = "force-dynamic";
 const MAX_BYTES = 16_384;
 
-function companionIdFrom(request: Request) {
-  const raw = new URL(request.url).searchParams.get("companionId");
-  return raw && /^[0-9a-f-]{36}$/i.test(raw) ? raw : null;
-}
-
-export async function GET(request: Request) {
+export async function GET() {
   try {
     return Response.json(
-      { prompts: await getWorkflowPromptCatalog(companionIdFrom(request)) },
+      { prompts: await getWorkflowPromptCatalog() },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {
@@ -50,25 +45,20 @@ export async function PATCH(request: Request) {
       { error: "Provide the workflow prompt and current version." },
       { status: 400 },
     );
-  const companionId =
-    typeof body.companionId === "string" &&
-    /^[0-9a-f-]{36}$/i.test(body.companionId)
-      ? body.companionId
-      : null;
   try {
     const prompt =
       body.inherit === true
         ? await restoreWorkflowPrompt({
             key: body.key,
             version: body.version,
-            companionId,
+            companionId: null,
             inherit: true,
           })
         : body.reset === true
           ? await restoreWorkflowPrompt({
               key: body.key,
               version: body.version,
-              companionId,
+              companionId: null,
               historyVersion: 0,
             })
           : typeof body.body === "string"
@@ -76,7 +66,7 @@ export async function PATCH(request: Request) {
                 key: body.key,
                 body: body.body,
                 version: body.version,
-                companionId,
+                companionId: null,
               })
             : null;
     if (!prompt)

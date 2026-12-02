@@ -5,6 +5,10 @@
 }
 
 .header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   margin-bottom: 1.5rem;
 }
 
@@ -68,5 +72,10 @@
 @media (max-width: 560px) {
   .page {
     padding: 1rem;
+  }
+
+  .header {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }

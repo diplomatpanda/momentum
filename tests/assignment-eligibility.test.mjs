@@ -11,7 +11,139 @@ import { createWorker } from "../worker-dist/worker/engine.js";
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 
 test(
-  "readiness requires the Crew migration and accepts the fully migrated workspace",
+  "Generalist admission binds the hosted runner and keeps legacy follow-ups linked",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  () =>
+    withDisposableDatabase("momentum_generalist", async ({ sql, url }) => {
+      const loaded = await importDal(url);
+      try {
+        const { OPENCODE_GO_MODEL, OPENCODE_GO_HARNESS } = loaded.harness;
+        const native = {
+          id: "generalist",
+          model: OPENCODE_GO_MODEL,
+          version: "1.19.3",
+          fingerprint: "a".repeat(64),
+        };
+        const report = async (generalist) => {
+          const harnesses = [
+            {
+              ...OPENCODE_GO_HARNESS,
+              available: true,
+              model: native.model,
+              version: native.version,
+              generalist,
+            },
+          ];
+          await sql`INSERT INTO worker_heartbeat(id,checked_at,harnesses)
+            VALUES (1,now(),${sql.json(harnesses)})
+            ON CONFLICT (id) DO UPDATE SET checked_at=now(), harnesses=EXCLUDED.harnesses`;
+        };
+        await report(native);
+        const [source] =
+          await sql`INSERT INTO content_items(id,request_id,kind,title,body,status,created_at,updated_at,captured_at)
+          VALUES (${randomUUID()},${randomUUID()},'Note','Source',${"x".repeat(4_000) + "excluded suffix"},'active',now(),now(),now())
+          RETURNING id,version`;
+        const [task] =
+          await sql`INSERT INTO quests(id,request_id,title,notes,status,source_item_id,created_at,updated_at)
+          VALUES (${randomUUID()},${randomUUID()},'Prepare a draft','Reviewed notes','ready',${source.id},now(),now())
+          RETURNING id,version`;
+        const [scout] =
+          await sql`SELECT id FROM agents WHERE template_id='scout'`;
+        const [previous] =
+          await sql`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,scenario,scope,status)
+          VALUES (${randomUUID()},${task.id},${scout.id},${randomUUID()},'draft','{}'::jsonb,'cancelled')
+          RETURNING id,version`;
+        const input = {
+          selection: "generalist",
+          requestId: randomUUID(),
+          questVersion: task.version,
+          goal: "Prepare a draft",
+          includeQuestNotes: true,
+          context: { quest: false, project: false },
+          items: [source],
+        };
+        const {
+          readGeneralistPreflightRequest,
+          readRunCommand,
+          readGeneralistAssignment,
+        } = await loaded.runInput();
+        assert.throws(
+          () => readGeneralistAssignment({ ...input, harnessId: "mock" }),
+          { status: 400 },
+        );
+        assert.throws(
+          () =>
+            readGeneralistAssignment({
+              ...input,
+              capabilityIds: ["external_action"],
+            }),
+          { status: 400 },
+        );
+        assert.throws(
+          () => readGeneralistAssignment({ ...input, selection: "auto" }),
+          { status: 409 },
+        );
+        const retry = {
+          action: "retry",
+          runId: previous.id,
+          version: previous.version,
+        };
+        const review = () =>
+          loaded.runs.getRunPreflight(
+            task.id,
+            readGeneralistPreflightRequest({ ...input, ...retry }),
+          );
+        const first = await review();
+        assert.deepEqual(first.scope.generalist, native);
+        assert.equal(first.scope.questNotes, "Reviewed notes");
+        assert.deepEqual(first.scope.capabilityIds, [
+          "read_library",
+          "write_draft",
+        ]);
+        assert.deepEqual(first.scope.items, [
+          { ...source, title: "Source", body: "x".repeat(4_000) },
+        ]);
+        assert.equal(first.scope.workflowPrompt.source, "owner");
+        assert.equal(first.scope.crewAssets, undefined);
+        const confirm = (preflightFingerprint) =>
+          loaded.runs.commandSimulation(
+            previous.id,
+            readRunCommand(
+              {
+                action: "retry",
+                requestId: input.requestId,
+                version: previous.version,
+                assignment: { ...input, preflightFingerprint },
+              },
+              true,
+            ),
+          );
+        const revised = { ...native, fingerprint: "b".repeat(64) };
+        await report(revised);
+        await assert.rejects(confirm(first.fingerprint), { status: 409 });
+        await report(undefined);
+        await assert.rejects(review(), { status: 409 });
+        await report(revised);
+        const current = await review();
+        const run = await confirm(current.fingerprint);
+        assert.deepEqual(await confirm(current.fingerprint), run);
+        const [saved] =
+          await sql`SELECT scope,previous_run_id,model FROM agent_runs WHERE id=${run.id}`;
+        assert.equal(saved.previous_run_id, previous.id);
+        assert.equal(saved.model, native.model);
+        assert.deepEqual(saved.scope.generalist, revised);
+        assert.equal(
+          saved.scope.acceptedPreflight.fingerprint,
+          current.fingerprint,
+        );
+      } finally {
+        loaded.restore();
+      }
+    }),
+);
+
+test(
+  "readiness requires the Generalist migration and accepts the fully migrated workspace",
   { skip: !canUseDatabase, timeout: 90_000 },
   () =>
     withDisposableDatabase("momentum_crew_ready", async ({ sql, url }) => {
@@ -19,7 +151,7 @@ test(
       try {
         const { GET } = await loaded.readiness();
         assert.equal((await GET()).status, 200);
-        await sql`DELETE FROM schema_migrations WHERE id='0073_crew_profiles_assets'`;
+        await sql`DELETE FROM schema_migrations WHERE id='0074_generalist_run_identity'`;
         assert.equal((await GET()).status, 503);
       } finally {
         loaded.restore();
@@ -318,6 +450,7 @@ async function importDal(databaseUrl) {
       harness: await jiti.import("../lib/harness.ts"),
       prompts: await jiti.import("../lib/db/prompts.ts"),
       readiness: () => jiti.import("../app/ready/route.ts"),
+      runInput: () => jiti.import("../lib/run-input.ts"),
       runs: await jiti.import("../lib/db/runs.ts"),
       workspace: await jiti.import("../lib/db/workspace.ts"),
       restore() {

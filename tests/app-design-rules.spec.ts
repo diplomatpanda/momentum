@@ -60,7 +60,6 @@ test("Tasks uses a second bottom rail and keeps planning tools and legacy links"
   await expect(
     page.getByRole("navigation", { name: "Quests views" }),
   ).toHaveCount(0);
-  const more = page.getByRole("button", { name: "More", exact: true }).first();
   const rail = page.getByRole("group", { name: "Task actions", exact: true });
   const create = rail.getByRole("button", { name: "Create item", exact: true });
   const hide = rail.getByRole("button", {
@@ -83,15 +82,9 @@ test("Tasks uses a second bottom rail and keeps planning tools and legacy links"
     page.getByRole("button", { name: /^(Board|List)$/ }),
   ).toHaveCount(0);
   await expect(create).toBeVisible();
-  await more.click();
-  const moreMenu = page.getByRole("group", { name: "More destinations" });
   await expect(
-    moreMenu.getByRole("link", { name: /^(Tasks|Projects|Quests)$/ }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("link", { name: "Tasks", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
-  await page.keyboard.press("Escape");
+    page.getByRole("link", { name: "Settings", exact: true }),
+  ).toHaveAttribute("href", "/settings");
 
   for (const width of [320, 393, 768, 1366]) {
     await page.setViewportSize({ width, height: 844 });

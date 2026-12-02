@@ -24,8 +24,8 @@ const previewValues: Record<string, string> = {
   context: "[source 1] Garden planning notes\n[ source 2 ] Supply list",
   quest_title: "Draft the supply checklist",
   goal: "Prepare a concise supply list for the planting day.",
-  companion_name: "Scout",
-  companion_role: "Research companion",
+  companion_name: "Generalist",
+  companion_role: "OpenCode Go generalist",
 };
 
 function renderPreview(body: string) {
@@ -163,8 +163,7 @@ export function QuestPromptEditor({
     >
       <h2 id="quest-prompt-heading">Quest assignment</h2>
       <p className="screen-description" id="quest-prompt-description">
-        Changes apply to future live quest runs across Crew. Edit companion
-        instructions in each Crew profile.
+        Changes apply to future task delegations handled by the Generalist.
       </p>
       <form
         className="workspace-form"

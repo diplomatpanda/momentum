@@ -15,6 +15,17 @@ test("retired workspace pages return 404", async ({ request }) => {
   }
 });
 
+test("Crew management routes are retired", async ({ request }) => {
+  for (const path of [
+    "/api/crew",
+    "/api/crew/assets",
+    "/api/crew/generalist/grants",
+  ]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(404);
+  }
+});
+
 test("retired pages are absent from offline navigation", async ({
   request,
 }) => {
@@ -32,6 +43,7 @@ test("retired pages are absent from offline navigation", async ({
     "work-session",
     "weekly-closeout",
     "runs",
+    "crew",
   ]) {
     expect(routeList).not.toContain(`"${route}"`);
   }

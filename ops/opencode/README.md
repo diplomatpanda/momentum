@@ -25,16 +25,11 @@ proxy route. The gateway caps ordinary drafts at 1,024 output tokens and
 reviewed Coordinator proposals at 3,072. Only the adapter's system instruction
 selects the Coordinator cap. The runner remains on the internal network.
 
-The runner image includes a reviewed Crew search plugin. It can search the
-Library snapshots from one confirmed assignment while built-in tools remain
-denied. Instruction, rule, Markdown skill, and text command assets are included
-in the Crew instructions.
-
-Go tool mode is off by default. Set `MOMENTUM_ENABLE_OPENCODE_GO_TOOLS=1` on
-both the worker and the gateway after qualifying the exact Go configuration
-with a synthetic tool round trip. Ordinary OpenCode Go text runs continue to
-use the text path. Local mode requires an inference model and chat template
-that support function calls.
+The Go configuration defines **Generalist** and its instructions in
+`opencode-go.json`. Momentum confirms the task scope and sends selected
+Library excerpts through the gateway. Generalist task sessions deny tools.
+The reviewed search plugin remains available for compatible historical
+scopes through the existing runtime contract.
 
 The connection check verifies the model catalog and transport. A subscription
 or quota error during a run fails that attempt. Validate with a synthetic
@@ -63,19 +58,12 @@ and fits the configured memory and context limits.
 
 ## Verify a connection
 
-Open a ready quest and choose **Assign quest**. The execution harness picker
-reports OpenCode availability after the worker verifies the pinned runner
-version, its dedicated deny-all agent, the configured model, and the inference
-server's readiness. If the option remains unavailable, check the Compose
-service state, configured model file, and worker heartbeat. Verify the native
-server responds to `/global/health` and the model to `/health` from inside the
-runner network. The app exposes short diagnostics instead of forwarding raw
-server errors.
-
-Enable **Ink & Quill** for the companion. Enable **Archive Key** to select
-linked Library items. Preview the selected sources before starting the run.
-OpenCode returns draft text for review. Accept the result to complete the
-quest, or request changes to save a linked attempt.
+Open a ready task and choose **Assign to Generalist**. The worker verifies the
+pinned runner version, registered agent, Go model, and deny-all tool policy.
+If unavailable, check the Compose service state and worker heartbeat. Verify
+the native server’s `/global/health` and `/agent` routes inside the runner
+network. Review the selected context before starting a draft. Accept the
+result to complete the task, or request changes to save a linked attempt.
 
 ## Isolation and limits
 

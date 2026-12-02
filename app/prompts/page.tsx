@@ -2,25 +2,23 @@ import Link from "next/link";
 import { QuestPromptEditor } from "../../components/quest-prompt-editor";
 import { getQuestAssignmentPrompt } from "../../lib/db/prompts";
 import { getWorkflowPromptCatalog } from "../../lib/db/prompts";
-import { getCrew } from "../../lib/db/crew";
 import { WorkflowPromptCatalog } from "../../components/workflow-prompt-catalog";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Prompts" };
 
 export default async function PromptsPage() {
-  const [prompt, catalog, crew] = await Promise.all([
+  const [prompt, catalog] = await Promise.all([
     getQuestAssignmentPrompt().catch(() => null),
     getWorkflowPromptCatalog().catch(() => []),
-    getCrew().catch(() => []),
   ]);
 
   return (
     <>
       <div className="screen-heading prompt-heading">
-        <h1>Prompts</h1>
-        <Link className="secondary-button" href="/crew">
-          Back to Crew
+        <h1>Task delegation</h1>
+        <Link className="secondary-button" href="/settings">
+          Back to Settings
         </Link>
       </div>
       {prompt ? (
@@ -35,7 +33,6 @@ export default async function PromptsPage() {
           initialPrompts={catalog.filter(
             (entry) => entry.key !== "quest-assignment",
           )}
-          companions={crew.map(({ id, name }) => ({ id, name }))}
         />
       )}
     </>

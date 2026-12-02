@@ -2,7 +2,7 @@
 
 ## Outcome
 
-Every assignment is understandable before it starts, recoverable when execution is interrupted, and reviewable when a result arrives. Companions retain their identity across harnesses. The shared improvements apply to MockAdapter, OpenCode, Codex, and any future approved adapter without adding a custom harness.
+Every assignment is understandable before it starts, recoverable when execution is interrupted, and reviewable when a result arrives. Generalist owns new task drafting on OpenCode Go. Historical companion and harness identities remain available in run history. The shared queue and review lifecycle support the other approved workflows.
 
 ## Current foundation
 

@@ -18,7 +18,7 @@ A private, single-user home for everything worth saving, doing, or delegating—
 1. Single-user first. Do not create teams, permissions matrices, invitations, or billing.
 2. Strong default progressive disclosure: one capture affordance; deeper options revealed on demand.
 3. Hideout is a weekly to-do list with checkable tasks, expandable quests, and inline task-agent reviews. Add and remove weekly work through individual task and review controls.
-4. Use standard desktop and bottom navigation. More contains Review, Crew, and Settings. Keep Workshop controls on companion profiles and Sync in Settings; do not add a global Workshop shortcut. Keep the camp free of map UI.
+4. Use standard desktop and bottom navigation with Hideout, Tasks, Scratch, Library, and Settings. Place Capture at the right edge of the desktop header and last in the mobile bar. Use Settings for Sync and the task delegation prompt, and keep the camp free of map UI.
 5. Keep cozy dark colors and character agents (Scout, Patch, Muse; Sage/Pip as later optional templates).
 6. Never force check-ins, streaks, daily quotas, or spendable currency. Starlight is cosmetic and awarded only for genuine milestones or completed tasks.
 7. Preserve original user text and source URLs. AI suggestions never silently overwrite user-authored content.

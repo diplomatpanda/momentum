@@ -162,17 +162,20 @@ async function integrationChecks() {
       "The browser suite skips screenshot capture and live harness checks. Worker and queue checks run separately.",
     );
     node([...playwright, "--workers=1"], browserEnv);
+    // Preflight admission is exercised against a synthetic Generalist
+    // heartbeat written by the test itself. It must not depend on the mock
+    // worker or a live OpenCode Go service.
+    node(
+      [...playwright, "tests/preflight-api.spec.ts", "--project=desktop"],
+      browserEnv,
+    );
     await sql`DELETE FROM worker_heartbeat WHERE id=1`;
     await withMockWorker(sql, browserEnv, () => {
       node(
         [
           ...playwright,
-          "tests/preflight-api.spec.ts",
           "tests/m17-movement.spec.ts",
           "tests/m25-guide-people.spec.ts",
-          "tests/run-recovery.spec.ts",
-          "tests/simulation-workflow.spec.ts",
-          "tests/cursor-availability.spec.ts",
           "--workers=1",
         ],
         {

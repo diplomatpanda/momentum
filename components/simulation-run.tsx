@@ -14,29 +14,30 @@ import {
 } from "react";
 import { Dialog, requestId } from "./camp";
 import { RunArtifact } from "./run-artifact";
-import { CURSOR_HARNESS } from "../lib/harness";
-import { autoAssignmentMode } from "../lib/assignment-matching";
 import {
   runStatusLabel,
   type Assignment,
   type AssignmentOptions,
   type RunPreflight,
   type RunDetail,
-  type RunScenario,
 } from "../lib/runs";
 
 type RunDetailPayload = RunDetail;
-type AgentOption = AssignmentOptions["agents"][number];
-type CapabilityId = Assignment["capabilityIds"][number];
+const generalistModelLabel = "DeepSeek V4.1 Flash";
+type GeneralistAssignment = {
+  selection: "generalist";
+  requestId?: string;
+  questVersion: number;
+  goal: string;
+  includeQuestNotes: boolean;
+  context?: NonNullable<Assignment["context"]>;
+  items: Pick<Assignment["items"][number], "id" | "version">[];
+  priorArtifactMode?: "full" | "excerpt" | "omit";
+  preflightFingerprint?: string;
+};
 type AssignmentValues = Pick<
   Assignment,
-  | "agentId"
-  | "goal"
-  | "includeQuestNotes"
-  | "items"
-  | "scenario"
-  | "harnessId"
-  | "priorArtifactMode"
+  "goal" | "includeQuestNotes" | "items" | "priorArtifactMode"
 > & {
   context?: NonNullable<Assignment["context"]>;
 };
@@ -44,15 +45,9 @@ type AssignmentValues = Pick<
 export type QuestSimulationAssignmentProps = {
   questId: string;
   disabledReason?: string;
-  liveAvailable?: boolean;
   label?: string;
   iconOnly?: boolean;
   onSaved?: (runId: string, companionName?: string) => void;
-};
-
-export type CrewSimulationAssignmentProps = {
-  agentId: string;
-  quests: { id: string; title: string; version: number; fit?: string[] }[];
 };
 
 const capabilityNames: Record<string, string> = {
@@ -73,16 +68,6 @@ const recoveryActionText = {
   retry: "Review the assignment and confirm a new attempt when youâ€™re ready.",
   open_quest: "Open the task to see its latest attempt.",
 };
-
-function defaultCapabilities(agent: AgentOption, selectedItemCount: number) {
-  const defaults: CapabilityId[] = agent.capabilityIds.includes("write_draft")
-    ? ["write_draft"]
-    : [];
-  if (selectedItemCount > 0 && agent.capabilityIds.includes("read_library")) {
-    defaults.push("read_library");
-  }
-  return defaults;
-}
 
 class ApiRequestError extends Error {
   constructor(
@@ -116,7 +101,8 @@ function AssignmentPreflightDetails({
 }: {
   preflight: RunPreflight;
 }) {
-  const { companion, harness, limits, approvals, scope } = preflight;
+  const { companion, limits, approvals, scope } = preflight;
+  const generalist = scope.generalist;
   const assignmentContext = scope.assignmentContext;
   const contextLabels = [
     scope.questNotes !== null ? "task notes" : null,
@@ -132,30 +118,13 @@ function AssignmentPreflightDetails({
     <>
       <dl className="simulation-preflight-summary">
         <div>
-          <dt>Runner</dt>
+          <dt>Agent</dt>
           <dd>
-            {harness.name}
-            {preflight.adapter.model ? ` Â· ${preflight.adapter.model}` : ""}
-            {preflight.adapter.version
-              ? ` Â· v${preflight.adapter.version}`
-              : ""}
+            Generalist
+            {` · ${generalistModelLabel}`}
+            {generalist?.version ? ` · v${generalist.version}` : ""}
           </dd>
         </div>
-        <div>
-          <dt>Companion</dt>
-          <dd>
-            {companion.name} Â· {companion.role} Â· v{companion.version}
-          </dd>
-        </div>
-        {harness.id === "opencode-go" && (
-          <div>
-            <dt>Destination</dt>
-            <dd>
-              OpenCode Go receives the prompt, selected context, and any Library
-              search excerpts.
-            </dd>
-          </div>
-        )}
         <div>
           <dt>Input limits</dt>
           <dd>
@@ -182,8 +151,12 @@ function AssignmentPreflightDetails({
       <div className="simulation-context-preview">
         <strong>Goal</strong>
         <pre>{scope.goal}</pre>
-        <strong>Companion instructions</strong>
-        <pre>{companion.instructions}</pre>
+        {companion.instructions && (
+          <>
+            <strong>Generalist instructions</strong>
+            <pre>{companion.instructions}</pre>
+          </>
+        )}
         {(scope.workflowPrompt ?? scope.assignmentPrompt) && (
           <details>
             <summary>Task delegation prompt</summary>
@@ -268,8 +241,6 @@ function AssignmentDialog({
   opener,
   onClose,
   initialQuestId,
-  initialAgentId,
-  quests,
   initialAssignment,
   initialFeedback,
   requiredFeedback = false,
@@ -282,8 +253,6 @@ function AssignmentDialog({
   opener: HTMLElement | null;
   onClose: () => void;
   initialQuestId?: string;
-  initialAgentId?: string;
-  quests?: { id: string; title: string; version: number; fit?: string[] }[];
   initialAssignment?: Partial<AssignmentValues>;
   initialFeedback?: string;
   requiredFeedback?: boolean;
@@ -298,13 +267,7 @@ function AssignmentDialog({
 }) {
   const router = useRouter();
   const freshAssignment = !commandAction && !initialAssignment;
-  const [questId, setQuestId] = useState(initialQuestId ?? "");
   const [options, setOptions] = useState<AssignmentOptions | null>(null);
-  const [agentId, setAgentId] = useState(
-    initialAssignment?.agentId ??
-      initialAgentId ??
-      (freshAssignment ? "auto" : ""),
-  );
   const [goal, setGoal] = useState(initialAssignment?.goal ?? "");
   const goalEdited = useRef(Boolean(initialAssignment?.goal));
   const [includeQuestNotes, setIncludeQuestNotes] = useState(
@@ -315,12 +278,6 @@ function AssignmentDialog({
   > | null>(initialAssignment?.context ?? null);
   const [itemIds, setItemIds] = useState<string[]>(
     initialAssignment?.items?.map((item) => item.id) ?? [],
-  );
-  const [scenario, setScenario] = useState<RunScenario>(
-    initialAssignment?.scenario ?? "draft",
-  );
-  const [harnessId, setHarnessId] = useState(
-    initialAssignment?.harnessId ?? "mock",
   );
   const [feedback, setFeedback] = useState(initialFeedback ?? "");
   const [priorArtifactMode, setPriorArtifactMode] = useState<
@@ -343,7 +300,7 @@ function AssignmentDialog({
   const requestKey = useRef<{
     signature: string;
     id: string;
-    confirmed?: Omit<Assignment, "requestId">;
+    confirmed?: GeneralistAssignment;
   } | null>(null);
 
   const loadOptions = useCallback(
@@ -361,24 +318,17 @@ function AssignmentDialog({
       setLoadingOptions(true);
       setError("");
       try {
-        const result = await apiJson<{ options: AssignmentOptions }>(
-          `/api/quests/${encodeURIComponent(nextQuestId)}/runs`,
-          { signal: controller.signal },
-        );
+        const result = await apiJson<{
+          options: AssignmentOptions;
+        }>(`/api/quests/${encodeURIComponent(nextQuestId)}/runs`, {
+          signal: controller.signal,
+        });
         if (optionsRequest.current?.sequence !== sequence) return;
         setOptions(result.options);
         setItemIds((current) =>
           current.filter((id) =>
             result.options.items.some((item) => item.id === id),
           ),
-        );
-        setAgentId((current) =>
-          (freshAssignment && current === "auto") ||
-          result.options.agents.some((agent) => agent.id === current)
-            ? current
-            : freshAssignment
-              ? "auto"
-              : (result.options.agents[0]?.id ?? ""),
         );
         if (freshAssignment && !goalEdited.current) {
           setGoal(result.options.quest.title);
@@ -415,53 +365,7 @@ function AssignmentDialog({
     if (preflight) reviewHeading.current?.focus();
   }, [preflight]);
 
-  const cursorStatus = options?.harnesses.find(
-    (harness) => harness.id === CURSOR_HARNESS.id && !harness.available,
-  );
-  const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
-  const [routingFit, setRoutingFit] = useState<{
-    key: string;
-    name: string;
-    specialties: string[];
-    unavailable: string | null;
-  } | null>(null);
-  const autoSelected = freshAssignment && agentId === "auto";
-  const autoMode =
-    autoSelected && options
-      ? autoAssignmentMode(options.agents, options.harnesses)
-      : null;
-  const effectiveHarnessId = freshAssignment
-    ? selectedAgent?.defaultHarnessId
-    : harnessId;
-  const selectedHarness = options?.harnesses.find(
-    (harness) => harness.id === effectiveHarnessId,
-  );
-  const fitKey =
-    autoSelected && autoMode && options ? options.quest.id + "|" + goal : "";
-  const fitId = options?.quest.id;
-  useEffect(() => {
-    if (!fitKey || !fitId) return;
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const response = await fetch("/api/quests/" + fitId + "/agent-fit", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ goal }),
-          signal: controller.signal,
-        });
-        if (response.ok) {
-          const fit = await response.json();
-          if (!controller.signal.aborted)
-            setRoutingFit({ ...fit, key: fitKey });
-        }
-      } catch {}
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [fitKey, fitId, goal]);
+  const generalist = options?.generalist;
   const selectedItems =
     options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
   const contextAvailability = options?.context ?? initialAssignment?.context;
@@ -479,33 +383,12 @@ function AssignmentDialog({
         ),
       }
     : undefined;
-  const capabilityIds =
-    selectedAgent && selectedHarness
-      ? defaultCapabilities(selectedAgent, selectedItems.length).filter((id) =>
-          selectedHarness.capabilities.includes(id),
-        )
-      : [];
-  const hasWriteDraft = capabilityIds.includes("write_draft");
-  const hasLibraryAccess =
-    !selectedItems.length || capabilityIds.includes("read_library");
-  const effectiveScenario = selectedHarness?.features.simulatedApproval
-    ? scenario
-    : "draft";
-  const supportsScenario =
-    effectiveScenario !== "approval" ||
-    selectedHarness?.features.simulatedApproval;
   const canSubmit = Boolean(
     !loadingOptions &&
     options?.workerAvailable &&
     !(freshAssignment && options?.disabledReason) &&
+    generalist &&
     options.quest.id &&
-    (autoSelected
-      ? autoMode
-      : selectedAgent &&
-        hasWriteDraft &&
-        hasLibraryAccess &&
-        selectedHarness?.available &&
-        supportsScenario) &&
     goal.trim() &&
     (!requiredFeedback || feedback.trim()),
   );
@@ -526,36 +409,17 @@ function AssignmentDialog({
     const selectedItemVersions = options.items
       .filter((item) => itemIds.includes(item.id))
       .map((item) => ({ id: item.id, version: item.version }));
-    const assignmentBody: Omit<Assignment, "requestId"> | null =
-      selectedAgent && selectedHarness
-        ? {
-            questVersion: options.quest.version,
-            agentId: selectedAgent.id,
-            agentVersion: selectedAgent.version,
-            goal: goal.trim(),
-            includeQuestNotes,
-            ...(selectedContext ? { context: selectedContext } : {}),
-            items: selectedItemVersions,
-            scenario: effectiveScenario,
-            capabilityIds,
-            harnessId: selectedHarness.id,
-            ...(requiredFeedback && options.priorDraftAvailable
-              ? { priorArtifactMode }
-              : {}),
-          }
-        : null;
-    const preflightBody = autoMode
-      ? {
-          selection: "auto",
-          executionMode: autoMode,
-          questVersion: options.quest.version,
-          goal: goal.trim(),
-          includeQuestNotes,
-          ...(selectedContext ? { context: selectedContext } : {}),
-          items: selectedItemVersions,
-        }
-      : assignmentBody;
-    if (!preflightBody) return;
+    const preflightBody: GeneralistAssignment = {
+      selection: "generalist",
+      questVersion: options.quest.version,
+      goal: goal.trim(),
+      includeQuestNotes,
+      ...(selectedContext ? { context: selectedContext } : {}),
+      items: selectedItemVersions,
+      ...(requiredFeedback && options.priorDraftAvailable
+        ? { priorArtifactMode }
+        : {}),
+    };
     pendingRef.current = true;
     setPending(true);
     setError("");
@@ -597,13 +461,9 @@ function AssignmentDialog({
                 }),
               },
             );
-        const resolvedAssignment = autoSelected
-          ? result.assignment
-          : assignmentBody;
-        if (!resolvedAssignment)
-          throw new Error("The assignment could not be resolved.");
         confirmedAssignment = {
-          ...resolvedAssignment,
+          ...preflightBody,
+          requestId: attempt.id,
           preflightFingerprint: result.preflight.fingerprint,
         };
         // Preserve the chosen companion and fingerprint if the enqueue reply is lost.
@@ -636,10 +496,7 @@ function AssignmentDialog({
         },
       );
       const savedRunId = result.run?.id ?? commandRunId ?? "";
-      const chosenCompanion =
-        options.agents.find(
-          (agent) => agent.id === confirmedAssignment?.agentId,
-        )?.name ?? selectedAgent?.name;
+      const chosenCompanion = "Generalist";
       onClose();
       if (onSaved) onSaved(savedRunId, chosenCompanion);
       else
@@ -672,57 +529,12 @@ function AssignmentDialog({
 
   return (
     <Dialog
-      title={
-        requiredFeedback
-          ? selectedHarness?.simulated === false
-            ? "Revise result"
-            : "Revise simulation"
-          : options?.harnesses.some(
-                (harness) => harness.available && !harness.simulated,
-              )
-            ? "Assign task"
-            : "Assign simulation"
-      }
+      title={requiredFeedback ? "Revise result" : "Assign to Generalist"}
       opener={opener}
       onClose={onClose}
       wide
-      initialFocus={quests ? 'select[aria-label="Task"]' : undefined}
     >
       <form className="simulation-form" onSubmit={submit}>
-        {(selectedHarness?.simulated || autoMode === "simulated") && (
-          <div className="simulation-form-intro">
-            <DemoBadge />
-            <p>
-              {autoSelected
-                ? "Auto will use a simulated local run."
-                : "This is a simulated local run."}
-            </p>
-          </div>
-        )}
-        {!preflight && quests && !options && (
-          <label className="simulation-field">
-            Task
-            <select
-              aria-label="Task"
-              value={questId}
-              onChange={(event) => {
-                setQuestId(event.target.value);
-                goalEdited.current = false;
-                setGoal("");
-                setOptions(null);
-                void loadOptions(event.target.value);
-              }}
-            >
-              <option value="">Choose a task</option>
-              {quests.map((quest) => (
-                <option key={quest.id} value={quest.id}>
-                  {quest.title}
-                  {quest.fit?.length ? " · " + quest.fit.join(", ") : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {loadingOptions && (
           <p className="simulation-muted" role="status">
             Loading optionsâ€¦
@@ -747,78 +559,21 @@ function AssignmentDialog({
                 </Link>
               </p>
             )}
-            {!freshAssignment && (
-              <label className="simulation-field">
-                Execution harness
-                <select
-                  aria-label="Execution harness"
-                  value={cursorStatus?.id === harnessId ? "" : harnessId}
-                  onChange={(event) => {
-                    const nextId = event.target.value;
-                    setHarnessId(nextId);
-                    const next = options.harnesses.find(
-                      (harness) => harness.id === nextId,
-                    );
-                    if (
-                      !next?.features.simulatedApproval &&
-                      scenario === "approval"
-                    ) {
-                      setScenario("draft");
-                    }
-                  }}
-                >
-                  {cursorStatus?.id === harnessId && (
-                    <option disabled value="">
-                      Choose an available harness
-                    </option>
-                  )}
-                  {options.harnesses
-                    .filter((harness) => harness !== cursorStatus)
-                    .map((harness) => (
-                      <option
-                        key={harness.id}
-                        value={harness.id}
-                        disabled={!harness.available}
-                      >
-                        {harness.name}
-                        {harness.available
-                          ? harness.model
-                            ? ` Â· ${harness.model}`
-                            : ""
-                          : " Â· unavailable"}
-                      </option>
-                    ))}
-                </select>
-                {selectedHarness &&
-                  selectedHarness !== cursorStatus &&
-                  !selectedHarness.available && (
-                    <span className="simulation-muted" role="status">
-                      {selectedHarness.reason ?? "This harness is unavailable."}
-                    </span>
-                  )}
-              </label>
-            )}
-            {freshAssignment &&
-              options.workerAvailable &&
-              selectedHarness &&
-              !selectedHarness.available && (
-                <p className="simulation-notice" role="status">
-                  {selectedHarness.reason ?? "This harness is unavailable."}
-                </p>
-              )}
-            {freshAssignment &&
-              options.workerAvailable &&
-              selectedAgent &&
-              !selectedHarness && (
-                <p className="simulation-notice" role="status">
-                  This companion&apos;s default harness is unavailable.
-                </p>
-              )}
-            {!freshAssignment && cursorStatus?.reason && (
-              <details className="simulation-muted">
-                <summary>Runner diagnostics</summary>
-                <p>{cursorStatus.reason}</p>
-              </details>
+            <div
+              className="simulation-option-banner"
+              aria-label="Selected agent"
+            >
+              <strong>Generalist</strong>
+              <span>
+                {generalistModelLabel}
+                {generalist?.version ? ` · v${generalist.version}` : ""}
+              </span>
+            </div>
+            {!generalist && (
+              <p className="simulation-notice" role="status">
+                {options.unavailableReason ??
+                  "Generalist is offline or not ready. Try again when it is available."}
+              </p>
             )}
             <label className="simulation-field">
               Goal
@@ -973,73 +728,6 @@ function AssignmentDialog({
                 </details>
               )}
             </fieldset>
-            <label className="simulation-field">
-              Companion
-              <select
-                aria-label="Companion"
-                value={agentId}
-                disabled={pending}
-                onChange={(event) => setAgentId(event.target.value)}
-              >
-                {freshAssignment ? (
-                  <option value="auto">Auto</option>
-                ) : (
-                  <option value="">Choose a companion</option>
-                )}
-                {options.agents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name} · v{agent.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {fitKey && routingFit?.key === fitKey && (
-              <p className="form-note" role="status">
-                Auto recommends {routingFit.name}
-                {routingFit.specialties?.length
-                  ? " · " + routingFit.specialties.join(", ")
-                  : " · available for this task"}
-                .{" "}
-                {routingFit.unavailable && (
-                  <>
-                    {routingFit.unavailable} is unavailable for this execution
-                    mode.
-                  </>
-                )}
-              </p>
-            )}
-            {autoSelected && options.workerAvailable && !autoMode && (
-              <p className="simulation-notice" role="status">
-                No available companion can write a draft.
-              </p>
-            )}
-            {!freshAssignment &&
-              selectedHarness?.features.simulatedApproval && (
-                <label className="simulation-field">
-                  Scenario
-                  <select
-                    aria-label="Scenario"
-                    value={scenario}
-                    onChange={(event) =>
-                      setScenario(event.target.value as "draft" | "approval")
-                    }
-                  >
-                    <option value="draft">Draft only</option>
-                    <option value="approval">Draft + simulated approval</option>
-                  </select>
-                </label>
-              )}
-            {!hasLibraryAccess && (
-              <p className="simulation-notice" role="status">
-                Choose a companion with Library access or clear the selected
-                items.
-              </p>
-            )}
-            {!supportsScenario && (
-              <p className="simulation-notice" role="status">
-                This harness does not support the selected approval scenario.
-              </p>
-            )}
           </>
         )}
         {preflight && (
@@ -1103,9 +791,7 @@ function AssignmentDialog({
                   ? "Review assignment"
                   : requiredFeedback
                     ? "Start revision"
-                    : selectedHarness?.simulated === false
-                      ? "Start execution"
-                      : "Start simulated run"}
+                    : "Start"}
           </button>
         </div>
       </form>
@@ -1116,7 +802,6 @@ function AssignmentDialog({
 export function QuestSimulationAssignment({
   questId,
   disabledReason,
-  liveAvailable = false,
   label,
   iconOnly = false,
   onSaved,
@@ -1137,7 +822,7 @@ export function QuestSimulationAssignment({
         {iconOnly ? (
           <Bot size={17} aria-hidden="true" />
         ) : (
-          (label ?? (liveAvailable ? "Assign task" : "Assign simulation"))
+          (label ?? "Assign to Generalist")
         )}
       </button>
       {successMessage && (
@@ -1158,47 +843,11 @@ export function QuestSimulationAssignment({
             onSaved
               ? (runId, companionName) => {
                   setStartedRun(runId);
-                  setSuccessMessage(
-                    companionName
-                      ? "Started with " + companionName + "."
-                      : "Assignment started.",
-                  );
+                  setSuccessMessage("Started with Generalist.");
                   onSaved(runId, companionName);
                 }
               : undefined
           }
-        />
-      )}
-    </>
-  );
-}
-
-export function CrewSimulationAssignment({
-  agentId,
-  quests,
-}: CrewSimulationAssignmentProps) {
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
-  return (
-    <>
-      <button
-        type="button"
-        className="secondary-button simulation-assign-button"
-        disabled={!quests.length}
-        onClick={(event) => setOpener(event.currentTarget)}
-      >
-        Assign to task
-      </button>
-      {!quests.length && (
-        <span className="simulation-disabled-note">
-          No ready tasks available.
-        </span>
-      )}
-      {opener && (
-        <AssignmentDialog
-          opener={opener}
-          onClose={() => setOpener(null)}
-          initialAgentId={agentId}
-          quests={quests}
         />
       )}
     </>
@@ -1516,13 +1165,10 @@ export function SimulationRun({
     const scope = payload?.run.scope;
     if (!scope) return undefined;
     return {
-      agentId: payload.run.agentId,
       goal: scope.goal,
       includeQuestNotes: scope.questNotes !== null,
       context: scope.assignmentContext?.selection,
       items: scope.items.map(({ id, version }) => ({ id, version })),
-      scenario: payload.run.scenario,
-      harnessId: payload.run.harnessId,
       priorArtifactMode: "full" as const,
     };
   }, [payload]);
@@ -1778,7 +1424,6 @@ export function SimulationRun({
       opener={revisionOpener}
       onClose={() => setRevisionOpener(null)}
       initialQuestId={run.questId}
-      initialAgentId={assignment.agentId}
       initialAssignment={assignment}
       requiredFeedback
       initialFeedback={
@@ -2204,7 +1849,6 @@ export function SimulationRun({
           opener={retryOpener}
           onClose={() => setRetryOpener(null)}
           initialQuestId={run.questId}
-          initialAgentId={assignment.agentId}
           initialAssignment={assignment}
           commandRunId={run.id}
           commandVersion={run.version}

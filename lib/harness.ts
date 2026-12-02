@@ -21,9 +21,18 @@ export type HarnessConnection = {
   version?: string;
   /** Exact reviewed executable Crew assets verified on this runner. */
   crewRuntimeKeys?: string[];
+  /** The sole hosted OpenCode task agent verified by the runner. */
+  generalist?: GeneralistDescriptor;
 };
 
 export type HarnessOption = HarnessDescriptor & HarnessConnection;
+
+export type GeneralistDescriptor = {
+  id: string;
+  model: string;
+  version: string;
+  fingerprint: string;
+};
 
 export const MOCK_HARNESS: HarnessDescriptor = {
   id: "mock",
