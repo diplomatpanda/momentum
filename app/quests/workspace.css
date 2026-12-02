@@ -1012,8 +1012,7 @@ a.workspace-tree-title {
   margin-top: 8px;
 }
 
-.task-tree-meta,
-.task-tree-count {
+.task-tree-meta {
   color: var(--muted);
   font-size: 0.78rem;
 }
@@ -1118,10 +1117,7 @@ ul.task-tree-list,
   flex: 1 1 6rem;
   min-height: 44px;
   min-width: 0;
-  overflow: hidden;
   color: var(--ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .task-tree-branch-row[data-sticky-rank] {
@@ -1151,16 +1147,14 @@ ul.task-tree-list,
   color: var(--task-tree-accent);
 }
 
-.task-tree-toggle > span:not(.task-tree-count):not(.task-tree-meta) {
+.task-tree-card-title {
+  display: -webkit-box;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task-tree-count {
-  flex: 0 0 auto;
-  margin-left: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .task-tree-actions {
@@ -1218,10 +1212,6 @@ ul.task-tree-list,
 
 .task-tree-task-title {
   font-weight: 650;
-  min-width: 0;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  white-space: nowrap !important;
 }
 
 .task-tree-task-path {

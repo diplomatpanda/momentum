@@ -351,12 +351,6 @@ function buildTree(
   return roots;
 }
 
-function countTasks(node: TaskTreeNode): number {
-  return node.kind === "task"
-    ? 1
-    : node.children.reduce((total, child) => total + countTasks(child), 0);
-}
-
 function withTasks(nodes: TaskTreeNode[]): TaskTreeNode[] {
   return nodes.flatMap((node): TaskTreeNode[] => {
     if (node.kind === "task") return [node];
@@ -1236,7 +1230,7 @@ function TreeNode({
             onKeyDown={navigateTree}
           >
             <ListTodo size={17} aria-hidden="true" />
-            <span className="task-tree-task-title">
+            <span className="task-tree-card-title task-tree-task-title">
               {highlighted(task.title, searchQuery)}
             </span>
             {searchQuery.trim() && node.path && (
@@ -1321,7 +1315,6 @@ function TreeNode({
   const stickyRank = stickyRanks[key];
   const childIndent = `${Math.max(8, 18 - depth * 2)}px`;
   const { title } = node;
-  const total = countTasks(node);
   const Icon =
     node.kind === "area" ? Boxes : node.kind === "project" ? Folder : Flag;
   return (
@@ -1357,7 +1350,9 @@ function TreeNode({
             }}
           >
             <Icon size={18} aria-hidden="true" />
-            <span title={title}>{title}</span>
+            <span className="task-tree-card-title" title={title}>
+              {title}
+            </span>
           </button>
         ) : (
           <>
@@ -1388,13 +1383,10 @@ function TreeNode({
               href={node.href!}
               title={title}
             >
-              {title}
+              <span className="task-tree-card-title">{title}</span>
             </Link>
           </>
         )}
-        <span className="task-tree-count">
-          {total} {total === 1 ? "task" : "tasks"}
-        </span>
         <div className="task-tree-actions">
           {node.kind === "group" && node.href && (
             <Link
