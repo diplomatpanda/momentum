@@ -130,6 +130,9 @@
   --baseBase: var(--surface);
   color: var(--ink);
 }
+.mdxeditor-popup-container.momentum-markdown-theme {
+  z-index: 60;
+}
 .markdown-note-editor .mdxeditor-toolbar {
   flex-wrap: wrap;
   overflow: visible;
