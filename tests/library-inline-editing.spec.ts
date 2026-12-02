@@ -6,13 +6,9 @@ test.beforeEach(async ({ baseURL }) => {
   test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
 });
 
-async function createNote(
-  request: APIRequestContext,
-  text: string,
-  context = "",
-) {
+async function createNote(request: APIRequestContext, text: string) {
   const response = await request.post("/api/library", {
-    data: { requestId: randomUUID(), text, context },
+    data: { requestId: randomUUID(), text },
   });
   expect(response.status()).toBe(201);
   return (await response.json()).item as {
@@ -25,11 +21,7 @@ test("activates title, note text, and tags into one shared draft", async ({
   page,
   request,
 }) => {
-  const item = await createNote(
-    request,
-    "A note that can be edited in place.",
-    "Initial context",
-  );
+  const item = await createNote(request, "A note that can be edited in place.");
   try {
     await page.goto(`/library/${item.id}`);
 

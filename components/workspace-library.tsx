@@ -185,16 +185,14 @@ function LibraryPicker({
           if (!response.ok)
             throw new Error("Library items could not be loaded.");
           const { items } = (await response.json()) as {
-            items: Array<
-              LibraryReference & { body?: string; userComment?: string | null }
-            >;
+            items: Array<LibraryReference & { body?: string }>;
           };
           const withExcerpts = items.map((item) => ({
             ...item,
             excerpt:
-              searchExcerpt(item.userComment, query) ??
               searchExcerpt(item.body, query) ??
-              (item.userComment || item.body || "").trim().slice(0, 240),
+              searchExcerpt(item.body, query) ??
+              (item.body || "").trim().slice(0, 240),
           }));
           if (!controller.signal.aborted)
             setResult({ query, items: withExcerpts });

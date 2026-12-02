@@ -15,10 +15,6 @@ import {
 } from "../../../../lib/db/library";
 import { normalizeTags, TagValidationError } from "../../../../lib/tags";
 import {
-  normalizeReviewPriority,
-  normalizeReviewStage,
-} from "../../../../lib/review-properties";
-import {
   isLibraryNoteSubtype,
   type LibraryNoteSubtype,
 } from "../../../../lib/library-note";
@@ -89,8 +85,6 @@ export async function PATCH(request: Request, context: Context) {
       typeof payload.title !== "string" ||
       !payload.title.trim() ||
       payload.title.length > 200 ||
-      !Object.prototype.hasOwnProperty.call(payload, "context") ||
-      (payload.context !== null && typeof payload.context !== "string") ||
       (payload.body !== undefined && typeof payload.body !== "string") ||
       (payload.noteSubtype !== undefined &&
         !isLibraryNoteSubtype(payload.noteSubtype)) ||
@@ -99,14 +93,8 @@ export async function PATCH(request: Request, context: Context) {
           payload.noteSubtypes.length > 5 ||
           !payload.noteSubtypes.every(isLibraryNoteSubtype)))
     )
-      return invalid(
-        "Provide a title, body when changing notes, and text context or null.",
-      );
-    if (
-      payload.title.includes("\0") ||
-      payload.body?.includes("\0") ||
-      payload.context?.includes("\0")
-    )
+      return invalid("Provide a title and body when changing notes.");
+    if (payload.title.includes("\0") || payload.body?.includes("\0"))
       return invalid("Library fields cannot contain null bytes.");
     let tags: string[] | undefined;
     if (Object.prototype.hasOwnProperty.call(payload, "tags")) {
@@ -123,26 +111,11 @@ export async function PATCH(request: Request, context: Context) {
       if (current.kind === "Link" && payload.body !== current.body)
         return invalid("A captured link URL cannot be replaced.");
     }
-    let reviewStage: string | null | undefined;
-    let reviewPriority: number | null | undefined;
-    try {
-      if (Object.hasOwn(payload, "reviewStage"))
-        reviewStage = normalizeReviewStage(payload.reviewStage);
-      if (Object.hasOwn(payload, "reviewPriority"))
-        reviewPriority = normalizeReviewPriority(payload.reviewPriority);
-    } catch (error) {
-      return invalid(
-        error instanceof Error ? error.message : "Invalid review properties.",
-      );
-    }
     const result = await updateContentItem(id, {
       version: payload.version,
       title: payload.title.trim(),
       body: payload.body,
-      context: payload.context,
       tags,
-      reviewStage,
-      reviewPriority,
       ...(payload.noteSubtype !== undefined
         ? { noteSubtype: payload.noteSubtype as LibraryNoteSubtype }
         : {}),

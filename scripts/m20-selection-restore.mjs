@@ -552,6 +552,13 @@ export async function restoreRecoveryBundle({
     await import("./m20-disposable-destination.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const validated = await validateSelectedBundle(bundleDirectory);
+  if (validated.retired)
+    return {
+      mode: "discarded",
+      reason: validated.retired,
+      recordCounts: validated.manifest.recordCounts,
+      recordsSha256: validated.manifest.recordsSha256,
+    };
   const records = applyRecoveryCompatibility(
     validated.records,
     validated.compatibility,

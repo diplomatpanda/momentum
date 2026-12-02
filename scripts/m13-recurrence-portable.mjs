@@ -10,7 +10,6 @@ import {
 import { dirname, join, resolve } from "node:path";
 import {
   canonicalJson,
-  deserializeRecurrenceProfile,
   RECURRENCE_PROFILE_FORMAT,
   RECURRENCE_PROFILE_VERSION,
   readRecurrenceProfileFromDatabase,
@@ -52,6 +51,43 @@ function timestamp(value, label) {
 
 function canonicalRecords(profile) {
   return `${profile.records.map((row) => canonicalJson(row)).join("\n")}\n`;
+}
+
+function normalizeLegacyProfile(profile) {
+  const normalized = {
+    ...profile,
+    records: profile.records.map((wrapper) => {
+      if (wrapper.type !== "recurrence_occurrence") return wrapper;
+      const workspace = wrapper.record.workspace;
+      if (!workspace || !Array.isArray(workspace.contentItems)) return wrapper;
+      const contentItems = workspace.contentItems.map((item) => {
+        const retired = new Set([
+          "context",
+          "userComment",
+          "originalUserComment",
+          "reviewStage",
+          "reviewPriority",
+          "user_comment",
+          "original_user_comment",
+          "review_stage",
+          "review_priority",
+        ]);
+        return Object.fromEntries(
+          Object.entries(item).filter(([key]) => !retired.has(key)),
+        );
+      });
+      return {
+        ...wrapper,
+        record: {
+          ...wrapper.record,
+          workspace: { ...workspace, contentItems },
+        },
+      };
+    }),
+  };
+  normalized.recordsSha256 = sha256(canonicalJson(normalized.records));
+  validateRecurrenceProfile(normalized);
+  return normalized;
 }
 
 export function buildRecurrenceBundle(profile, { generatedAt } = {}) {
@@ -122,30 +158,38 @@ export async function validateRecurrenceBundle(bundleDirectory) {
       "profile_checksum_mismatch",
       "recurrence profile checksum does not match manifest",
     );
-  const profile = deserializeRecurrenceProfile(text);
+  let rawProfile;
+  try {
+    rawProfile = JSON.parse(text);
+  } catch {
+    fail("invalid_bundle", "recurrence profile is not valid JSON");
+  }
+  if (canonicalJson(rawProfile) !== text)
+    fail("invalid_bundle", "recurrence profile is not canonical JSON");
+  const rawRecordsText = canonicalRecords(rawProfile);
+  const storedRecordsText = await readFile(join(root, "records.jsonl"), "utf8");
+  if (storedRecordsText !== rawRecordsText)
+    fail(
+      "records_mismatch",
+      "records.jsonl does not match the canonical profile",
+    );
+  if (sha256(rawRecordsText) !== manifest.recordsSha256)
+    fail(
+      "records_checksum_mismatch",
+      "recurrence records checksum does not match manifest",
+    );
+  const profile = normalizeLegacyProfile(rawProfile);
   if (profile.ownerKey !== manifest.ownerKey)
     fail("owner_mismatch", "recurrence profile owner does not match manifest");
   const recurrence = profile.records.find((row) => row.type === "recurrence");
   if (!recurrence || recurrence.record.id !== manifest.recurrenceId)
     fail("recurrence_mismatch", "bundle recurrence does not match manifest");
-  const recordsText = canonicalRecords(profile);
-  const storedRecordsText = await readFile(join(root, "records.jsonl"), "utf8");
-  if (storedRecordsText !== recordsText)
-    fail(
-      "records_mismatch",
-      "records.jsonl does not match the canonical profile",
-    );
-  if (sha256(recordsText) !== manifest.recordsSha256)
-    fail(
-      "records_checksum_mismatch",
-      "recurrence records checksum does not match manifest",
-    );
   if (manifest.recordCount !== profile.records.length)
     fail(
       "record_count_mismatch",
       "recurrence record count does not match manifest",
     );
-  return { root, manifest, profile, recordsText };
+  return { root, manifest, profile, recordsText: rawRecordsText };
 }
 
 async function assertCleanWorkspace(tx) {
@@ -415,13 +459,12 @@ async function insertContentItems(tx, records) {
   for (const item of items.values()) {
     await tx`
       INSERT INTO content_items
-        (id,owner_key,request_id,kind,title,body,original_url,user_comment,
-         original_body,original_user_comment,status,captured_at,archived_at,
+        (id,owner_key,request_id,kind,title,body,original_url,
+         original_body,status,captured_at,archived_at,
          created_at,updated_at,version,tags)
       VALUES
         (${item.id},'local',${item.requestId},${item.kind},${item.title},${item.body},
-         ${item.originalUrl},${item.userComment},${item.originalBody},
-         ${item.originalUserComment},${item.status},${item.capturedAt}::text::timestamptz,
+         ${item.originalUrl},${item.originalBody},${item.status},${item.capturedAt}::text::timestamptz,
          ${item.archivedAt}::text::timestamptz,${item.createdAt}::text::timestamptz,${item.updatedAt}::text::timestamptz,${item.version},
          ${tx.array(item.tags)})
     `;

@@ -7,13 +7,9 @@ test.beforeEach(async ({ baseURL }) => {
   test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
 });
 
-async function createItem(
-  request: APIRequestContext,
-  text: string,
-  context?: string,
-) {
+async function createItem(request: APIRequestContext, text: string) {
   const response = await request.post("/api/library", {
-    data: { text, context, requestId: randomUUID() },
+    data: { text, requestId: randomUUID() },
   });
   expect(response.status()).toBe(201);
   return (await response.json()).item;
@@ -27,17 +23,13 @@ test("saved-link metadata survives archive and restore on the original URL", asy
 }) => {
   const source = "https://EXAMPLE.test/reading/" + randomUUID() + "%2f";
   const original = "  " + source + "  ";
-  const item = await createItem(request, original, "  Original context  ");
+  const item = await createItem(request, original);
   const title = item.title;
-  const context = "  Compare the first pass with the corrected notes.  ";
   const path = "/library/" + item.id;
   const seeded = await request.patch("/api/library/" + item.id, {
     data: {
       version: item.version,
       title,
-      context,
-      reviewStage: null,
-      reviewPriority: null,
     },
   });
   expect(seeded.status()).toBe(200);
@@ -59,9 +51,8 @@ test("saved-link metadata survives archive and restore on the original URL", asy
   ).toBeVisible();
   expect(await page.locator(".capture-raw").textContent()).toBe(original);
   expect(
-    (await (await request.get(`/api/library/${item.id}`)).json()).item
-      .userComment,
-  ).toBe(context);
+    (await (await request.get(`/api/library/${item.id}`)).json()).item,
+  ).not.toHaveProperty("userComment");
   expect(
     await page
       .getByRole("link", { name: /open original url/i })
@@ -104,9 +95,8 @@ test("saved-link metadata survives archive and restore on the original URL", asy
       desktop.getByRole("heading", { name: title, exact: true }),
     ).toBeVisible();
     expect(
-      (await (await request.get(`/api/library/${item.id}`)).json()).item
-        .userComment,
-    ).toBe(context);
+      (await (await request.get(`/api/library/${item.id}`)).json()).item,
+    ).not.toHaveProperty("userComment");
   } finally {
     await other.close();
     await request.delete("/api/library/" + item.id);

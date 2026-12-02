@@ -27,8 +27,6 @@ type CanonicalNoteInput = {
   title: string;
   body: string;
   originalBody?: string;
-  userComment?: string | null;
-  originalUserComment?: string | null;
 };
 
 async function createCanonicalNoteInTransaction(
@@ -40,9 +38,9 @@ async function createCanonicalNoteInTransaction(
   const rows = await tx.unsafe<Record<string, unknown>[]>(
     `INSERT INTO content_items
       (id, owner_key, request_id, kind, title, body, original_body,
-       original_url, user_comment, original_user_comment, status,
+       original_url, status,
        captured_at, created_at, updated_at, version)
-     VALUES ($1, 'local', $2, 'Note', $3, $4, $5, NULL, $6, $7,
+     VALUES ($1, 'local', $2, 'Note', $3, $4, $5, NULL,
        'active', now(), now(), now(), 1)
      ON CONFLICT (request_id) DO NOTHING RETURNING *`,
     [
@@ -51,8 +49,6 @@ async function createCanonicalNoteInTransaction(
       input.title,
       input.body,
       input.originalBody ?? input.body,
-      input.userComment ?? null,
-      input.originalUserComment ?? input.userComment ?? null,
     ],
   );
   if (rows[0]) return { item: rows[0], created: true };
@@ -68,7 +64,6 @@ async function createCanonicalNoteInTransaction(
     row.title !== input.title ||
     row.body !== input.body ||
     (row.original_body ?? row.body) !== (input.originalBody ?? input.body) ||
-    row.user_comment !== (input.userComment ?? null) ||
     row.status !== "active"
   )
     throw new Error("Canonical Note request already binds different content.");

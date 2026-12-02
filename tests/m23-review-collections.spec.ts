@@ -348,6 +348,51 @@ test.describe("M23-03 manual review collections", () => {
       await sql.end();
     }
   });
+
+  test("retires generated preview and refresh actions", async ({ request }) => {
+    const created = await request.post("/api/collections", {
+      data: {
+        name: "M23 retired generated rule",
+        requestId: crypto.randomUUID(),
+      },
+    });
+    expect(created.status()).toBe(200);
+    const collection = (await created.json()).collection as {
+      id: string;
+      version: number;
+    };
+
+    try {
+      expect(
+        (
+          await request.post(
+            `/api/collections/${collection.id}/generated-preview`,
+            { data: { definition: {} } },
+          )
+        ).status(),
+      ).toBe(404);
+
+      const retiredAction = await request.post(
+        `/api/collections/${collection.id}/actions`,
+        {
+          data: {
+            requestId: crypto.randomUUID(),
+            action: "generated_refresh",
+            collectionVersion: collection.version,
+          },
+        },
+      );
+      expect(retiredAction.status()).toBe(400);
+      expect((await retiredAction.json()).error).toContain(
+        "Provide a request ID, action, and collection version",
+      );
+    } finally {
+      const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+      await sql`DELETE FROM review_collection_action_receipts WHERE collection_id=${collection.id}`;
+      await sql`DELETE FROM review_collections WHERE id=${collection.id}`;
+      await sql.end();
+    }
+  });
 });
 
 test("shows a retryable unavailable state on both collection routes without a database", async ({

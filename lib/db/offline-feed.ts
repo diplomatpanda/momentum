@@ -138,11 +138,6 @@ function project(
           body: String(row.body ?? ""),
           originalUrl:
             row.original_url == null ? null : String(row.original_url),
-          userComment:
-            row.user_comment == null ? null : String(row.user_comment),
-          reviewStage:
-            row.review_stage == null ? null : String(row.review_stage),
-          reviewPriority: numberValue(row.review_priority),
           tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
           status: String(row.status),
           capturedAt: requiredIso(row.captured_at),
@@ -573,7 +568,7 @@ function project(
 function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
   switch (kind) {
     case "library":
-      return sql`SELECT id,kind,title,body,original_url,user_comment,review_stage,review_priority,tags,status,captured_at,archived_at,created_at,updated_at,version FROM content_items WHERE owner_key='local' AND id=${id}`;
+      return sql`SELECT id,kind,title,body,original_url,tags,status,captured_at,archived_at,created_at,updated_at,version FROM content_items WHERE owner_key='local' AND id=${id}`;
     case "project_area":
       return sql`SELECT id,name,description,archived_at,created_at,updated_at,version FROM project_areas WHERE owner_key='local' AND id=${id}`;
     case "project":
@@ -686,7 +681,7 @@ export async function getOfflineRecord(
 function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
   switch (kind) {
     case "library":
-      return sql`SELECT id,kind,title,body,original_url,user_comment,review_stage,review_priority,tags,status,captured_at,archived_at,created_at,updated_at,version FROM content_items WHERE owner_key='local'`;
+      return sql`SELECT id,kind,title,body,original_url,tags,status,captured_at,archived_at,created_at,updated_at,version FROM content_items WHERE owner_key='local'`;
     case "project_area":
       return sql`SELECT id,name,description,archived_at,created_at,updated_at,version FROM project_areas WHERE owner_key='local'`;
     case "project":

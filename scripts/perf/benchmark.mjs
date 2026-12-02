@@ -274,11 +274,11 @@ async function seed(sql, size) {
       const url = isLink ? `https://example.invalid/benchmark/${offset}` : null;
       const tags = offset % 5 === 0 ? "{research,benchmark}" : "{benchmark}";
       rows.push(
-        `(${literal(id)},${literal(requestId)},${literal(isLink ? "Link" : "Note")},${literal(title)},${literal(body)},${url ? literal(url) : "NULL"},${literal("Synthetic benchmark context")},${literal(tags)},${literal(archived ? "archived" : "active")},${literal(now)},${archived ? literal(now) : "NULL"},${literal(now)},${literal(now)},1)`,
+        `(${literal(id)},${literal(requestId)},${literal(isLink ? "Link" : "Note")},${literal(title)},${literal(body)},${url ? literal(url) : "NULL"},${literal(tags)},${literal(archived ? "archived" : "active")},${literal(now)},${archived ? literal(now) : "NULL"},${literal(now)},${literal(now)},1)`,
       );
     }
     await sql.unsafe(
-      `INSERT INTO content_items (id,request_id,kind,title,body,original_url,user_comment,tags,status,captured_at,archived_at,created_at,updated_at,version) VALUES ${rows.join(",")}`,
+      `INSERT INTO content_items (id,request_id,kind,title,body,original_url,tags,status,captured_at,archived_at,created_at,updated_at,version) VALUES ${rows.join(",")}`,
     );
   }
   const agentId = "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a01";
@@ -574,7 +574,6 @@ async function measureApi(
             body: JSON.stringify({
               requestId,
               text: `${PREFIX} capture ${size}-${index}`,
-              context: "M6 benchmark",
             }),
           },
           M9_PROTOCOL ? { expectedStatuses: [201] } : undefined,
@@ -608,7 +607,6 @@ async function measureApi(
               body: JSON.stringify({
                 requestId,
                 text: `${PREFIX} capture ${size}-${index}`,
-                context: "M6 benchmark",
               }),
             },
             M9_PROTOCOL ? { expectedStatuses: [200] } : undefined,

@@ -8,7 +8,6 @@ import styles from "./scratch.module.css";
 type ScratchItem = {
   id: string;
   title: string;
-  context: string | null;
   version: number;
 };
 
@@ -275,7 +274,6 @@ export function ScratchItems({
               >
                 {item.title}
               </Link>
-              {item.context && <p>{item.context}</p>}
               <div
                 className={styles.actions}
                 role="group"

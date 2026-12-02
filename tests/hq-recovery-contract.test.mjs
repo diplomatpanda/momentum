@@ -149,19 +149,27 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
   );
 });
 
-test("legacy recovery profile hash remains stable after HQ schema additions", async () => {
+test("Library retirement fingerprints the reduced recovery profiles", async () => {
   const profile = await recoveryProfileContract();
   assert.equal(profile.version, 1);
   assert.equal(
     profile.hash,
-    "da99691b2ec62ea0209ec4ebb4709d01f4cad7bd7d900fad8452e77b5d9af99e",
+    "6119e457680d84bdb0589f44208c5f7e5605f6f33d19172c4601df83f09cecd7",
   );
+  for (const key of [
+    "user_comment",
+    "original_user_comment",
+    "review_stage",
+    "review_priority",
+  ])
+    assert.equal(profile.registry.get("content_items").fields[key], undefined);
+  assert.equal(profile.registry.has("review_collection_refresh_proofs"), false);
   const legacy = await recoveryProfileContract({
     legacyCompanionHarness: true,
   });
   assert.equal(
     legacy.hash,
-    "90fc986a2a3fc6f03e4424e41b2b351b12e7d122e6fe8353969df62b3fed3cac",
+    "d0a2ea82d0daea16fbe0943a6d489007ab30e7e860e9e5ee1f3969874dc4dc55",
   );
   assert.equal(
     legacy.registry.get("agents").fields.default_harness_id,

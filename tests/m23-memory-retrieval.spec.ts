@@ -22,18 +22,13 @@ type LibraryItem = {
   id: string;
   title: string;
   body: string;
-  userComment: string | null;
   version: number;
   status: "active" | "archived";
 };
 
-async function capture(
-  request: APIRequestContext,
-  text: string,
-  context?: string,
-) {
+async function capture(request: APIRequestContext, text: string) {
   const response = await request.post("/api/library", {
-    data: { text, context, requestId: randomUUID() },
+    data: { text, requestId: randomUUID() },
   });
   expect(response.status()).toBe(201);
   return (await response.json()).item as LibraryItem;
@@ -48,7 +43,6 @@ async function tag(
     data: {
       version: item.version,
       title: item.title,
-      context: item.userComment,
       tags,
     },
   });
@@ -162,11 +156,7 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
   const literalText = `Literal 100%_match-${marker}`;
   const leap = await tag(
     request,
-    await capture(
-      request,
-      `Leap garden note ${marker}`,
-      "Garden visit source context",
-    ),
+    await capture(request, `Leap garden note ${marker}`),
     ["memory", "memory/date/2028-02-29", scopeTag, exactTag],
   );
   const undated = await tag(
@@ -321,7 +311,6 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
         id,
         title,
         body: title,
-        userComment: null,
         version: 1,
         status: "active",
       });
@@ -488,11 +477,10 @@ test("rejects foreign endpoints and keeps canonical source links through the res
 }) => {
   test.setTimeout(120_000);
   const marker = randomUUID().replaceAll("-", "").slice(0, 12);
-  const originalContext = "Original memory context " + marker;
   const scopeTag = `m23-browser-${marker}`;
   const memory = await tag(
     request,
-    await capture(request, `Canonical memory ${randomUUID()}`, originalContext),
+    await capture(request, `Canonical memory ${randomUUID()}`),
     ["memory", scopeTag, "memory/date/2028-02-29"],
   );
   const source = await capture(request, `Source note [[${memory.title}]]`);
@@ -586,18 +574,10 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     await expect(
       page.getByRole("link", { name: memory.title, exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByText("Original context: " + originalContext, {
-        exact: true,
-      }),
-    ).toBeVisible();
     await page
       .getByRole("link", { name: "Open original", exact: true })
       .click();
     await expect(page).toHaveURL(`/library/${memory.id}`);
-    await expect(
-      page.getByText(originalContext, { exact: true }),
-    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: source.title, exact: true }),
     ).toHaveAttribute("href", `/library/${source.id}`);

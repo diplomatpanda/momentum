@@ -14,7 +14,6 @@ import type { WorkerResult } from "./types";
 import {
   parseEnrichmentSuggestion,
   SUGGESTION_BODY_LIMIT,
-  SUGGESTION_NOTE_LIMIT,
 } from "../lib/library-suggestion";
 import {
   isMovementLiveRunKind,
@@ -59,7 +58,6 @@ type LibraryItem = {
   status: string;
   title: string;
   body: string;
-  user_comment: string | null;
 };
 
 async function lockRun(tx: Sql, id: string) {
@@ -76,7 +74,7 @@ async function lockRun(tx: Sql, id: string) {
   if (!pointer) return null;
   if (pointer.run_kind === "library_enrichment") {
     const [item] = await tx<LibraryItem[]>`
-      SELECT id,version,status,title,body,user_comment FROM content_items
+      SELECT id,version,status,title,body FROM content_items
       WHERE id=${pointer.content_item_id} AND owner_key='local' FOR UPDATE
     `;
     const [run] = await tx<LiveRun[]>`
@@ -180,9 +178,7 @@ async function validate(
       item.id !== scope.items[0]?.id ||
       item.title !== scope.items[0]?.title ||
       scope.items.length !== 1 ||
-      item.body.slice(0, SUGGESTION_BODY_LIMIT) !== scope.items[0]?.body ||
-      (scope.questNotes !== null &&
-        scope.questNotes !== item.user_comment?.slice(0, SUGGESTION_NOTE_LIMIT))
+      item.body.slice(0, SUGGESTION_BODY_LIMIT) !== scope.items[0]?.body
     )
       throw new ExecutionStopped(
         "blocked",

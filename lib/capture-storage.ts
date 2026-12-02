@@ -1,7 +1,9 @@
 "use client";
 
 export const CAPTURE_DATABASE_NAME = "momentum-capture-outbox";
-export const CAPTURE_DATABASE_VERSION = 2;
+// Version 3 removes the retired Library context field from queued captures.
+// Existing rows are scrubbed during the upgrade before they can be replayed.
+export const CAPTURE_DATABASE_VERSION = 3;
 export const CAPTURES_STORE_NAME = "captures";
 export const TASKS_STORE_NAME = "tasks";
 
@@ -30,7 +32,22 @@ export function openCaptureDatabase(): Promise<IDBDatabase> {
     );
     request.onupgradeneeded = () => {
       const database = request.result;
-      ensureStore(database, CAPTURES_STORE_NAME);
+      const captures =
+        ensureStore(database, CAPTURES_STORE_NAME) ??
+        (database.objectStoreNames.contains(CAPTURES_STORE_NAME)
+          ? request.transaction?.objectStore(CAPTURES_STORE_NAME)
+          : undefined);
+      if (captures && request.transaction) {
+        const read = captures.getAll();
+        read.onsuccess = () => {
+          for (const value of read.result as Array<Record<string, unknown>>) {
+            if (!Object.hasOwn(value, "context")) continue;
+            const current = { ...value };
+            delete current.context;
+            captures.put(current);
+          }
+        };
+      }
       ensureStore(database, TASKS_STORE_NAME);
     };
     request.onsuccess = () => {

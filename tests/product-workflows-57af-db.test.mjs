@@ -80,9 +80,9 @@ test(
         try {
           await sql`
           INSERT INTO content_items
-            (id,request_id,kind,title,body,original_url,user_comment,status,captured_at,created_at,updated_at,version)
+            (id,request_id,kind,title,body,original_url,status,captured_at,created_at,updated_at,version)
           VALUES
-            (${sourceId},${sourceRequestId},'Link','Seeded source','Seeded source notes','https://example.test/source','Why this source matters','active',now(),now(),now(),1)
+            (${sourceId},${sourceRequestId},'Link','Seeded source','Seeded source notes','https://example.test/source','active',now(),now(),now(),1)
         `;
           await sql`
           INSERT INTO projects

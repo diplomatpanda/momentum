@@ -164,7 +164,7 @@ export default async function MemoriesPage({
           <div className="eyebrow">Saved material</div>
           <h1>Memories</h1>
           <p className="screen-description">
-            Active Library notes tagged memory, with their original context.
+            Active Library notes tagged memory.
           </p>
         </div>
         <Link className="secondary-button" href="/library">
@@ -379,11 +379,6 @@ export default async function MemoriesPage({
                   </details>
                 )}
                 <p className="memory-body">{item.body}</p>
-                {item.userComment && (
-                  <p className="memory-context">
-                    <strong>Original context:</strong> {item.userComment}
-                  </p>
-                )}
                 {item.originalUrl && (
                   <p className="memory-context">
                     <strong>Original source:</strong>{" "}
@@ -421,7 +416,6 @@ export default async function MemoriesPage({
                     version={item.version}
                     title={item.title}
                     body={item.body}
-                    context={item.userComment}
                     tags={item.tags}
                   />
                 )}

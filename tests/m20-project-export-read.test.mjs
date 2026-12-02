@@ -696,7 +696,7 @@ test(
 );
 
 test(
-  "0038 project export fails closed for linked review Stage and Priority values",
+  "0076 project export keeps linked notes without retired metadata",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {
     const { withDisposableDatabase } =
@@ -720,22 +720,17 @@ test(
         INSERT INTO project_library_items (project_id, item_id)
         VALUES (${projectId}, ${itemId})
       `;
-        const read = () =>
-          readSelectedProjectGraph(sql, projectId, {
-            generatedAt: "2026-01-06T00:00:00.000Z",
-          });
-        await read();
-        await sql`
-        UPDATE content_items
-        SET review_stage = 'ready', review_priority = 1
-        WHERE id = ${itemId}
-      `;
-        await assert.rejects(
-          read,
-          (error) =>
-            error instanceof UnsupportedReachableStateError &&
-            error.details.family === "generated_collection_properties" &&
-            error.details.ids.includes(itemId),
+        const graph = await readSelectedProjectGraph(sql, projectId, {
+          generatedAt: "2026-01-06T00:00:00.000Z",
+        });
+        const item = graph.rows.find(
+          (row) => row.type === "content_item" && row.id === itemId,
+        );
+        assert.ok(item);
+        const serialized = JSON.stringify(item);
+        assert.doesNotMatch(
+          serialized,
+          /userComment|reviewStage|reviewPriority|user_comment|review_stage|review_priority/,
         );
       },
     );

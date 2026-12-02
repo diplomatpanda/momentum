@@ -121,11 +121,11 @@ test(
         const sourceItemId = randomUUID();
         await sql`
           INSERT INTO content_items
-            (id,owner_key,request_id,kind,title,body,original_url,user_comment,
-             original_body,original_user_comment,tags,status,captured_at,created_at,updated_at,version)
+            (id,owner_key,request_id,kind,title,body,original_url,
+             original_body,tags,status,captured_at,created_at,updated_at,version)
           VALUES
             (${sourceItemId},'local',${randomUUID()},'Link','Linked source','Source body',
-             'https://example.test/research',NULL,'Source body',NULL,${sql.array(["research"])},
+             'https://example.test/research','Source body',${sql.array(["research"])},
              'active',${now},${now},${now},1)
         `;
         await sql`

@@ -404,7 +404,6 @@ export function OfflineWorkspace({
     "capture",
   );
   const [captureText, setCaptureText] = useState("");
-  const [captureContext, setCaptureContext] = useState("");
   const [undoItem, setUndoItem] = useState<CaptureLibraryItem | null>(null);
   const [deviceBusy, setDeviceBusy] = useState(false);
   const shellReadiness = useOfflineShellReady();
@@ -502,7 +501,6 @@ export function OfflineWorkspace({
     const result = await submitCapture({
       requestId: createBrowserRequestId(),
       text: captureText.trim(),
-      context: captureContext.trim() || undefined,
       kind: captureMode === "review" ? "Review" : "Scratch",
       quickCapture: true,
     });
@@ -511,7 +509,6 @@ export function OfflineWorkspace({
       setNotice("Saved to Library. Undo archives the new item.");
     } else setNotice(result.message);
     setCaptureText("");
-    setCaptureContext("");
     await refresh();
   }
   async function undoQuickCapture() {
@@ -824,7 +821,6 @@ export function OfflineWorkspace({
           requestId: capture.requestId,
           originRequestId: capture.originRequestId,
           text: capture.text,
-          context: capture.context,
           kind: capture.kind,
           quickCapture: capture.quickCapture,
           restoreGeneration: capture.restoreGeneration,
@@ -1043,9 +1039,7 @@ export function OfflineWorkspace({
             <CapturePanel
               mode={captureMode}
               text={captureText}
-              context={captureContext}
               onText={setCaptureText}
-              onContext={setCaptureContext}
               onSave={() => void saveQuickCapture()}
               onClose={() => setCaptureOpen(false)}
               undoItem={undoItem}
@@ -1099,7 +1093,6 @@ export function OfflineWorkspace({
                 const saved = await submitCapture({
                   requestId: item.requestId,
                   text: item.text,
-                  context: item.context,
                   kind: item.kind,
                   quickCapture: item.quickCapture,
                 });
@@ -1489,7 +1482,6 @@ function ScratchView({
             key={`capture:${capture.requestId}`}
           >
             <h3>{capture.text.slice(0, 100) || "Untitled capture"}</h3>
-            <p>{capture.context || "No context."}</p>
             <p className={styles.meta}>
               Device capture · {capture.status}
               {capture.lastError ? ` · ${capture.lastError}` : ""}
@@ -1527,9 +1519,7 @@ function valueOf(record: OfflineWorkspaceRecord, key: string) {
 function CapturePanel({
   mode,
   text,
-  context,
   onText,
-  onContext,
   onSave,
   onClose,
   undoItem,
@@ -1537,9 +1527,7 @@ function CapturePanel({
 }: {
   mode: "capture" | "task" | "review";
   text: string;
-  context: string;
   onText: (value: string) => void;
-  onContext: (value: string) => void;
   onSave: () => void;
   onClose: () => void;
   undoItem: CaptureLibraryItem | null;
@@ -1561,13 +1549,6 @@ function CapturePanel({
             autoFocus
             value={text}
             onChange={(event) => onText(event.target.value)}
-          />
-        </label>
-        <label>
-          Context
-          <input
-            value={context}
-            onChange={(event) => onContext(event.target.value)}
           />
         </label>
         <div className={styles.actions}>
@@ -1866,9 +1847,7 @@ function SearchView({
           </div>
         ))}
         {captures
-          .filter((capture) =>
-            `${capture.text} ${capture.context}`.toLowerCase().includes(needle),
-          )
+          .filter((capture) => capture.text.toLowerCase().includes(needle))
           .map((capture) => (
             <div key={capture.requestId} className={styles.treeRow}>
               <strong>{capture.text}</strong>

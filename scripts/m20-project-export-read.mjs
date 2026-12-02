@@ -17,8 +17,8 @@ import { splitReviewedImportMigrations } from "./vault/reviewed-migrations.mjs";
 
 const OWNER_KEY = "local";
 const RECURRENCE_MIGRATION = "0028_recurrence";
-const COORDINATOR_RECEIPT_MIGRATION = "0034_m17_coordinator_apply_receipts";
 const GENERATED_COLLECTION_MIGRATION = "0038_generated_collection_persistence";
+const COORDINATOR_RECEIPT_MIGRATION = "0034_m17_coordinator_apply_receipts";
 // M25 is held outside the authoritative migration directory while its
 // portability boundary is reviewed. A source may still have this additive
 // schema, but its People rows remain unsupported by this project profile.
@@ -109,9 +109,7 @@ function contentRecord(row) {
     title: row.title,
     body: row.body,
     originalUrl: row.original_url,
-    userComment: row.user_comment,
     originalBody: row.original_body,
-    originalUserComment: row.original_user_comment,
     tags: row.tags,
     status: row.status,
     capturedAt: iso(row.captured_at),
@@ -413,6 +411,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0070_m17_scope_restore_qualification",
   "0071_offline_restore_generation",
   "0072_scratch_task_receipt_provenance",
+  "0076_retire_library_metadata",
 ]);
 
 async function sourceRevision(tx) {
@@ -680,16 +679,6 @@ async function assertLaterSourceBoundary(
       "review_collection_membership",
       await tx`SELECT DISTINCT collection_id AS id FROM review_collection_members WHERE owner_key=${ownerKey} AND item_id = ANY(${itemIds}::uuid[]) ORDER BY id LIMIT 12`,
     ]);
-  if (revision >= Number(GENERATED_COLLECTION_MIGRATION.slice(0, 4)))
-    unsupported.push([
-      "generated_collection_properties",
-      await tx`
-        SELECT id FROM content_items
-        WHERE owner_key = ${ownerKey} AND id = ANY(${itemIds}::uuid[])
-          AND (review_stage IS NOT NULL OR review_priority IS NOT NULL)
-        ORDER BY id LIMIT 12
-      `,
-    ]);
   if (revision >= 26) {
     const selectedIds = [
       projectId,
@@ -878,8 +867,8 @@ async function readSnapshot(tx, projectId, ownerKey) {
   const uniqueItemIds = [...new Set(itemIds)];
   let contentItems = uniqueItemIds.length
     ? await tx`
-        SELECT id, owner_key, request_id, kind, title, body, original_url, user_comment,
-               original_body, original_user_comment, tags, status,
+        SELECT id, owner_key, request_id, kind, title, body, original_url,
+               original_body, tags, status,
                to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,
                to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,
                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
@@ -980,8 +969,8 @@ async function readSnapshot(tx, projectId, ownerKey) {
   );
   if (missingScopeItemIds.length) {
     const scopeItems = await tx`
-      SELECT id, owner_key, request_id, kind, title, body, original_url, user_comment,
-             original_body, original_user_comment, tags, status,
+      SELECT id, owner_key, request_id, kind, title, body, original_url,
+             original_body, tags, status,
              to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,
              to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,
              to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,

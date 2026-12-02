@@ -23,7 +23,6 @@ export type MemoryResult = {
   version: number;
   title: string;
   body: string;
-  userComment: string | null;
   originalUrl: string | null;
   tags: string[];
   capturedAt: string;
@@ -148,7 +147,6 @@ type MemoryRow = {
   version: number;
   title: string;
   body: string;
-  user_comment: string | null;
   original_url: string | null;
   tags: string[];
   captured_at: Date;
@@ -202,7 +200,6 @@ export async function retrieveMemories(
   const textMatch = sql`(
     c.title ILIKE ${pattern} ESCAPE '\\' OR
     c.body ILIKE ${pattern} ESCAPE '\\' OR
-    c.user_comment ILIKE ${pattern} ESCAPE '\\' OR
     c.original_url ILIKE ${pattern} ESCAPE '\\' OR
     ${tagTextMatch}
   )`;
@@ -213,7 +210,7 @@ export async function retrieveMemories(
       ELSE false END
   `;
   const rows = await sql<MemoryRow[]>`
-    SELECT c.id, c.version, c.title, c.body, c.user_comment, c.original_url, c.tags,
+    SELECT c.id, c.version, c.title, c.body, c.original_url, c.tags,
       c.captured_at, c.updated_at,
       ARRAY(
         SELECT memory_tag
@@ -382,7 +379,6 @@ export async function retrieveMemories(
         version: Number(row.version),
         title: String(row.title),
         body: String(row.body),
-        userComment: row.user_comment,
         originalUrl: row.original_url,
         tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
         capturedAt: new Date(row.captured_at).toISOString(),

@@ -374,9 +374,7 @@ function validateWorkspaceClosure(workspace, label) {
         "title",
         "body",
         "originalUrl",
-        "userComment",
         "originalBody",
-        "originalUserComment",
         "tags",
         "status",
         "capturedAt",
@@ -394,12 +392,7 @@ function validateWorkspaceClosure(workspace, label) {
     text(item.title, `${itemLabel}.title`);
     text(item.body, `${itemLabel}.body`);
     nullableString(item.originalUrl, `${itemLabel}.originalUrl`);
-    nullableString(item.userComment, `${itemLabel}.userComment`);
     nullableString(item.originalBody, `${itemLabel}.originalBody`);
-    nullableString(
-      item.originalUserComment,
-      `${itemLabel}.originalUserComment`,
-    );
     if (
       !Array.isArray(item.tags) ||
       item.tags.some((tag) => typeof tag !== "string")
@@ -1812,12 +1805,7 @@ function projectContentItem(row) {
     title: String(row.title),
     body: String(row.body),
     originalUrl: row.original_url == null ? null : String(row.original_url),
-    userComment: row.user_comment == null ? null : String(row.user_comment),
     originalBody: row.original_body == null ? null : String(row.original_body),
-    originalUserComment:
-      row.original_user_comment == null
-        ? null
-        : String(row.original_user_comment),
     tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
     status: String(row.status),
     capturedAt: databaseText(row.captured_at, "content item capturedAt"),
@@ -2473,8 +2461,8 @@ export async function readRecurrenceProfileFromDatabase(
       ];
       const contentRows = linkedContentItemIds.length
         ? await tx`
-            SELECT id,request_id,kind,title,body,original_url,user_comment,
-                   original_body,original_user_comment,tags,status,
+            SELECT id,request_id,kind,title,body,original_url,
+                   original_body,tags,status,
                    to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,
                    to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,
                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,

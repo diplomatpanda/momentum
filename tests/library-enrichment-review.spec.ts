@@ -33,7 +33,6 @@ test("applying confirmed suggestions preserves tags and creates one canonical li
       data: {
         version: item.version,
         title: item.title,
-        context: item.userComment,
         tags: ["user-tag"],
       },
     });

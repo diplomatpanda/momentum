@@ -15,14 +15,15 @@ test.describe("persistent Library API", () => {
     const requestId = crypto.randomUUID();
     const body = {
       text: "  https://Example.com/a%2Fb  ",
-      context: "  preserve this context  ",
       requestId,
     };
     const first = await request.post("/api/library", { data: body });
     expect(first.status()).toBe(201);
     const firstItem = (await first.json()).item;
     expect(firstItem.body).toBe(body.text);
-    expect(firstItem.userComment).toBe(body.context);
+    expect(firstItem).not.toHaveProperty("userComment");
+    expect(firstItem).not.toHaveProperty("reviewStage");
+    expect(firstItem).not.toHaveProperty("reviewPriority");
     expect(firstItem.originalUrl).toBe("https://Example.com/a%2Fb");
 
     const retry = await request.post("/api/library", { data: body });
@@ -82,7 +83,6 @@ test.describe("persistent Library API", () => {
     const requestId = crypto.randomUUID();
     const original = {
       text: "A note that can be refined",
-      context: "The first context",
       requestId,
     };
     const created = await request.post("/api/library", { data: original });
@@ -92,7 +92,6 @@ test.describe("persistent Library API", () => {
         version: item.version,
         title: "Refined note",
         body: "The refined note body",
-        context: "The refined context",
       },
     });
     expect(updated.status()).toBe(200);
@@ -100,9 +99,9 @@ test.describe("persistent Library API", () => {
     expect(edited.version).toBe(2);
     expect(edited.title).toBe("Refined note");
     expect(edited.body).toBe("The refined note body");
-    expect(edited.userComment).toBe("The refined context");
     expect(edited.originalBody).toBe(original.text);
-    expect(edited.originalUserComment).toBe(original.context);
+    expect(edited).not.toHaveProperty("userComment");
+    expect(edited).not.toHaveProperty("originalUserComment");
 
     const replay = await request.post("/api/library", { data: original });
     expect(replay.status()).toBe(200);
@@ -111,18 +110,17 @@ test.describe("persistent Library API", () => {
       data: {
         version: item.version,
         title: "Stale edit",
-        context: null,
       },
     });
     expect(stale.status()).toBe(409);
     expect((await stale.json()).item.version).toBe(2);
   });
 
-  test("replays an original capture whose first context was empty", async ({
+  test("replays an original capture after a title edit", async ({
     request,
   }) => {
     const original = {
-      text: "A note with no initial context " + crypto.randomUUID(),
+      text: "A note that can be replayed " + crypto.randomUUID(),
       requestId: crypto.randomUUID(),
     };
     const created = await request.post("/api/library", { data: original });
@@ -130,8 +128,7 @@ test.describe("persistent Library API", () => {
     const edited = await request.patch(`/api/library/${item.id}`, {
       data: {
         version: item.version,
-        title: "Context added later",
-        context: "Later context",
+        title: "Title added later",
       },
     });
     expect(edited.status()).toBe(200);
@@ -154,7 +151,6 @@ test.describe("persistent Library API", () => {
         data: {
           title: `${prefix}-title`,
           body: `body%_${prefix}`,
-          context: `alpha\u001fbeta-${prefix}`,
           version: item.version,
         },
       });
@@ -169,7 +165,7 @@ test.describe("persistent Library API", () => {
         );
       };
       expect(await found(`body%_${prefix}`)).toBe(true);
-      expect(await found(`alpha\u001fbeta-${prefix}`)).toBe(true);
+      expect(await found(`${prefix}-title`)).toBe(true);
       expect(await found(`${prefix}-titlebody`)).toBe(false);
       expect(await found(`${prefix}-title\u001fbody`)).toBe(false);
     } finally {
@@ -182,7 +178,6 @@ test.describe("persistent Library API", () => {
   }) => {
     const capture = {
       text: "https://example.com/immutable?x=1",
-      context: "Link context",
       requestId: crypto.randomUUID(),
     };
     const created = await request.post("/api/library", { data: capture });
@@ -192,7 +187,6 @@ test.describe("persistent Library API", () => {
         version: item.version,
         title: "Renamed link",
         body: "https://example.com/should-not-replace",
-        context: null,
       },
     });
     expect(rejectedLinkEdit.status()).toBe(400);
@@ -200,7 +194,6 @@ test.describe("persistent Library API", () => {
       data: {
         version: item.version,
         title: "Renamed link",
-        context: null,
       },
     });
     expect(edited.status()).toBe(200);
@@ -244,7 +237,7 @@ test.describe("persistent Library API", () => {
   }) => {
     const body = { text: "Validate input", requestId: crypto.randomUUID() };
     const invalid = await request.post("/api/library", {
-      data: { ...body, context: 42 },
+      data: { ...body, text: 42 },
     });
     expect(invalid.status()).toBe(400);
     const malformed = await request.post("/api/library", {
@@ -284,7 +277,7 @@ test.describe("persistent Library API", () => {
     expect(item.tags).toEqual([]);
     const itemPath = "/api/library/" + item.id;
     try {
-      const form = { version: item.version, title, context: null };
+      const form = { version: item.version, title };
       const invalid = await request.patch(itemPath, {
         data: { ...form, tags: ["bad\u0001tag"] },
       });

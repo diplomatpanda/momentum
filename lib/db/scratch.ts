@@ -16,7 +16,7 @@ export async function convertScratchItem(input: {
     if (input.target === "review") await lockMovementReview(tx);
 
     const [item] = await tx`
-      SELECT title, body, user_comment, kind, tags, status, version FROM content_items
+      SELECT title, body, kind, tags, status, version FROM content_items
       WHERE owner_key='local' AND id=${input.itemId}
       FOR UPDATE
     `;
@@ -37,9 +37,7 @@ export async function convertScratchItem(input: {
             itemId: input.itemId,
             title: String(item.title),
             scratch: {
-              notes: [item.body, item.user_comment]
-                .filter(Boolean)
-                .join("\n\n"),
+              notes: [item.body].filter(Boolean).join("\n\n"),
             },
           })
         : null;

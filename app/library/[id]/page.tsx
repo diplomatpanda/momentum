@@ -48,7 +48,6 @@ export default async function LibraryItemPage({
     title: item.title,
     body: item.body,
     originalUrl: item.originalUrl,
-    userComment: item.userComment,
     tags:
       "tags" in item && Array.isArray(item.tags)
         ? item.tags.filter((tag): tag is string => typeof tag === "string")

@@ -8,7 +8,9 @@ import { createBrowserRequestId } from "./browser-request-id";
  * replayed through the parent's mutation endpoint.
  */
 export const OFFLINE_WORKSPACE_DATABASE = "momentum-offline-workspace";
-export const OFFLINE_WORKSPACE_DATABASE_VERSION = 2;
+// Version 3 scrubs retired Library metadata and queued generated-collection
+// commands before an upgraded client can replay them.
+export const OFFLINE_WORKSPACE_DATABASE_VERSION = 3;
 export const OFFLINE_WORKSPACE_STORES = {
   records: "records",
   pending: "pending",
@@ -186,6 +188,41 @@ function objectRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const RETIRED_LIBRARY_KEYS = new Set([
+  "context",
+  "userComment",
+  "originalUserComment",
+  "reviewStage",
+  "reviewPriority",
+]);
+
+function stripRetiredLibraryKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripRetiredLibraryKeys);
+  const row = objectRecord(value);
+  if (!row) return value;
+  return Object.fromEntries(
+    Object.entries(row)
+      .filter(([key]) => !RETIRED_LIBRARY_KEYS.has(key))
+      .map(([key, nested]) => [key, stripRetiredLibraryKeys(nested)]),
+  );
+}
+
+function scrubOfflineRow(value: unknown): unknown {
+  const row = objectRecord(value);
+  if (!row) return value;
+  if (row.kind === "library") {
+    const scrubbed = stripRetiredLibraryKeys(row) as Record<string, unknown>;
+    if (Object.hasOwn(scrubbed, "payload"))
+      scrubbed.payload = stripRetiredLibraryKeys(scrubbed.payload);
+    if (Object.hasOwn(scrubbed, "base"))
+      scrubbed.base = stripRetiredLibraryKeys(scrubbed.base);
+    if (Object.hasOwn(scrubbed, "changes"))
+      scrubbed.changes = stripRetiredLibraryKeys(scrubbed.changes);
+    return scrubbed;
+  }
+  return value;
+}
+
 function numberVersion(value: unknown, fallback = 1) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
     ? value
@@ -288,6 +325,37 @@ function openDatabase(): Promise<IDBDatabase> {
           const keyPath = store === "outbox" ? "requestId" : "key";
           db.createObjectStore(store, { keyPath });
         }
+      }
+      const tx = request.transaction;
+      if (!tx) return;
+      for (const name of [
+        "records",
+        "archives",
+        "bootstrap",
+        "outbox",
+        "pending",
+      ]) {
+        if (!db.objectStoreNames.contains(name)) continue;
+        const store = tx.objectStore(name);
+        const read = store.getAll();
+        read.onsuccess = () => {
+          for (const value of read.result as Array<Record<string, unknown>>) {
+            if (name === "outbox" || name === "pending") {
+              if (
+                value.kind === "collection" &&
+                value.action === "generated_refresh"
+              ) {
+                const key = value.requestId ?? value.key;
+                if (typeof key === "string" || typeof key === "number")
+                  store.delete(key);
+                continue;
+              }
+              if (value.kind !== "library") continue;
+            }
+            const scrubbed = scrubOfflineRow(value) as Record<string, unknown>;
+            if (scrubbed !== value) store.put(scrubbed);
+          }
+        };
       }
     };
     request.onsuccess = () => {
@@ -1027,9 +1095,17 @@ export class OfflineWorkspaceClient {
     input: Omit<OfflineMutationOperation, "requestId"> & { requestId?: string },
   ) {
     const restoreGeneration = await this.restoreGeneration();
+    const libraryInput =
+      input.kind === "library"
+        ? {
+            ...input,
+            base: stripRetiredLibraryKeys(input.base),
+            changes: stripRetiredLibraryKeys(input.changes),
+          }
+        : input;
     const operation: OfflineMutationOperation = {
-      ...input,
-      requestId: input.requestId ?? createBrowserRequestId(),
+      ...libraryInput,
+      requestId: libraryInput.requestId ?? createBrowserRequestId(),
       ...(restoreGeneration ? { restoreGeneration } : {}),
     };
     if (isApprovalOperation(operation))

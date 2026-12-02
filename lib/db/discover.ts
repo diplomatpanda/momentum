@@ -8,7 +8,6 @@ export type DiscoverItem = {
   kind: string;
   body: string;
   originalUrl: string | null;
-  userComment: string | null;
   previewExcerpt: string | null;
   reason: DiscoverReason;
 };
@@ -26,7 +25,6 @@ function mapDiscover(
     kind: String(row.kind),
     body: String(row.body),
     originalUrl: row.original_url ? String(row.original_url) : null,
-    userComment: row.user_comment ? String(row.user_comment) : null,
     previewExcerpt: row.excerpt ? String(row.excerpt) : null,
     reason,
   };
@@ -46,7 +44,7 @@ async function selectDiscoverItem(
     : tx``;
   const linked =
     projectId || areaId
-      ? await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
+      ? await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, v.excerpt
       FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
       WHERE c.owner_key='local' AND c.status = 'active'
         AND (EXISTS (
@@ -86,7 +84,7 @@ async function selectDiscoverItem(
       : [];
   if (linked[0]) return mapDiscover(linked[0], "linked");
   const recent =
-    await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
+    await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, v.excerpt
     FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
     WHERE c.owner_key='local' AND c.status = 'active'
       AND NOT EXISTS (

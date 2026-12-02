@@ -72,9 +72,7 @@ const RECORD_FIELDS = {
     "title",
     "body",
     "originalUrl",
-    "userComment",
     "originalBody",
-    "originalUserComment",
     "tags",
     "status",
     "capturedAt",
@@ -165,6 +163,28 @@ const RECORD_FIELDS = {
   artifact: ["id", "runId", "body", "bodySha256", "createdAt", "provenance"],
   attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
 };
+
+// Schema v2 bundles were written before Library context and review metadata
+// were retired. They remain readable so restore can verify the signed bytes
+// before dropping those fields at the portability boundary.
+const LEGACY_CONTENT_ITEM_FIELDS = [
+  "id",
+  "requestId",
+  "kind",
+  "title",
+  "body",
+  "originalUrl",
+  "userComment",
+  "originalBody",
+  "originalUserComment",
+  "tags",
+  "status",
+  "capturedAt",
+  "archivedAt",
+  "createdAt",
+  "updatedAt",
+  "version",
+];
 
 const NOTE_RELATION_FIELDS = [
   "id",
@@ -368,8 +388,9 @@ function assertIso(value, label) {
     typeof value !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value) ||
     Number.isNaN(Date.parse(value))
-  )
+  ) {
     throw new Error(`${label} must be an exact UTC ISO timestamp`);
+  }
 }
 
 function assertTrailTimestamp(value, label) {
@@ -872,9 +893,7 @@ export function createSyntheticFixture() {
     title: "Synthetic source",
     body,
     originalUrl: "https://example.test/source",
-    userComment: "Keep the original source attached.",
     originalBody: null,
-    originalUserComment: null,
     tags: ["synthetic", "portable"],
     status: "active",
     capturedAt: timestamps.captured,
@@ -1390,9 +1409,7 @@ export function createSyntheticNoteRelationFixture({
       title: "Relation source",
       body: noteSourceBody,
       originalUrl: null,
-      userComment: null,
       originalBody: null,
-      originalUserComment: null,
       tags: ["synthetic", "relations"],
       status: "archived",
       capturedAt: timestamps.captured,
@@ -1408,9 +1425,7 @@ export function createSyntheticNoteRelationFixture({
       title: "Target note",
       body: "# Garden\nA preserved target.\n^garden-block\n",
       originalUrl: null,
-      userComment: null,
       originalBody: null,
-      originalUserComment: null,
       tags: ["synthetic", "target"],
       status: "archived",
       capturedAt: timestamps.captured,
@@ -1426,9 +1441,7 @@ export function createSyntheticNoteRelationFixture({
       title: "Alias candidate",
       body: "# Garden\nA second candidate.\n",
       originalUrl: null,
-      userComment: null,
       originalBody: null,
-      originalUserComment: null,
       tags: ["synthetic", "candidate"],
       status: "active",
       capturedAt: timestamps.captured,
@@ -1990,7 +2003,7 @@ function assertNoForbiddenKeys(value, path = "record") {
   }
 }
 
-function validateRecord(record, recordOrder) {
+function validateRecord(record, recordOrder, schemaVersion = SCHEMA_VERSION) {
   if (
     !recordOrder.includes(record.type) ||
     typeof record.id !== "string" ||
@@ -2007,14 +2020,17 @@ function validateRecord(record, recordOrder) {
       !validateMediaAttachmentRecord(record.record)) &&
     (record.type !== "quest" || !validateQuestGroupingRecord(record.record)) &&
     record.type !== "note_relation"
-  )
-    assertExactKeys(
-      record.record,
+  ) {
+    const fields =
       record.type === "project" && Object.hasOwn(record.record, "resumeQuestId")
         ? [...RECORD_FIELDS.project, "resumeQuestId"]
-        : RECORD_FIELDS[record.type],
-      record.type,
-    );
+        : record.type === "content_item" &&
+            schemaVersion === LEGACY_SCHEMA_VERSION &&
+            Object.hasOwn(record.record, "userComment")
+          ? LEGACY_CONTENT_ITEM_FIELDS
+          : RECORD_FIELDS[record.type];
+    assertExactKeys(record.record, fields, record.type);
+  }
   if (Object.hasOwn(record.record, "id") && record.id !== record.record.id)
     throw new Error(`${record.type} envelope ID does not match record ID`);
   if (
@@ -2542,7 +2558,9 @@ export function validateCanonicalRows(rows, manifest) {
     throw new Error("unsupported manifest contract");
   if (canonicalJson(manifest.recordOrder) !== canonicalJson(recordOrder))
     throw new Error("unsupported record order");
-  rows.forEach((row) => validateRecord(row, recordOrder));
+  rows.forEach((row) =>
+    validateRecord(row, recordOrder, manifest.schemaVersion),
+  );
   validateOrder(rows, recordOrder);
   const byType = validateReferences(rows);
   const counts = Object.fromEntries(

@@ -63,6 +63,17 @@ async function removeTaskPlanningSchema(sql) {
 // their triggers, foreign keys and representation columns cannot leak into an
 // older exact-schema simulation.
 async function removeOfflineSchema(sql) {
+  // The latest disposable schema also carries the OpenCode generalist and
+  // crew asset suffix. Historical restore fixtures must remove that suffix
+  // before asserting an older exact migration/table set.
+  await sql`DROP TABLE IF EXISTS crew_agent_assets, crew_assets CASCADE`;
+  await sql`ALTER TABLE agents
+    DROP COLUMN IF EXISTS profile_kind,
+    DROP COLUMN IF EXISTS archived_at`;
+  await sql`DELETE FROM agent_grants
+    WHERE agent_id='c624e67d-92b4-4c11-b0c5-8f4a581847d5'`;
+  await sql`DELETE FROM agents
+    WHERE id='c624e67d-92b4-4c11-b0c5-8f4a581847d5'`;
   await sql`DROP FUNCTION IF EXISTS momentum_offline_sync_capture() CASCADE`;
   await sql`DROP TABLE IF EXISTS offline_operation_receipts CASCADE`;
   await sql`DROP TABLE IF EXISTS attachment_upload_sessions CASCADE`;
@@ -83,7 +94,9 @@ async function removeOfflineSchema(sql) {
     '0065_offline_sync', '0066_image_storage_representations',
     '0067_attachment_upload_sessions', '0068_offline_operation_receipts',
     '0069_attachment_upload_wire_identity', '0070_m17_scope_restore_qualification',
-    '0071_offline_restore_generation', '0072_scratch_task_receipt_provenance'
+    '0071_offline_restore_generation', '0072_scratch_task_receipt_provenance',
+    '0073_crew_profiles_assets', '0074_generalist_run_identity',
+    '0075_generalist_prompt', '0076_retire_library_metadata'
   )`;
 }
 

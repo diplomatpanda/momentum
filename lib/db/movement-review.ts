@@ -120,15 +120,7 @@ function mapContentItem(row: Row): ContentItem {
     title: asText(row.title),
     body: asText(row.body),
     originalUrl: row.original_url == null ? null : asText(row.original_url),
-    userComment: row.user_comment == null ? null : asText(row.user_comment),
     originalBody: row.original_body == null ? null : asText(row.original_body),
-    originalUserComment:
-      row.original_user_comment == null
-        ? null
-        : asText(row.original_user_comment),
-    reviewStage: row.review_stage == null ? null : asText(row.review_stage),
-    reviewPriority:
-      row.review_priority == null ? null : Number(row.review_priority),
     tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
     status: asText(row.status) as "active" | "archived",
     capturedAt:
@@ -464,8 +456,8 @@ export async function importMovementReview(input: MovementReviewImportInput) {
         newCount++;
         contentId = crypto.randomUUID();
         const now = new Date().toISOString();
-        await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,original_url,user_comment,status,captured_at,created_at,updated_at,version)
-          VALUES (${contentId},${OWNER},${crypto.randomUUID()},'Review',${entry.rawText.slice(0, 200)},${entry.rawText},${entry.originalUrl},NULL,'active',${now},${now},${now},1)`;
+        await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,original_url,status,captured_at,created_at,updated_at,version)
+          VALUES (${contentId},${OWNER},${crypto.randomUUID()},'Review',${entry.rawText.slice(0, 200)},${entry.rawText},${entry.originalUrl},'active',${now},${now},${now},1)`;
         id = crypto.randomUUID();
         await tx`INSERT INTO movement_review_items (id,owner_key,content_item_id,source_id,source_checksum,source_version,occurrence_key,position,raw_text,checked,unresolved_reference,state)
           VALUES (${id},${OWNER},${contentId},${input.sourceId},${input.sourceChecksum},${input.sourceVersion},${entry.occurrenceKey},${entry.position},${entry.rawText},${entry.checked},${entry.unresolvedReference},${entry.checked ? "kept" : "pending"})`;
@@ -939,19 +931,13 @@ export async function captureMovementReview(input: {
         409,
       );
     const existing =
-      await tx`SELECT id,kind,body,user_comment,original_body,original_user_comment,status FROM content_items WHERE owner_key=${OWNER} AND request_id=${input.requestId} FOR UPDATE`;
+      await tx`SELECT id,kind,body,original_body,status FROM content_items WHERE owner_key=${OWNER} AND request_id=${input.requestId} FOR UPDATE`;
     if (existing[0]) {
       const existingItem = existing[0];
       if (
         existingItem.kind !== "Review" ||
         existingItem.status !== "active" ||
-        asText(existingItem.original_body ?? existingItem.body) !==
-          input.text ||
-        asText(
-          existingItem.original_body === null
-            ? existingItem.user_comment
-            : existingItem.original_user_comment,
-        ) !== asText(input.context)
+        asText(existingItem.original_body ?? existingItem.body) !== input.text
       )
         return null;
       return { itemId: asText(existingItem.id), created: false };
@@ -966,8 +952,8 @@ export async function captureMovementReview(input: {
           )
         : (input.tags ?? []);
     const inserted =
-      await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,original_url,user_comment,tags,status,captured_at,created_at,updated_at,version)
-      VALUES (${id},${OWNER},${input.requestId},'Review',${input.text.slice(0, 200)},${input.text},${extractOriginalUrl(input.text)},${input.context ?? null},${tags},'active',${now},${now},${now},1)
+      await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,original_url,tags,status,captured_at,created_at,updated_at,version)
+      VALUES (${id},${OWNER},${input.requestId},'Review',${input.text.slice(0, 200)},${input.text},${extractOriginalUrl(input.text)},${tags},'active',${now},${now},${now},1)
       ON CONFLICT (request_id) DO NOTHING RETURNING id`;
     if (!inserted[0]) return null;
     const review = await enqueueMovementReviewInTransaction(tx as WorkspaceTx, {
@@ -1013,7 +999,7 @@ export async function sendMovementReview(input: {
       return result;
     };
     const source =
-      await tx`SELECT id,title,body,kind,original_url,user_comment,status,version FROM content_items WHERE owner_key=${OWNER} AND id=${sourceItemId} FOR UPDATE`;
+      await tx`SELECT id,title,body,kind,original_url,status,version FROM content_items WHERE owner_key=${OWNER} AND id=${sourceItemId} FOR UPDATE`;
     if (!source[0]) throw new WorkspaceError("Library item not found.", 404);
     if (asText(source[0].status) !== "active")
       throw new WorkspaceError(

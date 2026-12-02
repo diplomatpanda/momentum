@@ -154,8 +154,7 @@ export async function searchLibrary(options: {
     tags: item.tags,
     updatedAt: item.updatedAt.toISOString(),
     ...(item.originalUrl ? { source: item.originalUrl } : {}),
-    searchSnippet:
-      searchExcerpt(item.body, query) ?? searchExcerpt(item.userComment, query),
+    searchSnippet: searchExcerpt(item.body, query),
   }));
   return { library: selected, limited: rows.length > selected.length };
 }
