@@ -405,6 +405,10 @@ test(
           "0070_m17_scope_restore_qualification",
           "0071_offline_restore_generation",
           "0072_scratch_task_receipt_provenance",
+          "0073_crew_profiles_assets",
+          "0074_generalist_run_identity",
+          "0075_generalist_prompt",
+          "0076_retire_library_metadata",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
@@ -472,35 +476,6 @@ test(
         title: "Renamed milestone",
       });
       assert.equal(renamed.completedAt, completed.completedAt);
-      const crewBeforeRestart = await (await fetch(base + "/api/crew")).json();
-      const scout = crewBeforeRestart.agents.find(
-        ({ templateId }) => templateId === "scout",
-      );
-      const grantsPath = `/api/crew/${scout.id}/grants`;
-      const initialGrants = await (await fetch(base + grantsPath)).json();
-      assert.deepEqual(initialGrants.requested, []);
-      const requestGrant = (capabilityId, version) =>
-        fetch(base + grantsPath, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", Origin: base },
-          body: JSON.stringify({ capabilityId, version, enabled: true }),
-        });
-      const unsupported = await requestGrant("external_action", scout.version);
-      assert.equal(unsupported.status, 200);
-      const storedGrant = await unsupported.json();
-      assert.deepEqual(storedGrant.requested, ["external_action"]);
-      assert.deepEqual(storedGrant.effective, []);
-      const draftGrant = await requestGrant(
-        "write_draft",
-        storedGrant.agent.version,
-      );
-      assert.equal(draftGrant.status, 200);
-      assert.deepEqual((await draftGrant.json()).effective, ["write_draft"]);
-      assert.equal(
-        (await requestGrant("unknown_tool", storedGrant.agent.version)).status,
-        400,
-      );
-
       const weeklyDate = "2040-05-07";
       const savedWeek = await fetch(
         base + "/api/weekly-shortlist?date=" + weeklyDate,
@@ -523,9 +498,6 @@ test(
       assert.equal(reopened.item.body, item.body);
       assert.equal(reopened.item.id, item.id);
       assert.deepEqual(reopened.item.tags, ["restart test"]);
-      const reopenedGrants = await (await fetch(base + grantsPath)).json();
-      assert.deepEqual(reopenedGrants.effective, ["write_draft"]);
-      assert.ok(reopenedGrants.requested.includes("external_action"));
       const projectView = await (
         await fetch(base + `/api/projects/${project.id}`)
       ).json();
