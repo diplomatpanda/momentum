@@ -71,6 +71,7 @@ const requiredMigrations = [
   "0071_offline_restore_generation",
   "0072_scratch_task_receipt_provenance",
   "0073_crew_profiles_assets",
+  "0074_generalist_run_identity",
 ];
 
 export async function GET() {

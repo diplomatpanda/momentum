@@ -10,7 +10,10 @@ export function crewSearchHooks(schema) {
   return {
     "chat.message": async ({ sessionID }, { message, parts }) => {
       clear(sessionID);
-      if (message.agent !== "momentum" || message.tools?.[name] !== true)
+      if (
+        !["momentum", "generalist"].includes(message.agent) ||
+        message.tools?.[name] !== true
+      )
         return;
       if (
         message.tools["*"] !== false ||
@@ -65,7 +68,7 @@ export function crewSearchHooks(schema) {
               : "";
           if (
             !scope ||
-            agent !== "momentum" ||
+            !["momentum", "generalist"].includes(agent) ||
             !query ||
             query.length > 200 ||
             Object.keys(args).length !== 1 ||

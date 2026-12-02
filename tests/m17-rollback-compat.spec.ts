@@ -165,11 +165,7 @@ test("prior runtime fences an active Movement row before processing a known ques
       version: 1,
     });
     const crew = await request.get("/api/crew");
-    const agents = (await crew.json()).agents as { templateId: string }[];
-    expect(agents).toHaveLength(5);
-    expect(
-      agents.some(({ templateId }) => templateId === "movement"),
-    ).toBeFalsy();
+    expect(crew.status()).toBe(404);
   } finally {
     await sql`DELETE FROM assistant_requests WHERE id=${assistantId}`;
     await sql`DELETE FROM projects WHERE id=${project.id}`;

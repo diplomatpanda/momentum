@@ -3,7 +3,8 @@ import {
   isWorkflowPromptKey,
   workflowPromptKeyForProductWorkflow,
 } from "./prompt-template";
-import { isHarnessId } from "./harness";
+import { isHarnessId, OPENCODE_GO_HARNESS } from "./harness";
+import { GENERALIST_AGENT_ID } from "./generalist";
 import { isItemId } from "./db/http";
 import {
   RUN_COMMANDS,
@@ -118,6 +119,49 @@ export function readAssignment(value: unknown): Assignment {
   };
 }
 
+/** Convert an owner task delegation into an internal assignment. Runner and grants
+ * never come from the browser. The DAL verifies their current server-side scope. */
+export function readGeneralistAssignment(value: unknown): Assignment {
+  const input = object(value);
+  if (input.selection !== "generalist")
+    throw new WorkspaceError(
+      "Reopen this task to review its Generalist assignment.",
+      409,
+    );
+  if (
+    [
+      "agentId",
+      "agentVersion",
+      "harnessId",
+      "capabilityIds",
+      "scenario",
+      "workflowPromptKey",
+      "generalist",
+    ].some((key) => Object.hasOwn(input, key))
+  )
+    invalid("Generalist and its permissions are set by Momentum.");
+  const items = readItems(input.items);
+  return readAssignment({
+    ...input,
+    items,
+    agentId: GENERALIST_AGENT_ID,
+    agentVersion: 1,
+    harnessId: OPENCODE_GO_HARNESS.id,
+    scenario: "draft",
+    capabilityIds: items.length
+      ? ["write_draft", "read_library"]
+      : ["write_draft"],
+    context: input.context ?? { quest: true, project: true },
+  });
+}
+
+export function readGeneralistPreflightRequest(
+  value: unknown,
+): PreflightRequest {
+  const input = object(value);
+  return readAssignmentPreflight(input, readGeneralistAssignment(input));
+}
+
 export type PreflightRequest = {
   assignment: Assignment;
   action: PreflightAction;
@@ -177,7 +221,13 @@ export function readPreflightRequest(
         : {}),
     };
   }
-  const assignment = readAssignment(input);
+  return readAssignmentPreflight(input, readAssignment(input));
+}
+
+function readAssignmentPreflight(
+  input: Record<string, unknown>,
+  assignment: Assignment,
+): PreflightRequest {
   const action = input.action;
   if (action === undefined) return { assignment, action: { action: "assign" } };
   if (action !== "retry" && action !== "revise")
@@ -209,7 +259,7 @@ export function readPreflightRequest(
   };
 }
 
-export function readRunCommand(value: unknown) {
+export function readRunCommand(value: unknown, useGeneralist = false) {
   const input = object(value);
   const { action, requestId, version, approvalId, note } = input;
   if (
@@ -224,9 +274,12 @@ export function readRunCommand(value: unknown) {
     invalid("Choose the pending approval first.");
   if (action === "revise" && !note?.trim())
     invalid("Describe what should change.");
+  const parseAssignment = useGeneralist
+    ? readGeneralistAssignment
+    : readAssignment;
   const assignment =
     action === "retry" || action === "revise"
-      ? readAssignment({ ...object(input.assignment), requestId })
+      ? parseAssignment({ ...object(input.assignment), requestId })
       : undefined;
   return {
     action: action as RunCommand,

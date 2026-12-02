@@ -22,13 +22,12 @@ export default async function RunPage({
 }) {
   const { id } = await params;
   const { list } = await searchParams;
-  const back = "/crew";
   if (!isItemId(id)) notFound();
   let kind: Awaited<ReturnType<typeof getRunKind>> = null;
   let metadata: Awaited<ReturnType<typeof getRetainedRunMetadata>> = null;
   try {
     kind = await getRunKind(id);
-    if (kind === "unsupported") metadata = await getRetainedRunMetadata(id);
+    metadata = await getRetainedRunMetadata(id);
   } catch {
     return (
       <main className="workspace-panel">
@@ -37,16 +36,30 @@ export default async function RunPage({
         <a className="secondary-button" href={"/runs/" + id}>
           Try again
         </a>
-        <Link href={back}>Back to Crew</Link>
+        <Link href="/tasks">Back to Tasks</Link>
       </main>
     );
   }
   if (!kind) notFound();
+  const movementRun =
+    kind === "assistant_guide" ||
+    kind === "assistant_guide_live" ||
+    kind === "assistant_briefing" ||
+    kind === "assistant_coordinator";
+  const back =
+    metadata?.origin ?? (movementRun ? "/movement/review" : "/tasks");
+  const backLabel = metadata?.origin?.startsWith("/tasks/")
+    ? "Back to task"
+    : metadata?.origin?.startsWith("/library/")
+      ? "Back to saved item"
+      : movementRun
+        ? "Back to Review"
+        : "Back to Tasks";
   return (
     <>
       <nav className="run-detail-navigation" aria-label="Run navigation">
         <Link className="simulation-previous-link" href={back}>
-          Back to Crew
+          {backLabel}
         </Link>
       </nav>
       {kind === "assistant_guide" ||

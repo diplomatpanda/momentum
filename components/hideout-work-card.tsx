@@ -448,7 +448,7 @@ function TaskCard({
                 task.status === "done" ? "Task completed" : undefined
               }
               iconOnly
-              label={`Delegate ${task.title} to Crew`}
+              label={`Assign ${task.title} to Generalist`}
               onSaved={() => void refresh()}
             />
           </div>

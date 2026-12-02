@@ -23,8 +23,8 @@ export async function POST(
   try {
     const json = await readJsonBody(request);
     if (json instanceof Response) return json;
-    const input = readRunCommand(json);
     const kind = await getRunKind(id);
+    const input = readRunCommand(json, kind === "quest");
     if (kind === "assistant_guide") {
       const run = await commandAssistantRun(id, input);
       return Response.json({ run });

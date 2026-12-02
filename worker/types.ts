@@ -1,4 +1,7 @@
-import type { CompanionInstructions } from "../lib/harness";
+import type {
+  CompanionInstructions,
+  GeneralistDescriptor,
+} from "../lib/harness";
 import type { GuidePeopleContext } from "../lib/db/people-agent-context";
 import type {
   AssignmentContextSnapshot,
@@ -44,6 +47,7 @@ export type RunScope = {
   questTitle: string;
   questNotes: string | null;
   assignmentContext?: AssignmentContextSnapshot;
+  generalist?: GeneralistDescriptor;
   crewAssets?: CrewAssetSnapshot[];
   items: RunScopeItem[];
   capabilityIds: string[];

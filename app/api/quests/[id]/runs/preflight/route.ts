@@ -1,15 +1,12 @@
 import { readJsonBody } from "../../../../../../lib/db/http";
-import {
-  getRunPreflight,
-  prepareRunPreflight,
-} from "../../../../../../lib/db/runs";
+import { getRunPreflight } from "../../../../../../lib/db/runs";
 import {
   isItemId,
   rejectCrossOriginWrite,
   workspaceMutationError,
   workspaceUnavailable,
 } from "../../../../../../lib/db/http";
-import { readPreflightRequest } from "../../../../../../lib/run-input";
+import { readGeneralistPreflightRequest } from "../../../../../../lib/run-input";
 
 export async function POST(
   request: Request,
@@ -23,12 +20,11 @@ export async function POST(
   try {
     const json = await readJsonBody(request);
     if (json instanceof Response) return json;
-    const input = readPreflightRequest(json);
-    const result =
-      "selection" in input
-        ? await prepareRunPreflight(id, input)
-        : { preflight: await getRunPreflight(id, input) };
-    return Response.json(result, { headers: { "Cache-Control": "no-store" } });
+    const input = readGeneralistPreflightRequest(json);
+    return Response.json(
+      { preflight: await getRunPreflight(id, input) },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) {
     if (error instanceof Error && !("status" in error))
       return workspaceUnavailable();

@@ -1,21 +1,21 @@
-import { test, expect } from "@playwright/test";
-test("More has no destination pins or section headings", async ({ page }) => {
+import { expect, test } from "@playwright/test";
+
+test("primary navigation keeps Settings direct and has no More/Crew destination", async ({
+  page,
+}) => {
   await page.goto("/");
-  const more = page
-    .getByRole("button", { name: "More", exact: true })
-    .filter({ visible: true });
-  await more.click();
-  const menu = page
-    .getByRole("group", { name: "More destinations" })
-    .filter({ visible: true });
+  const primary = page
+    .getByRole("complementary", { name: "Primary navigation" })
+    .or(page.getByRole("navigation", { name: "Main navigation" }));
   await expect(
-    menu.getByRole("link", { name: "Crew", exact: true }),
+    primary.getByRole("link", { name: "Settings", exact: true }),
   ).toBeVisible();
-  await expect(menu.locator("h3")).toHaveCount(0);
-  await expect(menu.getByRole("button")).toHaveCount(0);
-  await expect(menu.getByRole("link")).toHaveCount(3);
-  await expect(menu.getByRole("link", { name: "Settings" })).toBeVisible();
+  await expect(page.getByText("More", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Crew", exact: true }),
+  ).toHaveCount(0);
 });
+
 test("change the fixture surface state and reset its starting focus", async ({
   page,
 }) => {

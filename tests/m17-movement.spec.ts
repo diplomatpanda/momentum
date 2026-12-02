@@ -180,19 +180,9 @@ test("Movement guide replays one request, cites selected evidence, and never wri
   }
 });
 
-test("Movement identity is not exposed as a companion", async ({
-  baseURL,
-  request,
-}, testInfo) => {
-  test.skip(
-    !fixtureReady(baseURL, testInfo),
-    "Use a disposable local database, fixture worker, and equal TEST_DATABASE_URL/DATABASE_URL.",
-  );
+test("Movement has no public Crew inventory", async ({ request }) => {
   const response = await request.get("/api/crew");
-  expect(response.ok()).toBeTruthy();
-  const agents = (await response.json()).agents as { templateId: string }[];
-  expect(agents).toHaveLength(5);
-  expect(agents.some((agent) => agent.templateId === "movement")).toBeFalsy();
+  expect(response.status()).toBe(404);
 });
 
 test("Movement fails closed when a selected Library source becomes stale before dispatch", async ({

@@ -19,9 +19,9 @@ test("retired workflow pages return 404 and old digest settings stay dormant", a
     return route.fulfill({ json: { collected: true } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "More", exact: true }).click();
   await expect(
     page.getByRole("link", { name: /today’s review digest/i }),
   ).toHaveCount(0);
+  await expect(page.getByText("More", { exact: true })).toHaveCount(0);
   expect(digestRequests).toEqual([]);
 });

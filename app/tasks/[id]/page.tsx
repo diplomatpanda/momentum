@@ -88,10 +88,6 @@ export default async function TaskRoute({
   let disabledReason: string | undefined;
   if (!simulations) disabledReason = "Simulations are unavailable.";
   else disabledReason = simulations.options.disabledReason;
-  const liveAvailable =
-    simulations?.options.harnesses.some(
-      (harness) => harness.available && !harness.simulated,
-    ) ?? false;
   return (
     <QuestPage
       key={id}
@@ -147,16 +143,11 @@ export default async function TaskRoute({
         aria-labelledby="quest-simulations-heading"
       >
         <div className="workspace-heading">
-          <h2 id="quest-simulations-heading">
-            {liveAvailable || simulations?.runs.some((run) => !run.simulated)
-              ? "Agent runs"
-              : "Simulated runs"}
-          </h2>
+          <h2 id="quest-simulations-heading">Agent runs</h2>
           {!view.quest.archivedAt && (
             <QuestSimulationAssignment
               questId={id}
               disabledReason={disabledReason}
-              liveAvailable={liveAvailable}
             />
           )}
         </div>

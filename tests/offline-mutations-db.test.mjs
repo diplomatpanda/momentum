@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 import { withDisposableDatabase } from "./disposable-database.mjs";
@@ -181,51 +181,40 @@ test(
           "applied",
           JSON.stringify(revisedWorkflow),
         );
-        const [agent] =
-          await sql`UPDATE agents SET enabled=true,default_harness_id='mock' WHERE template_id='scout' RETURNING id,version`;
-        await sql`INSERT INTO worker_heartbeat(id,checked_at,harnesses) VALUES (1,now()+interval '30 seconds','[]'::jsonb) ON CONFLICT(id) DO UPDATE SET checked_at=EXCLUDED.checked_at,harnesses=EXCLUDED.harnesses`;
-        const { getWorkflowPrompt } = await jiti.import("../lib/db/prompts.ts");
-        const prompt = await getWorkflowPrompt("quest-assignment", agent.id);
         const intent = {
           ...change({}),
           action: "start",
           baseVersion: edit.record.version,
           base: edit.record.data,
-          changes: {
-            goal: "Draft the offline task",
-            selection: "manual",
-            executionMode: "simulated",
-            harnessId: "mock",
-            agentId: agent.id,
-            agentVersion: agent.version,
-            promptBody: prompt.body,
-            promptVersion: prompt.version,
-          },
+          changes: { goal: "Draft the offline task", selection: "auto" },
         };
-        assert.equal(
-          (
-            await send({
-              ...intent,
-              changes: {
-                ...intent.changes,
-                promptBody: "Changed while disconnected",
-              },
-            })
-          )[0].status,
-          "conflict",
+        const [requiresReview] = await send(intent);
+        assert.equal(requiresReview.status, "conflict");
+        assert.match(
+          requiresReview.message,
+          /review its Generalist assignment/,
         );
-        await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES (${agent.id},'write_draft',false) ON CONFLICT(agent_id,capability_id) DO UPDATE SET enabled=false`;
-        assert.notEqual((await send(intent))[0].status, "applied");
-        await sql`UPDATE agent_grants SET enabled=true WHERE agent_id=${agent.id} AND capability_id='write_draft'`;
-        const [accepted] = await send({ ...intent, requestId: randomUUID() });
-        assert.equal(accepted.status, "applied", JSON.stringify(accepted));
+        assert.equal(requiresReview.record.id, task.id);
         assert.equal(
-          (await send({ ...intent, requestId: accepted.requestId }))[0].runId,
-          accepted.runId,
+          (await sql`SELECT id FROM agent_runs WHERE quest_id=${task.id}`)
+            .length,
+          0,
         );
-        const [runs] =
-          await sql`SELECT count(*)::int AS n FROM agent_runs WHERE quest_id=${task.id}`;
-        assert.equal(runs.n, 1);
+        const { readOfflineCommand } = await jiti.import(
+          "../lib/db/offline-mutations.ts",
+        );
+        const { normalizedJson } = await jiti.import(
+          "../lib/offline-operation.ts",
+        );
+        const previousRunId = randomUUID();
+        const operationHash = createHash("sha256")
+          .update(normalizedJson(readOfflineCommand(intent)))
+          .digest("hex");
+        await sql`INSERT INTO offline_operation_receipts (owner_key,request_id,operation_hash,result)
+          VALUES ('local',${intent.requestId},${operationHash},${sql.json({ runId: previousRunId })})`;
+        const [replayed] = await send(intent);
+        assert.equal(replayed.status, "applied");
+        assert.equal(replayed.runId, previousRunId);
         const afterRestore = await POST(
           new Request("http://localhost/api/sync/mutations", {
             method: "POST",

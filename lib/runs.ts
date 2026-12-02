@@ -1,5 +1,9 @@
 import type { CapabilityId } from "./agent-policy";
-import type { CompanionInstructions, HarnessOption } from "./harness";
+import type {
+  CompanionInstructions,
+  GeneralistDescriptor,
+  HarnessOption,
+} from "./harness";
 import type { RunComparison, RunProvenance } from "./run-provenance";
 import type { GuidePeopleContext } from "./db/people-agent-context";
 import type { WorkflowPromptKey } from "./prompt-template";
@@ -59,6 +63,7 @@ export type RunScope = {
   questTitle: string;
   questNotes: string | null;
   assignmentContext?: AssignmentContextSnapshot;
+  generalist?: GeneralistDescriptor;
   crewAssets?: CrewAssetSnapshot[];
   items: ScopeItem[];
   capabilityIds: CapabilityId[];
@@ -166,6 +171,7 @@ export type RunDetail = {
 export type AssignmentOptions = {
   quest: { id: string; title: string; version: number; notes: string };
   context?: AssignmentContextSelection;
+  generalist?: GeneralistDescriptor;
   agents: {
     id: string;
     name: string;

@@ -1,11 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {
-  offlineAutoStart,
-  weeklyRefs,
-  updateWeeklyRefs,
-} from "../lib/offline-owner-actions";
+import { weeklyRefs, updateWeeklyRefs } from "../lib/offline-owner-actions";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { createBrowserRequestId } from "../lib/browser-request-id";
@@ -60,7 +56,6 @@ type View =
   | "collections"
   | "prompts"
   | "history"
-  | "crew"
   | "planning"
   | "device";
 type NodeKind = "area" | "project" | "quest" | "task";
@@ -99,7 +94,6 @@ const NAV: Array<[View, string, string]> = [
   ["collections", "Collections", "Saved lists"],
   ["prompts", "Prompts", "Templates"],
   ["history", "History", "Activity"],
-  ["crew", "Crew", "Read-only profiles"],
   ["planning", "Planning", "Recurrence tools"],
   ["device", "Device", "Sync and conflicts"],
 ];
@@ -124,7 +118,6 @@ const UNSUPPORTED: Record<
     "Collections need the connected workspace to load their canonical membership.",
   prompts:
     "Prompt templates remain read-only and are not cached on this device.",
-  crew: "Crew profiles are read-only offline. Connect to see the latest availability and permissions.",
   planning:
     "Planning previews require the connected workspace; no dates are created offline.",
 };
@@ -353,7 +346,7 @@ function viewFromPath(path: string): View {
   if (path.includes("library") || path.includes("collections"))
     return path.includes("collections") ? "collections" : "library";
   if (path.includes("people")) return "people";
-  if (path.includes("crew")) return "crew";
+  if (path.includes("crew")) return "tasks";
   if (path.includes("prompts")) return "prompts";
   if (path.includes("planning") || path.includes("recurrence"))
     return "planning";
@@ -750,15 +743,6 @@ export function OfflineWorkspace({
     );
   }
 
-  async function startTask(node: LocalNode) {
-    const intent = offlineAutoStart(records, node.id, node.title);
-    if (!intent || !node.base) {
-      setNotice("Download the task and enabled crew before queuing Start.");
-      return;
-    }
-    await mutate("quest", node.id, "start", node.version, intent, node.base);
-  }
-
   async function editRecord(
     record: OfflineWorkspaceRecord,
     changes: Record<string, unknown>,
@@ -1077,7 +1061,6 @@ export function OfflineWorkspace({
               onRestore={restoreNode}
               onWeek={toggleWeek}
               onMove={moveWeek}
-              onStart={startTask}
               onEdit={(record, changes) => {
                 const title = window.prompt(
                   "Task title",
@@ -1203,7 +1186,6 @@ export function OfflineWorkspace({
           {view === "prompts" && (
             <PromptView records={records} onEdit={editRecord} />
           )}
-          {view === "crew" && <CrewView records={records} />}
           {view === "planning" && (
             <OfflinePlanning records={records} mutate={mutate} />
           )}
@@ -1265,7 +1247,6 @@ function TaskView({
   onRestore,
   onWeek,
   onMove,
-  onStart,
   onEdit,
 }: {
   view: View;
@@ -1278,7 +1259,6 @@ function TaskView({
   onRestore: (node: LocalNode) => void;
   onWeek: (node: LocalNode) => void;
   onMove: (node: LocalNode, direction: -1 | 1) => void;
-  onStart: (node: LocalNode) => void;
   onEdit: (
     record: OfflineWorkspaceRecord,
     changes: Record<string, unknown>,
@@ -1347,9 +1327,13 @@ function TaskView({
               <button type="button" onClick={() => onWeek(node)}>
                 {node.weekly ? "Remove from week" : "Add to week"}
               </button>
-              <button type="button" onClick={() => onStart(node)}>
-                Queue start
-              </button>
+              <Link
+                className={styles.button}
+                href={`/tasks/${node.id}`}
+                prefetch={false}
+              >
+                Review assignment online
+              </Link>
               <button
                 type="button"
                 onClick={() => onMove(node, -1)}
@@ -1793,8 +1777,11 @@ function SearchView({
   onOpen: (view: View) => void;
 }) {
   const needle = query.toLowerCase();
-  const items = records.filter((record) =>
-    JSON.stringify(record.payload).toLowerCase().includes(needle),
+  const items = records.filter(
+    (record) =>
+      record.kind !== "crew" &&
+      !(record.kind === "prompt" && valueOf(record, "companionId")) &&
+      JSON.stringify(record.payload).toLowerCase().includes(needle),
   );
   return (
     <section className={styles.panel}>
@@ -1845,13 +1832,11 @@ function SearchView({
                     ? "library"
                     : record.kind === "person"
                       ? "people"
-                      : record.kind === "crew"
-                        ? "crew"
-                        : record.kind === "prompt"
-                          ? "prompts"
-                          : record.kind === "review_collection"
-                            ? "collections"
-                            : "history",
+                      : record.kind === "prompt"
+                        ? "prompts"
+                        : record.kind === "review_collection"
+                          ? "collections"
+                          : "history",
                 )
               }
             >
@@ -2023,13 +2008,14 @@ function PromptView({
     changes: Record<string, unknown>,
   ) => void;
 }) {
-  const prompts = records.filter((record) => record.kind === "prompt");
+  const prompts = records.filter(
+    (record) => record.kind === "prompt" && !valueOf(record, "companionId"),
+  );
   return (
     <section className={styles.panel}>
       <h2>Assignment prompts ({prompts.length})</h2>
       <p className={styles.subtle}>
-        Editing queues a versioned prompt update. Starting a task requires a
-        non-empty cached body.
+        Editing queues a versioned prompt update. Review assignments online.
       </p>
       <ul className={styles.scratchList}>
         {prompts.map((record) => (
@@ -2058,40 +2044,6 @@ function PromptView({
       </ul>
       {!prompts.length && (
         <p className={styles.empty}>No prompt records are replicated.</p>
-      )}
-    </section>
-  );
-}
-function CrewView({ records }: { records: OfflineWorkspaceRecord[] }) {
-  const crew = records.filter((record) => record.kind === "crew");
-  return (
-    <section className={styles.panel}>
-      <h2>Crew profiles ({crew.length})</h2>
-      <p className={styles.subtle}>
-        Read-only profile copies. Availability and permissions are validated by
-        the server at start.
-      </p>
-      <ul className={styles.scratchList}>
-        {crew.map((record) => (
-          <li className={styles.scratchItem} key={record.id}>
-            <h3>{String(valueOf(record, "name") ?? record.id)}</h3>
-            <p>
-              {String(valueOf(record, "role") ?? "Companion")} ·{" "}
-              {valueOf(record, "enabled") === true ? "Enabled" : "Disabled"}
-            </p>
-            <p>{String(valueOf(record, "purpose") ?? "No purpose cached.")}</p>
-            <p className={styles.meta}>
-              Specialties:{" "}
-              {Array.isArray(valueOf(record, "specialties"))
-                ? (valueOf(record, "specialties") as unknown[]).join(", ") ||
-                  "none"
-                : "none"}
-            </p>
-          </li>
-        ))}
-      </ul>
-      {!crew.length && (
-        <p className={styles.empty}>No crew profiles are cached.</p>
       )}
     </section>
   );
@@ -2236,9 +2188,11 @@ function DeviceView({
               </div>
               {mutation && (
                 <>
-                  <button type="button" onClick={() => onRetry(mutation)}>
-                    Retry
-                  </button>
+                  {mutation.action !== "start" && (
+                    <button type="button" onClick={() => onRetry(mutation)}>
+                      Retry
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onCancel(mutation.requestId)}
@@ -2252,13 +2206,21 @@ function DeviceView({
                   Retry
                 </button>
               )}
-              {entry.status === "conflict" && mutation && (
-                <button type="button" onClick={() => onResolve(mutation)}>
-                  Use latest + retry
-                </button>
-              )}
+              {entry.status === "conflict" &&
+                mutation &&
+                mutation.action !== "start" && (
+                  <button type="button" onClick={() => onResolve(mutation)}>
+                    Use latest + retry
+                  </button>
+                )}
               {entry.status === "conflict" && (
-                <Link className={styles.button} href="/" prefetch={false}>
+                <Link
+                  className={styles.button}
+                  href={
+                    mutation?.action === "start" ? `/tasks/${mutation.id}` : "/"
+                  }
+                  prefetch={false}
+                >
                   Review online
                 </Link>
               )}

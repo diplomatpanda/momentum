@@ -2,7 +2,7 @@
 
 Momentum saves Library captures, projects, milestones, tasks, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
 
-Crew saves companions and their default harnesses. Workshop saves their permissions. OpenCode Go is the default for companions. The local worker can also run deterministic simulations. Open `/fixtures` for the isolated example gallery.
+Task assignments use Generalist on the isolated OpenCode Go runner. Momentum manages delegation and review. Open `/fixtures` for the isolated example gallery.
 
 ## Run locally
 
@@ -12,7 +12,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Archived with an Undo action. Open **More** to reach Crew, the Review queue, and Settings.
+**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Archived with an Undo action.
 
 After converting a Scratch item to a Task, add it to This Week from Tasks or from its detail page. Hideout shows how many directly listed tasks are complete.
 
@@ -40,7 +40,7 @@ remain ordinary saved links. The reviewed migration keeps a recovery copy of fil
 Use **Library → More in Library → Unresolved note links** to inspect an authored
 reference and its known candidates before deciding how it should be mapped.
 
-Open **More → Settings → Backups** to check verified backup contents and the last successful restore drill. Device-only captures remain available from **Settings → Sync** until they are confirmed by the workspace.
+Open **Settings → Backups** to check verified backup contents and the last successful restore drill. Device-only captures remain available from **Settings → Sync** until they are confirmed by the workspace.
 
 ## Review a saved collection
 
@@ -53,7 +53,7 @@ the filter and returns later.
 
 ## Work through a review list
 
-Open **More → Review queue** or **Library → Review items
+Open **Library → Review items
 → Start reviewing**. Choose **Review** on a Scratch item to add it to the
 queue. Review items also appear in Library and global Search.
 
@@ -73,7 +73,7 @@ Use the private HTTPS address from the Unraid runbook and trust the verified pub
 
 ## Work offline and sync
 
-Open Momentum on its private HTTPS address while connected to prepare this browser. **More → Settings → Sync** shows download progress, pending edits, restore-paused captures and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. If the private server does not respond within three seconds, the app opens its cached offline workspace even when the device still has internet access. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
+Open Momentum on its private HTTPS address while connected to prepare this browser. **Settings → Sync** shows download progress, pending edits, restore-paused captures and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. If the private server does not respond within three seconds, the app opens its cached offline workspace even when the device still has internet access. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
 
 The [offline workspace decision](docs/adr/0046-offline-workspace-and-images.md) describes storage, queued assignment checks and original-image recovery.
 
@@ -85,7 +85,7 @@ Use **Create multiple** in Quick Capture and repeatable creation dialogs to ente
 
 Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Open **Planning tools** on Tasks for templates and recurrence.
 
-Use **+** next to **This week** on Hideout to create a task directly in the week. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
+Use **+** next to **This week** on Hideout to create a task directly in the week. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or **Assign to Generalist** to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
 From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 
@@ -93,11 +93,11 @@ Open **Tasks → Planning tools → Recurrence** to preview dates from a project
 Review and confirm one date to create its workspace records. Skip or reschedule
 from the same page, and use its history to open the generated work.
 
-## Run a local simulation
+## Delegate to Generalist
 
-With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in its profile permissions. Request **Read selected Library items** if the companion needs linked context.
+With the web app and database running, start the worker with the same `DATABASE_URL` and the isolated OpenCode Go configuration. Run `npm run worker:build` and `npm run worker`. The worker reports when Generalist is available. Edit the task delegation prompt from **Settings → Task delegation**.
 
-Open a ready task, use its Crew button on Hideout, or assign from a Crew profile. **Auto** matches the task to eligible Crew specialties. Assigning from a profile preselects that companion. Edit the goal, choose which context to include, and review the effective scope before selecting **Start**. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt.
+Choose **Assign to Generalist** from a ready task or Hideout. Edit the goal and review the task notes, parent context, and any selected Library excerpts before choosing **Start**. The approved context goes to DeepSeek V4.1 Flash through OpenCode Go. Accept a finished draft to finish the task, or request changes to create a linked attempt. Assignment requires an online review.
 
 ## Configure OpenCode
 
@@ -105,7 +105,7 @@ The [OpenCode runner guide](ops/opencode/README.md) covers local inference and t
 
 ## Review a Movement request
 
-Open **More → Review**, then choose **Open guide**. In Guide, choose the saved records that should
+Open Movement Review from a saved Review item or the Library's Review queue, then choose **Open guide**. In Guide, choose the saved records that should
 support an answer. In Briefing, review the facts that should be summarized.
 In Coordinator, describe the goal and choose where proposed work would go.
 

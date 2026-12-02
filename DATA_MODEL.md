@@ -20,10 +20,10 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | Generated refresh proofs | owner, request and collection identity, proof, checksum, and timestamp | Immutable evidence links an action receipt to the saved rule, source, and exact candidate snapshot for recovery. |
 | `library_item_previews` | item_id, source_url, final_url, title, excerpt, content_sha256, fetched_at, status | One bounded preview per canonical item. A failed fetch leaves the last successful excerpt available. |
 | `library_discover_decisions` | item_id, decision, skipped_until | Keep clears one item from Discover. Skip has a server-side expiration. Both leave the saved item intact. |
-| `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled, default_harness_id | New assignments default to the companion's saved harness. Existing attempts retain their harness. |
+| `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled, default_harness_id | Generalist has an internal identity for new task runs. Historical rows preserve older attempts and specialized workflows. |
 | `capabilities` | id, literal_name, visible_gear_name, risk_level | Gear is a visual alias, risk level enforced server-side |
 | `agent_grants` | agent_id, capability_id, enabled | Current grants intersect with the attempt's saved scope and adapter policy |
-| `agent_runs` | id, run_kind, quest_id, content_item_id, agent_id, adapter_id, model, harness_version, native_session_id, previous_run_id, scope, status, review_state, request_id, started_at, finished_at, cancellation_requested_at, error_message | Each attempt targets one quest or one Library item. Scope snapshots the confirmed input and permission set. |
+| `agent_runs` | id, run_kind, quest_id, content_item_id, agent_id, adapter_id, model, harness_version, native_session_id, previous_run_id, scope, status, review_state, request_id, started_at, finished_at, cancellation_requested_at, error_message | Scope snapshots confirmed inputs, permissions, and the Generalist configuration fingerprint for new task runs. |
 | `library_suggestions` | id, content_item_id, run_id, item_version, project_candidates, status, model, generated_at | Proposed edits and links remain separate until the owner applies a selection. |
 | `run_events` | id, run_id, sequence, type, created_at, payload | Append-only, with allowlisted execution metadata and owner decisions |
 | `run_artifacts` | id, run_id, body, checksum, created_at | One immutable text artifact per attempt |
@@ -40,7 +40,7 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 - A **Library item is canonical**. Creating a quest from a saved link adds an association; never copies the content into a second item.
 - A **note relation** preserves the authored reference, source version, and import provenance. The Library reads bounded forward and back links and allows the owner to select an active canonical target for an unresolved reference. A separate versioned receipt records the prior target and anchor state for Undo. The source text and import proofs retain their original form.
 - **Source capture vs AI enrichment** must be distinguishable. Store source metadata, capture time, enrichment time/model, and confidence or reason.
-- **Companion identity vs harness identity** must remain separate. Harness selection belongs to an attempt and can change between quests.
+- Run identity and runtime metadata remain separate. Task attempts retain the verified Generalist runner and model for review.
 - **Native session IDs** are provider metadata, never canonical Momentum IDs. Store them for continuation and diagnostics only.
 
 ## Migration / seed notes

@@ -1,7 +1,7 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v10`;
+const CACHE_NAME = `${CACHE_PREFIX}v11`;
 const NAVIGATION_TIMEOUT_MS = 3000;
 const OFFLINE_SYNC_TAG = "momentum-offline-workspace";
 const WORKSPACE_DATABASE = "momentum-offline-workspace";
@@ -21,7 +21,6 @@ const SHELL_DOCUMENTS = ["/share", "/offline"];
 const WORKSPACE_ROUTES = new Set([
   "capture",
   "collections",
-  "crew",
   "getting-started",
   "library",
   "movement",

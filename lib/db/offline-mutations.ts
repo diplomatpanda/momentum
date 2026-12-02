@@ -3,7 +3,6 @@ import { withOfflineTransaction } from "./client";
 import { getOfflineRecord } from "./offline-feed";
 import { isItemId } from "./http";
 import { dispatchOfflineCommand } from "./offline-command-routes";
-import { startOfflineAssignment } from "./offline-start";
 import {
   isFields,
   normalizedJson,
@@ -169,36 +168,35 @@ export async function applyOfflineCommand(
             "conflict",
             "This record was removed or is no longer available.",
           );
+        if (op.action === "start")
+          throw new CommandError(
+            "conflict",
+            "Open the task online to review its Generalist assignment.",
+            current ?? undefined,
+          );
         if (current && offlineConflict(op, current))
           throw new CommandError(
             "conflict",
             "The same item changed on another device.",
             current,
           );
-        let runId: string | undefined;
-        if (op.action === "start") {
-          if (domain !== "task" || !current)
-            throw new CommandError("blocked", "Choose a current task first.");
-          runId = await startOfflineAssignment(op, current);
-        } else {
-          const response = await dispatchOfflineCommand(
-            { ...op, kind: domain },
-            current,
+        const response = await dispatchOfflineCommand(
+          { ...op, kind: domain },
+          current,
+        );
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          throw new CommandError(
+            response.status === 409 || response.status === 404
+              ? "conflict"
+              : response.status >= 500 || response.status === 429
+                ? "retry"
+                : "blocked",
+            typeof body?.error === "string"
+              ? body.error
+              : "The workspace could not apply this change.",
+            current ?? undefined,
           );
-          if (!response.ok) {
-            const body = await response.json().catch(() => null);
-            throw new CommandError(
-              response.status === 409 || response.status === 404
-                ? "conflict"
-                : response.status >= 500 || response.status === 429
-                  ? "retry"
-                  : "blocked",
-              typeof body?.error === "string"
-                ? body.error
-                : "The workspace could not apply this change.",
-              current ?? undefined,
-            );
-          }
         }
         const record = await readRecord();
         if (!record && op.action === "create")
@@ -207,12 +205,11 @@ export async function applyOfflineCommand(
             "The create request did not produce the expected canonical ID.",
           );
         await sql`INSERT INTO offline_operation_receipts (owner_key,request_id,operation_hash,result)
-        VALUES ('local',${requestId},${digest},${JSON.stringify(runId ? { runId } : {})}::jsonb)`;
+        VALUES ('local',${requestId},${digest},'{}'::jsonb)`;
         return {
           requestId,
           status: "applied",
           ...(record && { record }),
-          ...(runId && { runId }),
         };
       },
     );

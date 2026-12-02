@@ -12,7 +12,17 @@ import {
   CAPABILITIES,
   type CapabilityId,
 } from "../agent-policy";
-import { getHarnessName, MOCK_HARNESS, type HarnessOption } from "../harness";
+import {
+  getHarnessName,
+  MOCK_HARNESS,
+  OPENCODE_GO_HARNESS,
+  type HarnessOption,
+} from "../harness";
+import {
+  GENERALIST_AGENT_ID,
+  GENERALIST_LIBRARY_EXCERPT_LENGTH,
+  readGeneralistDescriptor,
+} from "../generalist";
 import {
   readRunCommand,
   type AutoPreflightRequest,
@@ -178,7 +188,8 @@ async function assignmentAgents(sql: Tx) {
         AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities,
       ARRAY(SELECT DISTINCT aa.asset_runtime_key FROM crew_agent_assets aa
         WHERE aa.agent_id=a.id AND aa.asset_runtime_key IS NOT NULL ORDER BY aa.asset_runtime_key) AS runtime_keys
-    FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled AND a.archived_at IS NULL
+    FROM agents a WHERE a.owner_key='local' AND a.template_id NOT IN ('movement','opencode-generalist')
+      AND a.enabled AND a.archived_at IS NULL
     ORDER BY a.name,a.id
   `;
   return rows.map((agent) => ({
@@ -194,6 +205,18 @@ async function assignmentAgents(sql: Tx) {
   }));
 }
 
+function readyGeneralist(harness: HarnessOption | undefined) {
+  const generalist = readGeneralistDescriptor(harness?.generalist);
+  return harness?.available &&
+    harness.id === OPENCODE_GO_HARNESS.id &&
+    !harness.simulated &&
+    generalist &&
+    harness.model === generalist.model &&
+    harness.version === generalist.version
+    ? generalist
+    : undefined;
+}
+
 async function assignmentOptions(
   sql: Tx,
   quest: Row,
@@ -207,6 +230,9 @@ async function assignmentOptions(
       sql`SELECT (${questAssignmentDisabledReason(sql, "q")}) AS disabled_reason
           FROM quests q WHERE q.id=${String(quest.id)} AND q.owner_key='local'`,
     ]);
+  const generalist = readyGeneralist(
+    harnesses.find(({ id }) => id === OPENCODE_GO_HARNESS.id),
+  );
   return {
     context: { quest: Boolean(parent.group), project: Boolean(parent.project) },
     quest: {
@@ -234,6 +260,7 @@ async function assignmentOptions(
     ),
     items,
     harnesses,
+    ...(generalist ? { generalist } : {}),
     workerAvailable,
     priorDraftAvailable:
       process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION === "1",
@@ -242,8 +269,12 @@ async function assignmentOptions(
       : !workerAvailable
         ? { disabledReason: "The simulation worker is unavailable." }
         : {}),
-    ...(!workerAvailable
-      ? { unavailableReason: "The simulation worker is unavailable." }
+    ...(!generalist
+      ? {
+          unavailableReason: workerAvailable
+            ? "The Generalist runner is unavailable."
+            : "The agent worker is unavailable.",
+        }
       : {}),
   };
 }
@@ -549,6 +580,15 @@ async function validateScope(
   const harness = harnesses.find(({ id }) => id === assignment.harnessId);
   if (!harness?.available)
     return conflict("The selected runner is unavailable.");
+  const isGeneralist = assignment.agentId === GENERALIST_AGENT_ID;
+  const generalist = isGeneralist ? readyGeneralist(harness) : undefined;
+  if (
+    isGeneralist &&
+    (!generalist ||
+      assignment.scenario !== "draft" ||
+      assignment.workflowPromptKey)
+  )
+    return conflict("The verified Generalist runner is unavailable.");
   if (assignment.scenario === "approval" && !harness.features.simulatedApproval)
     conflict("This runner does not support the demo approval scenario.");
   const [agent] = lockAgent
@@ -589,11 +629,20 @@ async function validateScope(
       return conflict(
         "A selected Library item changed or left this scope. Refresh the preview.",
       );
-    return item;
+    return generalist
+      ? {
+          ...item,
+          body: Array.from(item.body)
+            .slice(0, GENERALIST_LIBRARY_EXCERPT_LENGTH)
+            .join(""),
+        }
+      : item;
   });
-  const crewAssets = readCrewAssetSnapshots(
-    await getCrewAssetSnapshots(assignment.agentId, tx),
-  );
+  const crewAssets = generalist
+    ? []
+    : readCrewAssetSnapshots(
+        await getCrewAssetSnapshots(assignment.agentId, tx),
+      );
   if (!crewAssets) return conflict("The Crew loadout is invalid.");
   const assetProblem = assetError(crewAssets, harness, items.length > 0);
   if (assetProblem) return conflict(assetProblem);
@@ -640,7 +689,11 @@ async function validateScope(
   const workflowPrompt =
     harness.simulated && promptKey === "quest-assignment"
       ? null
-      : await getWorkflowPrompt(promptKey, String(agent.id), tx);
+      : await getWorkflowPrompt(
+          promptKey,
+          generalist ? null : String(agent.id),
+          tx,
+        );
   const scope: RunScope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
@@ -654,6 +707,7 @@ async function validateScope(
         }
       : {}),
     ...(crewAssets.length ? { crewAssets } : {}),
+    ...(generalist ? { generalist } : {}),
     items,
     capabilityIds: selected,
     companion: {
@@ -737,7 +791,10 @@ function buildPreflight(
     ...(evaluated.harness.version
       ? { version: evaluated.harness.version }
       : {}),
-    ...(evaluated.harness.crewRuntimeKeys?.length
+    ...(evaluated.scope.generalist
+      ? { generalist: evaluated.scope.generalist }
+      : {}),
+    ...(!evaluated.scope.generalist && evaluated.harness.crewRuntimeKeys?.length
       ? { crewRuntimeKeys: [...evaluated.harness.crewRuntimeKeys].sort() }
       : {}),
   } satisfies HarnessOption;
@@ -928,26 +985,8 @@ async function readAutoFit(
       outcomeScores.set(String(row.agent_id), Number(row.score));
   }
   const companion = bestCompanion(candidates, context, outcomeScores);
-  const preferred = bestCompanion(agents, context);
   if (!companion) return conflict("No available companion can write a draft.");
-  return { companion, preferred };
-}
-
-export async function previewAutoFit(questId: string, goal: string) {
-  const { sql } = getDb();
-  return sql.begin("isolation level repeatable read read only", async (tx) => {
-    const { companion, preferred } = await readAutoFit(
-      tx,
-      await readQuest(tx, questId),
-      goal,
-    );
-    return {
-      name: companion.name,
-      specialties: companion.specialties,
-      unavailable:
-        preferred && preferred.id !== companion.id ? preferred.name : null,
-    };
-  });
+  return { companion };
 }
 
 async function resolveAutoAssignment(

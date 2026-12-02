@@ -21,7 +21,6 @@ const workspaceRoutes = [
   "/collections",
   "/movement",
   "/movement/review",
-  "/crew",
   "/offline",
   "/share",
 ];
@@ -41,16 +40,7 @@ async function expectFits(page: Page) {
   expect(bounds).toEqual({ documentFits: true, dialogFits: true });
 }
 
-async function openMore(page: Page) {
-  const more = page
-    .locator("button[aria-expanded]:visible")
-    .filter({ hasText: "More" });
-  await expect(more).toHaveCount(1);
-  await more.click();
-  return page.locator(".more-panel:visible");
-}
-
-test("primary navigation and flat More destinations", async ({ page }) => {
+test("primary navigation includes direct Settings", async ({ page }) => {
   await page.goto("/");
   await expect(
     page.getByRole("region", { name: "Camp navigation" }),
@@ -63,13 +53,9 @@ test("primary navigation and flat More destinations", async ({ page }) => {
     ).toBeVisible();
     await page.goBack();
   }
-  const panel = await openMore(page);
   await expect(
-    panel.getByRole("link", { name: /Review queue/ }),
-  ).toHaveAttribute("href", "/movement/review");
-  await expect(panel.getByRole("link")).toHaveCount(3);
-  await expect(panel.locator("h3")).toHaveCount(0);
-  await expect(panel.getByRole("button")).toHaveCount(0);
+    page.getByRole("link", { name: "Settings", exact: true }),
+  ).toHaveAttribute("href", "/settings");
 });
 
 test("Hideout camp shortcuts do not include Workshop", async ({ page }) => {
@@ -127,7 +113,7 @@ test("sample board and Library tabs", async ({ page }) => {
 for (const width of widths) {
   test(`routes and dialogs fit at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
-    for (const route of ["/quests", "/crew", "/library", "/"]) {
+    for (const route of ["/quests", "/library", "/"]) {
       await page.goto(route);
       await expectFits(page);
       if (width < 1100) {

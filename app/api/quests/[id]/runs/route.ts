@@ -6,7 +6,7 @@ import {
   workspaceMutationError,
   workspaceUnavailable,
 } from "../../../../../lib/db/http";
-import { readAssignment } from "../../../../../lib/run-input";
+import { readGeneralistAssignment } from "../../../../../lib/run-input";
 import { withServerTiming } from "../../../../../lib/server-timing";
 
 type Context = { params: Promise<{ id: string }> };
@@ -19,7 +19,10 @@ export async function GET(_: Request, context: Context) {
   try {
     const data = await getQuestRuns(id);
     return data
-      ? Response.json(data, { headers: { "Cache-Control": "no-store" } })
+      ? Response.json(
+          { ...data, options: { ...data.options, agents: [], harnesses: [] } },
+          { headers: { "Cache-Control": "no-store" } },
+        )
       : Response.json({ error: "Quest not found." }, { status: 404 });
   } catch {
     return workspaceUnavailable();
@@ -39,7 +42,7 @@ async function assign(request: Request, context: Context) {
   try {
     const json = await readJsonBody(request);
     if (json instanceof Response) return json;
-    const assignment = readAssignment(json);
+    const assignment = readGeneralistAssignment(json);
     const { run, created } = await assignSimulation(id, assignment);
     return Response.json({ run }, { status: created ? 201 : 200 });
   } catch (error) {

@@ -710,6 +710,10 @@ textarea:focus-visible {
   background: linear-gradient(135deg, #ddb0f2, #a981df);
   box-shadow: 0 8px 24px #a981df29;
 }
+.top-capture {
+  width: auto;
+  margin-left: auto;
+}
 .demo-note {
   margin: 14px 0 0;
   padding: 12px;
@@ -732,7 +736,7 @@ textarea:focus-visible {
   min-height: 35px;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   gap: 16px;
   padding: 0 31px 0 41px;
   border-bottom: 1px solid var(--line);
@@ -1414,6 +1418,9 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     left: 0;
     padding: 0 25px;
   }
+  .top-capture {
+    display: none;
+  }
   .main-content {
     margin-left: 0;
     padding-top: 61px;
@@ -1487,14 +1494,6 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   .demo-chip {
     display: inline;
     font-size: 9px;
-  }
-  .top-capture {
-    display: inline-flex;
-    width: 40px;
-    padding: 0;
-  }
-  .top-capture .capture-label {
-    display: none;
   }
   .top-actions {
     gap: 3px;
