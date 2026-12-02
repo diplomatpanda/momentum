@@ -42,8 +42,6 @@ test("shows an unknown outcome and requires cleanup before one explicit retry", 
       selection: "generalist",
       questVersion: 1,
       goal,
-      includeQuestNotes: false,
-      items: [],
     };
     const previewPath = `/api/quests/${questId}/runs/preflight`;
     const commandPath = `/api/runs/${originalId}/commands`;

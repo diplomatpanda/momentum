@@ -65,6 +65,7 @@ type Row = Record<string, unknown>;
 
 const PREFLIGHT_MAX_ITEMS = 5;
 const PREFLIGHT_MAX_BYTES = 32768;
+const GENERALIST_CONTEXT_TEXT_LENGTH = 4000;
 
 export { openRunPredicate };
 const openRun = openRunPredicate;
@@ -179,6 +180,71 @@ async function scopeItems(
     title: String(row.title),
     body: String(row.body),
   }));
+}
+
+async function automaticGeneralistItems(
+  sql: Tx,
+  questId: string,
+  projectId: string | null,
+) {
+  const rows = await sql`
+    SELECT c.id,c.version,
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM quests q
+          WHERE q.id=${questId} AND q.source_item_id=c.id
+        ) THEN 0
+        WHEN EXISTS (
+          SELECT 1 FROM quest_library_items l
+          WHERE l.quest_id=${questId} AND l.item_id=c.id
+        ) THEN 1
+        ELSE 2
+      END AS source_priority
+    ${scopedLibraryItems(sql, questId, projectId)}
+    ORDER BY source_priority,c.title,c.id
+    LIMIT ${PREFLIGHT_MAX_ITEMS + 1}
+  `;
+  return {
+    items: rows.slice(0, PREFLIGHT_MAX_ITEMS).map((row) => ({
+      id: String(row.id),
+      version: Number(row.version),
+    })),
+    omitted: rows.length > PREFLIGHT_MAX_ITEMS,
+  };
+}
+
+async function normalizeGeneralistAssignment(
+  tx: Tx,
+  locked: Awaited<ReturnType<typeof lockQuest>>,
+  assignment: Assignment,
+  priorRunId: string | null = null,
+): Promise<Assignment> {
+  if (assignment.agentId !== GENERALIST_AGENT_ID) return assignment;
+  if (assignment.legacyGeneralistContext)
+    conflict("Reload Momentum to review the automatically attached context.");
+  const { items, omitted } = await automaticGeneralistItems(
+    tx,
+    String(locked.quest.id),
+    locked.project ? locked.projectId : null,
+  );
+  const notices = omitted
+    ? ["Only the five highest-priority linked Library sources were attached."]
+    : [];
+  const includePriorDraft =
+    priorRunId && process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION === "1";
+  if (priorRunId && !includePriorDraft)
+    notices.push("Previous draft input is disabled for this runner.");
+  return {
+    ...assignment,
+    includeQuestNotes: true,
+    context: { quest: true, project: true },
+    items,
+    capabilityIds: items.length
+      ? ["write_draft", "read_library"]
+      : ["write_draft"],
+    ...(includePriorDraft ? { priorArtifactMode: "excerpt" as const } : {}),
+    ...(notices.length ? { contextNotices: notices } : {}),
+  };
 }
 
 async function assignmentAgents(sql: Tx) {
@@ -496,6 +562,91 @@ function assignmentContextSnapshot(
   };
 }
 
+function fitGeneralistContext(scope: RunScope) {
+  const fields: {
+    body: string;
+    label: string;
+    limit: number;
+    set: (body: string) => void;
+  }[] = [];
+  function add(
+    body: string | null,
+    label: string,
+    set: (value: string) => void,
+    limit = GENERALIST_CONTEXT_TEXT_LENGTH,
+  ) {
+    if (!body) return;
+    fields.push({ body, label, set, limit });
+    set("");
+  }
+  add(scope.questNotes, "Task notes", (body) => (scope.questNotes = body));
+  const { quest, project } = scope.assignmentContext ?? {};
+  if (quest)
+    add(quest.notes, "Parent quest notes", (body) => (quest.notes = body));
+  if (project) {
+    add(project.description, "Project description", (body) => {
+      project.description = body;
+    });
+    const { checkpoint } = project;
+    if (checkpoint) {
+      add(checkpoint.lastDecision, "Checkpoint decision", (body) => {
+        checkpoint.lastDecision = body;
+      });
+      add(checkpoint.nextAction, "Checkpoint next action", (body) => {
+        checkpoint.nextAction = body;
+      });
+    }
+  }
+  const prior = scope.priorArtifact;
+  if (prior) add(prior.body, "Previous draft", (body) => (prior.body = body));
+  for (const [index, item] of scope.items.entries()) {
+    add(
+      item.body,
+      `Library source ${index + 1}`,
+      (body) => (item.body = body),
+      GENERALIST_LIBRARY_EXCERPT_LENGTH,
+    );
+  }
+
+  // Account for metadata, JSON escaping, and the maximum size of any notices.
+  const notices = scope.contextNotices ?? [];
+  const overflowNotice = (label: string) =>
+    `${label} was shortened or omitted to fit the assignment limits.`;
+  scope.contextNotices = [
+    ...notices,
+    ...fields.map(({ label }) => overflowNotice(label)),
+  ];
+  let remaining =
+    PREFLIGHT_MAX_BYTES - Buffer.byteLength(JSON.stringify(scope));
+  if (remaining < 0)
+    throw new WorkspaceError(
+      "The assignment metadata is too large. Shorten the goal or task delegation prompt and review again.",
+      400,
+    );
+  for (const [index, field] of fields.entries()) {
+    // Leave space for each attached context field, and reclaim unused space
+    // from shorter fields for later ones.
+    const budget = Math.floor(remaining / (fields.length - index));
+    let end = 0;
+    let characters = 0;
+    let bytes = 0;
+    for (const character of field.body) {
+      const size = Buffer.byteLength(JSON.stringify(character)) - 2;
+      if (characters === field.limit || bytes + size > budget) break;
+      end += character.length;
+      characters++;
+      bytes += size;
+    }
+    field.set(field.body.slice(0, end));
+    remaining -= bytes;
+    if (end < field.body.length) notices.push(overflowNotice(field.label));
+  }
+  if (prior?.body) prior.end = prior.body.length;
+  else if (prior) delete scope.priorArtifact;
+  if (notices.length) scope.contextNotices = notices;
+  else delete scope.contextNotices;
+}
+
 function assetError(
   assets: CrewAssetSnapshot[],
   harness: HarnessOption,
@@ -629,14 +780,7 @@ async function validateScope(
       return conflict(
         "A selected Library item changed or left this scope. Refresh the preview.",
       );
-    return generalist
-      ? {
-          ...item,
-          body: Array.from(item.body)
-            .slice(0, GENERALIST_LIBRARY_EXCERPT_LENGTH)
-            .join(""),
-        }
-      : item;
+    return item;
   });
   const crewAssets = generalist
     ? []
@@ -647,6 +791,7 @@ async function validateScope(
   const assetProblem = assetError(crewAssets, harness, items.length > 0);
   if (assetProblem) return conflict(assetProblem);
   let priorArtifact: RunScope["priorArtifact"];
+  const contextNotices = [...(assignment.contextNotices ?? [])];
   const mode = assignment.priorArtifactMode;
   if (mode && mode !== "omit") {
     if (!priorRunId || process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION !== "1")
@@ -657,29 +802,49 @@ async function validateScope(
       WHERE a.run_id=${priorRunId!} AND r.quest_id=${String(quest.id)}
         AND r.owner_key='local' AND r.status='completed'
     `;
-    if (!artifact) conflict("The previous draft is no longer available.");
-    const previousItems = (artifact.scope as RunScope).items;
-    if (
-      !Array.isArray(previousItems) ||
-      previousItems.some(({ id }) => !items.some((item) => item.id === id))
-    )
-      conflict(
-        "Select the previous draft’s Library sources or omit the draft.",
-      );
-    const fullBody = String(artifact.body);
-    const checksum = createHash("sha256").update(fullBody).digest("hex");
-    if (checksum !== artifact.checksum)
-      conflict("The previous draft could not be verified.");
-    const body =
-      mode === "excerpt"
-        ? Array.from(fullBody).slice(0, 4_000).join("")
-        : fullBody;
-    priorArtifact = {
-      runId: priorRunId!,
-      checksum,
-      body,
-      end: mode === "excerpt" ? body.length : null,
-    };
+    if (!artifact) {
+      if (!generalist) conflict("The previous draft is no longer available.");
+      contextNotices.push("The previous draft is unavailable.");
+    } else {
+      const previousItems = (artifact.scope as RunScope | undefined)?.items;
+      const fullBody = String(artifact.body);
+      const checksum = createHash("sha256").update(fullBody).digest("hex");
+      if (
+        !Array.isArray(previousItems) ||
+        previousItems.some(
+          (previous) =>
+            !items.some(
+              (item) =>
+                item.id === previous?.id &&
+                (!generalist || item.version === previous.version),
+            ),
+        )
+      ) {
+        if (!generalist)
+          conflict(
+            "Select the previous draft’s Library sources or omit the draft.",
+          );
+        contextNotices.push(
+          "The previous draft was omitted because its Library sources changed or are no longer attached.",
+        );
+      } else if (checksum !== artifact.checksum) {
+        if (!generalist) conflict("The previous draft could not be verified.");
+        contextNotices.push("The previous draft could not be verified.");
+      } else if (fullBody || !generalist) {
+        const body =
+          !generalist && mode === "excerpt"
+            ? Array.from(fullBody).slice(0, 4_000).join("")
+            : fullBody;
+        priorArtifact = {
+          runId: priorRunId!,
+          checksum,
+          body,
+          end: mode === "excerpt" ? body.length : null,
+        };
+      } else {
+        contextNotices.push("The previous draft contains no text.");
+      }
+    }
   }
   const promptKey =
     assignment.workflowPromptKey ?? workflowPromptKeyForRun({ kind: "quest" });
@@ -694,20 +859,17 @@ async function validateScope(
           generalist ? null : String(agent.id),
           tx,
         );
+  const contextSnapshot = assignment.context
+    ? assignmentContextSnapshot(locked, assignment.context)
+    : undefined;
   const scope: RunScope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
     questNotes: assignment.includeQuestNotes ? String(quest.notes) : null,
-    ...(assignment.context
-      ? {
-          assignmentContext: assignmentContextSnapshot(
-            locked,
-            assignment.context,
-          ),
-        }
-      : {}),
+    ...(contextSnapshot ? { assignmentContext: contextSnapshot } : {}),
     ...(crewAssets.length ? { crewAssets } : {}),
     ...(generalist ? { generalist } : {}),
+    ...(contextNotices.length ? { contextNotices } : {}),
     items,
     capabilityIds: selected,
     companion: {
@@ -728,7 +890,8 @@ async function validateScope(
     ...(revisionNote ? { revisionNote } : {}),
     ...(priorArtifact ? { priorArtifact } : {}),
   };
-  if (Buffer.byteLength(JSON.stringify(scope), "utf8") > 32768)
+  if (generalist) fitGeneralistContext(scope);
+  if (Buffer.byteLength(JSON.stringify(scope), "utf8") > PREFLIGHT_MAX_BYTES)
     throw new WorkspaceError(
       "Select a smaller set of inputs. A simulation can include up to 32 KiB of approved content.",
       400,
@@ -837,7 +1000,7 @@ function buildPreflight(
       id: String(locked.quest.id),
       title: String(locked.quest.title),
       version: Number(locked.quest.version),
-      notes: assignment.includeQuestNotes ? String(locked.quest.notes) : "",
+      notes: scope.questNotes ?? "",
     },
     companion: {
       ...evaluated.agent,
@@ -868,6 +1031,9 @@ function buildPreflight(
       capabilities: approvalCapabilities,
       scenario: assignment.scenario === "approval",
     },
+    ...(scope.contextNotices?.length
+      ? { contextNotices: scope.contextNotices }
+      : {}),
     scope,
   } satisfies Omit<RunPreflight, "fingerprint">;
   return {
@@ -1062,10 +1228,16 @@ export async function prepareRunPreflight(
           conflict("Retry from the latest attempt.");
       }
     }
-    const assignment =
+    const rawAssignment =
       "selection" in request
         ? await resolveAutoAssignment(tx, locked, request)
         : request.assignment;
+    const assignment = await normalizeGeneralistAssignment(
+      tx,
+      locked,
+      rawAssignment,
+      action.action === "revise" ? action.runId! : null,
+    );
     const evaluated = await validateScope(
       tx,
       locked,
@@ -1083,8 +1255,17 @@ export async function prepareRunPreflight(
 }
 
 function assignmentReplayInput(assignment: Assignment) {
-  const { requestId, capabilityIds, ...inputs } = assignment;
-  return { ...inputs, requestId, capabilityIds: [...capabilityIds].sort() };
+  const { requestId, capabilityIds, legacyGeneralistContext, ...inputs } =
+    assignment;
+  // Manual requests keep the same identity that was persisted before this change.
+  return {
+    ...inputs,
+    ...(assignment.agentId === GENERALIST_AGENT_ID && !legacyGeneralistContext
+      ? { contextMode: "automatic" }
+      : {}),
+    requestId,
+    capabilityIds: [...capabilityIds].sort(),
+  };
 }
 
 function replayFingerprint(input: object) {
@@ -1163,19 +1344,24 @@ export async function assignSimulation(
       await tx`SELECT id FROM agent_runs WHERE quest_id=${questId} AND ${openRun(tx)}`;
     if (open)
       conflict("Resolve the current simulation before assigning another.");
-    const evaluated = await validateScope(tx, locked, assignment, "ready");
-    const preflight = buildPreflight(
+    const normalized = await normalizeGeneralistAssignment(
+      tx,
       locked,
       assignment,
+    );
+    const evaluated = await validateScope(tx, locked, normalized, "ready");
+    const preflight = buildPreflight(
+      locked,
+      normalized,
       { action: "assign" },
       evaluated,
     );
-    requireFreshPreflight(assignment, preflight);
+    requireFreshPreflight(normalized, preflight);
     return {
       run: await enqueue(
         tx,
         locked,
-        assignment,
+        normalized,
         evaluated,
         null,
         preflight,
@@ -1252,7 +1438,12 @@ export async function commandSimulation(id: string, input: Command) {
         if ((await latestAttempt(tx, String(locked.quest.id))) !== id)
           conflict("Retry from the latest attempt.");
       }
-      const assignment = input.assignment!;
+      const assignment = await normalizeGeneralistAssignment(
+        tx,
+        locked,
+        input.assignment!,
+        revision ? id : null,
+      );
       const evaluated = await validateScope(
         tx,
         locked,

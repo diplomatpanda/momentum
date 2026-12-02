@@ -54,8 +54,8 @@ field. Closing the dialog ends the batch.
 
 ## Assignment and review
 
-- A ready task offers **Assign to Generalist**. The goal starts with the task title. Task notes and available parent summaries start selected, while Library excerpts require selection.
-- **Review assignment** shows the hosted destination and approved input. **Start** queues the reviewed scope. Show a clear unavailable state if the runner cannot be verified.
+- A ready task offers **Assign to Generalist**. The goal starts with the task title. Momentum attaches task notes, available parent summaries, and linked Library excerpts automatically.
+- **Review assignment** shows the hosted destination and a disclosure with the attached context. **Start** queues the reviewed scope. Show a clear unavailable state if the runner cannot be verified.
 - Keep pending drafts and run history reachable from tasks and Hideout. Retry and revision link a newly reviewed Generalist attempt to the previous result.
 
 ## Library

@@ -1,17 +1,12 @@
 import Link from "next/link";
 import { QuestPromptEditor } from "../../components/quest-prompt-editor";
 import { getQuestAssignmentPrompt } from "../../lib/db/prompts";
-import { getWorkflowPromptCatalog } from "../../lib/db/prompts";
-import { WorkflowPromptCatalog } from "../../components/workflow-prompt-catalog";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Prompts" };
 
 export default async function PromptsPage() {
-  const [prompt, catalog] = await Promise.all([
-    getQuestAssignmentPrompt().catch(() => null),
-    getWorkflowPromptCatalog().catch(() => []),
-  ]);
+  const prompt = await getQuestAssignmentPrompt().catch(() => null);
 
   return (
     <>
@@ -27,13 +22,6 @@ export default async function PromptsPage() {
         <p className="inline-error" role="alert">
           Prompts are unavailable. Reload to try again.
         </p>
-      )}
-      {catalog.length > 0 && (
-        <WorkflowPromptCatalog
-          initialPrompts={catalog.filter(
-            (entry) => entry.key !== "quest-assignment",
-          )}
-        />
       )}
     </>
   );

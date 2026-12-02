@@ -140,9 +140,26 @@ export function readGeneralistAssignment(value: unknown): Assignment {
     ].some((key) => Object.hasOwn(input, key))
   )
     invalid("Generalist and its permissions are set by Momentum.");
-  const items = readItems(input.items);
-  return readAssignment({
+  const manualContext = [
+    "includeQuestNotes",
+    "context",
+    "items",
+    "priorArtifactMode",
+  ].some((key) => Object.hasOwn(input, key));
+  // The previous shape is parsed for replay matching. It cannot start a new run.
+  if (
+    manualContext &&
+    (typeof input.includeQuestNotes !== "boolean" ||
+      !Array.isArray(input.items))
+  )
+    throw new WorkspaceError(
+      "Reload Momentum to review the automatically attached context.",
+      409,
+    );
+  const items = manualContext ? readItems(input.items) : [];
+  const assignment = readAssignment({
     ...input,
+    includeQuestNotes: manualContext ? input.includeQuestNotes : true,
     items,
     agentId: GENERALIST_AGENT_ID,
     agentVersion: 1,
@@ -153,6 +170,9 @@ export function readGeneralistAssignment(value: unknown): Assignment {
       : ["write_draft"],
     context: input.context ?? { quest: true, project: true },
   });
+  return manualContext
+    ? { ...assignment, legacyGeneralistContext: true }
+    : assignment;
 }
 
 export function readGeneralistPreflightRequest(

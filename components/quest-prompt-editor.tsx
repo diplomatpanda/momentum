@@ -13,15 +13,15 @@ const promptUrl = "/api/prompts/quest-assignment";
 const observeHydration = () => () => {};
 const descriptions = {
   context:
-    "Required approved task details, selected sources, and revision context.",
+    "Required task details, attached Library excerpts, and revision context.",
   quest_title: "The task title.",
   goal: "The requested result.",
-  companion_name: "The assigned companion’s name.",
-  companion_role: "The assigned companion’s role.",
+  companion_name: "The Generalist agent’s name.",
+  companion_role: "The Generalist agent’s role.",
 };
 
 const previewValues: Record<string, string> = {
-  context: "[source 1] Garden planning notes\n[ source 2 ] Supply list",
+  context: "[source 1] Garden planning notes\n[source 2] Supply list",
   quest_title: "Draft the supply checklist",
   goal: "Prepare a concise supply list for the planting day.",
   companion_name: "Generalist",
@@ -161,7 +161,7 @@ export function QuestPromptEditor({
       className="panel prompt-panel"
       aria-labelledby="quest-prompt-heading"
     >
-      <h2 id="quest-prompt-heading">Quest assignment</h2>
+      <h2 id="quest-prompt-heading">Task delegation prompt</h2>
       <p className="screen-description" id="quest-prompt-description">
         Changes apply to future task delegations handled by the Generalist.
       </p>
@@ -196,7 +196,9 @@ export function QuestPromptEditor({
             <h3 id="prompt-preview-heading">Preview with sample values</h3>
             <span className="form-note">Future assignment only</span>
           </div>
-          <pre>{renderPreview(draft)}</pre>
+          <pre role="region" aria-label="Rendered prompt" tabIndex={0}>
+            {renderPreview(draft)}
+          </pre>
         </section>
         <details className="prompt-variables">
           <summary id="quest-prompt-variables">Template variables</summary>
@@ -227,7 +229,13 @@ export function QuestPromptEditor({
             {latest ? (
               <>
                 <h3>Latest saved prompt</h3>
-                <pre>{latest.body}</pre>
+                <pre
+                  role="region"
+                  aria-label="Latest saved prompt"
+                  tabIndex={0}
+                >
+                  {latest.body}
+                </pre>
                 <div className="prompt-actions">
                   <button
                     className="secondary-button"

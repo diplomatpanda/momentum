@@ -16,10 +16,18 @@ test("Settings opens the responsive task delegation editor", async ({
   await expect(
     page.getByRole("heading", { name: "Task delegation", exact: true }),
   ).toBeVisible();
-  const questEditor = page.getByRole("region", { name: "Quest assignment" });
+  const questEditor = page.getByRole("region", {
+    name: "Task delegation prompt",
+  });
   await expect(
     questEditor.getByRole("textbox", { name: "Prompt template" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Prompt template" }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("combobox", { name: "Workflow prompt" }),
+  ).toHaveCount(0);
   await questEditor.getByText("Template variables", { exact: true }).click();
   await expect(
     questEditor.getByText("{{context}}", { exact: true }),
@@ -65,7 +73,7 @@ test("prompt edits persist, handle stale drafts and restore the default", async 
   const draft = "Explain how to reach {{goal}}.\n\n{{context}}";
   try {
     await page.goto("/prompts");
-    const editor = page.getByRole("region", { name: "Quest assignment" });
+    const editor = page.getByRole("region", { name: "Task delegation prompt" });
     const input = editor.getByRole("textbox", { name: "Prompt template" });
     const save = editor.getByRole("button", { name: "Save prompt" });
     const alert = editor.getByRole("alert");
