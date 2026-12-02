@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { LibraryScreen } from "./screens";
+import { LibraryScreen, libraryTabHref, type LibraryTab } from "./screens";
 import { LibraryDiscover } from "./library-discover";
 import { PeopleView } from "./people-view";
 import { useCamp } from "./camp";
@@ -16,9 +16,6 @@ import {
   type LibraryCardsResponse,
 } from "../lib/library-cards";
 import type { LibraryNoteSubtype } from "../lib/library-note";
-
-type SavedTab =
-  "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
 
 type PageState = {
   items: LibraryCard[];
@@ -57,19 +54,8 @@ const EMPTY_PAGE: PageState = {
   loadMoreError: null,
 };
 
-function libraryTabQuery(tab: SavedTab) {
-  const params = new URLSearchParams();
-  if (tab === "Discover") params.set("view", "discover");
-  if (tab === "Notes") params.set("view", "notes");
-  if (tab === "Review") params.set("view", "review");
-  if (tab === "People") params.set("view", "people");
-  if (tab === "Archived") params.set("status", "archived");
-  const query = params.toString();
-  return query ? `/library?${query}` : "/library";
-}
-
 function pageFilter(
-  tab: SavedTab,
+  tab: LibraryTab,
   query: string,
   tag: string,
   subtype: string,
@@ -115,7 +101,7 @@ export function SavedLibrary() {
   const { openCapture } = useCamp();
   const router = useRouter();
   const view = searchParams.get("view");
-  const tab: SavedTab =
+  const tab: LibraryTab =
     view === "people"
       ? "People"
       : view === "discover"
@@ -186,7 +172,6 @@ export function SavedLibrary() {
     null,
   );
   const [reviewResumeId, setReviewResumeId] = useState<string | null>(null);
-  const [cardsMode, setCardsMode] = useState<"compact" | "preview">("compact");
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [collectionId, setCollectionId] = useState("");
@@ -209,18 +194,6 @@ export function SavedLibrary() {
     key: string;
     controller: AbortController;
   } | null>(null);
-
-  useEffect(() => {
-    try {
-      setCardsMode(
-        window.localStorage.getItem("momentum:library-cards-mode") === "preview"
-          ? "preview"
-          : "compact",
-      );
-    } catch {
-      // Browsing remains available when storage is disabled.
-    }
-  }, []);
 
   useEffect(() => {
     if (!selectionMode || collections.length) return;
@@ -555,11 +528,11 @@ export function SavedLibrary() {
     openingCard.current = true;
   };
 
-  const onTabChange = (next: SavedTab) => {
+  const onTabChange = (next: LibraryTab) => {
     if (next === tab) return;
     restoring.current = true;
     window.scrollTo({ top: 0, behavior: "auto" });
-    window.history.pushState(null, "", libraryTabQuery(next));
+    window.history.pushState(null, "", libraryTabHref(next));
   };
 
   const onSubtypeChange = (value: string) => {
@@ -674,15 +647,6 @@ export function SavedLibrary() {
 
   const retryFirstPage = () => void loadFirstPage();
   const retryLoadMore = () => void loadMore();
-
-  function changeCardsMode(mode: "compact" | "preview") {
-    setCardsMode(mode);
-    try {
-      window.localStorage.setItem("momentum:library-cards-mode", mode);
-    } catch {
-      // The preference is cosmetic.
-    }
-  }
 
   async function addSelectionToCollection() {
     if (!collectionId || !selectedCardIds.length || collectionBusy) return;
@@ -812,7 +776,6 @@ export function SavedLibrary() {
       restoreLibraryCardPending={restoreBusy !== null}
       savedTab={tab}
       onTabChange={onTabChange}
-      includeDiscover
       discoverContent={<LibraryDiscover />}
       peopleContent={
         <PeopleView key={person} initialPersonId={person ?? undefined} />
@@ -983,17 +946,6 @@ export function SavedLibrary() {
             )}
             {(tab === "Browse" || tab === "Archived") && (
               <>
-                <label htmlFor="library-cards-mode">Layout</label>
-                <select
-                  id="library-cards-mode"
-                  value={cardsMode}
-                  onChange={(event) =>
-                    changeCardsMode(event.target.value as "compact" | "preview")
-                  }
-                >
-                  <option value="compact">Compact rows</option>
-                  <option value="preview">Preview cards</option>
-                </select>
                 <label className="library-filter-check">
                   <input
                     type="checkbox"
@@ -1128,7 +1080,7 @@ export function SavedLibrary() {
               <button
                 className="link-button"
                 type="button"
-                onClick={() => router.push(libraryTabQuery(tab))}
+                onClick={() => router.push(libraryTabHref(tab))}
               >
                 Clear all
               </button>
@@ -1146,7 +1098,6 @@ export function SavedLibrary() {
       onLoadMore={page.loadMoreError ? retryLoadMore : loadMore}
       onRetry={retryFirstPage}
       onOpenLibraryCard={onCardOpen}
-      cardsMode={cardsMode}
       selectedCardIds={selectedCardIds}
       onToggleCard={
         selectionMode && (tab === "Browse" || tab === "Archived")

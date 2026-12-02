@@ -589,13 +589,18 @@
   padding: 3px;
 }
 .view-toggle button,
-.library-tabs button {
+.library-tabs :is(button, a) {
   padding: 8px 11px;
   min-height: 42px;
   border-radius: 9px;
   font-weight: 700;
   color: var(--muted);
   font-size: 13px;
+}
+.library-tabs a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 .view-toggle .active,
 .library-tabs .active {
@@ -914,34 +919,6 @@
 .library-tabs {
   margin-bottom: 18px;
   flex-wrap: wrap;
-}
-.library-more {
-  margin: -6px 0 18px;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 10px;
-}
-.library-more summary {
-  width: fit-content;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  color: var(--plum);
-  font-size: 13px;
-  font-weight: 800;
-  cursor: pointer;
-}
-.library-more nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-top: 8px;
-}
-.library-more nav a {
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 .library-review-queue {
   display: flex;
@@ -1318,7 +1295,7 @@
   .camp-button .camp-icon {
     width: 17px;
   }
-  .library-tabs button {
+  .library-tabs :is(button, a) {
     padding-inline: 8px;
   }
 }

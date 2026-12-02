@@ -60,8 +60,8 @@ field. Closing the dialog ends the batch.
 
 ## Library
 
-- Tabs include Discover, Browse, Notes, Review and Archived.
-- Rich but compact cards with type, original link, user notes, optional preview.
+- Tabs show Browse, Review items, Archived, and People. Saved links to Notes and Discover still open those views.
+- Saved items use preview cards with their type, source, and available excerpt.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make task / Skip / Archive.

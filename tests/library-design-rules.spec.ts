@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
 
@@ -8,9 +9,12 @@ test.beforeEach(async ({ baseURL }) => {
   );
 });
 
-test("Library leads with views and keeps secondary destinations in More", async ({
+test("Library keeps the primary views compact and accessible", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("momentum:library-cards-mode", "compact");
+  });
   await page.route("**/api/movement/review?state=pending", (route) =>
     route.fulfill({ json: { counts: { pending: 2 }, items: [] } }),
   );
@@ -18,15 +22,27 @@ test("Library leads with views and keeps secondary destinations in More", async 
 
   const heading = page.getByRole("heading", { name: "Library", exact: true });
   const tabs = page.getByRole("tablist", { name: "Library views" });
-  await expect(heading).toBeVisible();
+  await expect(heading).toBeAttached();
+  await expect(heading).toHaveClass(/(?:^|\s)sr-only(?:\s|$)/);
+  await expect(heading).toHaveCSS("width", "1px");
+  await expect(heading).toHaveCSS("height", "1px");
   await expect(tabs).toBeVisible();
+  await expect(tabs.getByRole("tab")).toHaveText([
+    "Browse",
+    "Review items",
+    "Archived",
+    "People",
+  ]);
+  await expect(tabs.getByRole("tab", { name: "Notes" })).toHaveCount(0);
+  await expect(tabs.getByRole("tab", { name: "Discover" })).toHaveCount(0);
   await expect(tabs.getByRole("tab", { name: "Review items" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  await expect(
-    page.getByText("More in Library", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("More in Library", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByLabel("Layout", { exact: true })).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Start reviewing", exact: true }),
   ).toBeVisible();
@@ -36,11 +52,11 @@ test("Library leads with views and keeps secondary destinations in More", async 
   await expect(tabs.getByRole("tab", { name: "Archived" })).toBeFocused();
   await expect(page).toHaveURL(/\/library\?status=archived$/);
 
-  const headingTop = await heading.boundingBox();
-  const tabsTop = await tabs.boundingBox();
-  expect(headingTop).not.toBeNull();
-  expect(tabsTop).not.toBeNull();
-  expect(tabsTop!.y).toBeGreaterThanOrEqual(headingTop!.y);
+  await expect(page.locator(".library-grid-preview")).toBeVisible();
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(violations.map(({ id }) => id)).toEqual([]);
 });
 
 test("Library offers to resume a pending item and directs an empty queue to Scratch", async ({
@@ -147,10 +163,20 @@ test("Library tabs are addressable and record Back restores the active view", as
     await page.goto("/library?view=review");
     await page.getByRole("tab", { name: "Browse" }).click();
     await expect(page).toHaveURL(/\/library$/);
-    await page.getByRole("tab", { name: "Notes" }).click();
-    await expect(page).toHaveURL(/\/library\?view=notes$/);
-    await page.getByRole("tab", { name: "Notes" }).press("ArrowRight");
-    await expect(page.getByRole("tab", { name: "Review items" })).toBeFocused();
+    await page.goto("/library?view=notes");
+    const notesNav = page.getByRole("navigation", { name: "Library views" });
+    await expect(notesNav.getByRole("link")).toHaveText([
+      "Browse",
+      "Review items",
+      "Archived",
+      "People",
+    ]);
+    await expect(notesNav.getByRole("link", { name: "Browse" })).toBeVisible();
+    await expect(
+      page.getByRole("tablist", { name: "Library views" }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Notes" })).toBeVisible();
+    await page.goto("/library?view=review");
     await page.getByRole("tab", { name: "Review items" }).press("ArrowRight");
     await expect(page).toHaveURL(/\/library\?status=archived$/);
     await expect(page.getByRole("tab", { name: "Archived" })).toBeFocused();
@@ -166,10 +192,13 @@ test("Library tabs are addressable and record Back restores the active view", as
     ).toHaveAttribute("href", "/library?view=notes");
     await page.getByRole("link", { name: /Back to Library/i }).click();
     await expect(page).toHaveURL(/\/library\?view=notes$/);
-    await expect(page.getByRole("tab", { name: "Notes" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(page.getByRole("region", { name: "Notes" })).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Library views" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Library views" }).getByRole("link"),
+    ).toHaveText(["Browse", "Review items", "Archived", "People"]);
   } finally {
     const current = await request.get(`/api/library/${item.id}`);
     if (current.ok()) {
@@ -181,7 +210,7 @@ test("Library tabs are addressable and record Back restores the active view", as
   }
 });
 
-test("Discover groups secondary actions while keeping the primary actions visible", async ({
+test("Discover stays addressable without joining the primary Library tabs", async ({
   page,
   request,
 }) => {
@@ -203,6 +232,13 @@ test("Discover groups secondary actions while keeping the primary actions visibl
   };
   try {
     await page.goto("/library?view=discover");
+    await expect(
+      page.getByRole("navigation", { name: "Library views" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("tablist", { name: "Library views" }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Discover" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Open item" })).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Keep", exact: true }),

@@ -567,10 +567,7 @@ test("rejects foreign endpoints and keeps canonical source links through the res
       memory.id,
     );
     await page.setViewportSize({ width: 393, height: 844 });
-    await page.goto("/library");
-    await page.getByText("More in Library", { exact: true }).press("Enter");
-    await page.getByRole("link", { name: "Memories", exact: true }).focus();
-    await page.keyboard.press("Enter");
+    await page.goto("/library/memories");
     await expect(page).toHaveURL(/\/library\/memories$/);
     await expect(
       page.getByRole("heading", { name: "Memories", level: 1 }),

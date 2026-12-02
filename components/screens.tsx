@@ -521,8 +521,14 @@ export function CrewScreen({
   );
 }
 
-type LibraryTab =
+export type LibraryTab =
   "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
+
+export function libraryTabHref(tab: LibraryTab) {
+  if (tab === "Browse") return "/library";
+  if (tab === "Archived") return "/library?status=archived";
+  return `/library?view=${tab.toLowerCase()}`;
+}
 
 function librarySourceDomain(source?: string) {
   if (!source) return "";
@@ -553,7 +559,6 @@ export function LibraryScreen({
   savedTab,
   onTabChange,
   realOnly = false,
-  includeDiscover = false,
   discoverContent,
   peopleContent,
   libraryFilterControls,
@@ -561,7 +566,6 @@ export function LibraryScreen({
   reviewResumeId,
   onRestoreLibraryCard,
   restoreLibraryCardPending = false,
-  cardsMode = "compact",
   selectedCardIds = [],
   onToggleCard,
 }: {
@@ -574,7 +578,6 @@ export function LibraryScreen({
   archived?: Capture[];
   savedTab?: LibraryTab;
   onTabChange?: (value: LibraryTab) => void;
-  includeDiscover?: boolean;
   discoverContent?: ReactNode;
   peopleContent?: ReactNode;
   libraryFilterControls?: ReactNode;
@@ -582,7 +585,6 @@ export function LibraryScreen({
   reviewResumeId?: string | null;
   onRestoreLibraryCard?: (card: LibraryCard) => void;
   restoreLibraryCardPending?: boolean;
-  cardsMode?: "compact" | "preview";
   selectedCardIds?: string[];
   onToggleCard?: (id: string) => void;
   capturesLoading?: boolean;
@@ -602,10 +604,15 @@ export function LibraryScreen({
   const [selectedTab, setTab] = useState<LibraryTab | null>(null);
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
-  const tabs: LibraryTab[] = ["Browse", "Notes", "Archived"];
-  if (realOnly) tabs.splice(2, 0, "Review");
-  if (!realOnly || includeDiscover) tabs.unshift("Discover");
-  if (realOnly) tabs.push("People");
+  const tabs: LibraryTab[] = realOnly
+    ? ["Browse", "Review", "Archived", "People"]
+    : ["Discover", "Browse", "Notes", "Archived"];
+  const directView = !tabs.includes(tab);
+  const panelAttributes = directView
+    ? { role: "region" as const, "aria-label": tab }
+    : { role: "tabpanel" as const, "aria-labelledby": `library-tab-${tab}` };
+  const tabLabel = (value: LibraryTab) =>
+    realOnly && value === "Review" ? "Review items" : value;
   const selectTab = (value: LibraryTab) => {
     if (onTabChange) onTabChange(value);
     else setTab(value);
@@ -654,7 +661,15 @@ export function LibraryScreen({
             ? archived
             : [];
   const showingCards = realOnly && tab !== "People" && tab !== "Discover";
-  const tabList = (
+  const tabList = directView ? (
+    <nav className="library-tabs" aria-label="Library views">
+      {tabs.map((value) => (
+        <Link key={value} href={libraryTabHref(value)}>
+          {tabLabel(value)}
+        </Link>
+      ))}
+    </nav>
+  ) : (
     <div className="library-tabs" role="tablist" aria-label="Library views">
       {tabs.map((value) => (
         <button
@@ -668,20 +683,22 @@ export function LibraryScreen({
           onKeyDown={onTabKeyDown}
           onClick={() => selectTab(value)}
         >
-          {realOnly && value === "Review" ? "Review items" : value}
+          {tabLabel(value)}
         </button>
       ))}
     </div>
   );
   return (
     <>
-      <ScreenHeading
-        eyebrow={realOnly ? undefined : "Saved material"}
-        title="Library"
-        description={
-          realOnly ? undefined : "Notes, links, and ideas kept within reach."
-        }
-      />
+      {realOnly ? (
+        <h1 className="sr-only">Library</h1>
+      ) : (
+        <ScreenHeading
+          eyebrow="Saved material"
+          title="Library"
+          description="Notes, links, and ideas kept within reach."
+        />
+      )}
       {tabList}
       {libraryFilterControls}
       {showingCards && !cardsLoading && !cardsError && (
@@ -692,19 +709,6 @@ export function LibraryScreen({
               ? "No matching saved items"
               : `${cards.length}${cardsHasMore ? "+" : ""} saved item${cards.length === 1 ? "" : "s"} shown`}
         </p>
-      )}
-      {realOnly && (
-        <details className="library-more">
-          <summary>More in Library</summary>
-          <nav aria-label="More Library destinations">
-            <Link href="/collections">Collections</Link>
-            <Link href="/library/memories">Memories</Link>
-            <Link href="/library/relations">Unresolved note links</Link>
-            <Link href="/library?view=people#next-action-title">
-              Follow-ups
-            </Link>
-          </nav>
-        </details>
       )}
       {(capturesLoading || cardsLoading) && (
         <p className="form-note" role="status">
@@ -723,11 +727,7 @@ export function LibraryScreen({
         </div>
       )}
       {tab === "Discover" && !fixtureItems[0] && (
-        <div
-          role="tabpanel"
-          id="library-panel"
-          aria-labelledby="library-tab-Discover"
-        >
+        <div id="library-panel" {...panelAttributes}>
           {discoverContent ?? "No suggestions yet."}
         </div>
       )}
@@ -735,8 +735,7 @@ export function LibraryScreen({
         <section
           className="discover-card"
           id="library-panel"
-          role="tabpanel"
-          aria-labelledby="library-tab-Discover"
+          {...panelAttributes}
         >
           <div>
             <span className="eyebrow">SUGGESTION</span>
@@ -757,20 +756,19 @@ export function LibraryScreen({
         </section>
       )}
       {tab === "People" && (
-        <div
-          id="library-panel"
-          role="tabpanel"
-          aria-labelledby="library-tab-People"
-        >
+        <div id="library-panel" {...panelAttributes}>
           {peopleContent}
         </div>
       )}
       {tab !== "Discover" && tab !== "People" && (
         <div
-          className={`${realOnly ? "library-grid saved-library-grid" : "library-grid"} library-grid-${cardsMode}`}
+          className={
+            realOnly
+              ? "library-grid saved-library-grid library-grid-preview"
+              : "library-grid library-grid-compact"
+          }
           id="library-panel"
-          role="tabpanel"
-          aria-labelledby={`library-tab-${tab}`}
+          {...panelAttributes}
         >
           {tab === "Review" && (
             <div className="library-review-queue">

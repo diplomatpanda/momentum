@@ -12,7 +12,8 @@ for (const width of [393, 1920]) {
       const main = document.querySelector<HTMLElement>("main.main-content")!;
       const page = main.firstElementChild as HTMLElement;
       const mainStyle = getComputedStyle(main);
-      const pageStyle = getComputedStyle(page);
+      const pageRect = page.getBoundingClientRect();
+      const mainRect = main.getBoundingClientRect();
       const sectionRects = ["Backups", "Sync"].map((label) => {
         const section = document.querySelector<HTMLElement>(
           `section[aria-label="${label}"]`,
@@ -21,23 +22,20 @@ for (const width of [393, 1920]) {
         return { x: rect.x, width: rect.width };
       });
       return {
-        pageWidth: page.getBoundingClientRect().width,
+        pageX: pageRect.x,
+        pageWidth: pageRect.width,
         availableWidth:
-          main.getBoundingClientRect().width -
+          mainRect.width -
           parseFloat(mainStyle.paddingLeft) -
           parseFloat(mainStyle.paddingRight),
-        cardContentWidth:
-          page.getBoundingClientRect().width -
-          parseFloat(pageStyle.paddingLeft) -
-          parseFloat(pageStyle.paddingRight),
         sectionRects,
       };
     });
 
     expect(layout.pageWidth).toBeCloseTo(layout.availableWidth, 0);
     for (const section of layout.sectionRects) {
-      expect(section.width).toBeCloseTo(layout.cardContentWidth, 0);
-      expect(section.x).toBe(layout.sectionRects[0].x);
+      expect(section.width).toBeCloseTo(layout.pageWidth, 0);
+      expect(section.x).toBeCloseTo(layout.pageX, 0);
     }
     if (width > 1100)
       expect(layout.sectionRects[0].width).toBeGreaterThan(1120);
