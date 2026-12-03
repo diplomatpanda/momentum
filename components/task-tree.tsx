@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { LinkifiedText } from "./linkified-text";
 import {
   Archive,
   ArrowUpRight,
@@ -64,6 +64,7 @@ type TaskTreeProps = {
   controls: ReactNode;
   creationChoices: WorkspaceCreateChoices;
   onCreated: (creation: WorkspaceCreation) => void;
+  onWorkspaceChanged: () => Promise<void>;
   initialSearchQuery?: string;
   projectFilterParams?: string;
   noMatchingProjects?: boolean;
@@ -468,6 +469,7 @@ export function TaskTree({
   controls,
   creationChoices,
   onCreated,
+  onWorkspaceChanged,
   initialSearchQuery = "",
   projectFilterParams = "",
   noMatchingProjects = false,
@@ -482,13 +484,23 @@ export function TaskTree({
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [archivedError, setArchivedError] = useState("");
   const { activeTasks, archived } = useMemo(() => {
-    const items = [...tasks, ...(remoteArchivedTasks ?? [])].map((task) => {
+    const items = new Map<string, Quest>();
+    const archive = remoteArchivedTasks ?? [];
+    for (const task of [...tasks, ...archive]) {
       const mutation = localMutations[task.id];
-      return mutation && mutation.version > task.version ? mutation : task;
-    });
+      const updated =
+        mutation && mutation.version > task.version ? mutation : task;
+      if (updated.version > (items.get(task.id)?.version ?? 0))
+        items.set(task.id, updated);
+    }
+    // An archived task is absent from the next active workspace snapshot.
+    for (const task of Object.values(localMutations)) {
+      if (task.archivedAt && !items.has(task.id)) items.set(task.id, task);
+    }
+    const records = [...items.values()];
     return {
-      activeTasks: items.filter((task) => !task.archivedAt),
-      archived: items.filter(
+      activeTasks: records.filter((task) => !task.archivedAt),
+      archived: records.filter(
         (task) =>
           task.archivedAt &&
           (!matchesArchivedTask || matchesArchivedTask(task)),
@@ -549,7 +561,6 @@ export function TaskTree({
   const closeCreateForm = useCallback(() => setCreateForm(null), []);
   const focusPosition = useRef<number | null>(null);
   const weekly = useWeeklySelection();
-  const router = useRouter();
   const nodes = useMemo(() => {
     const tree = withParentPaths(
       buildTree(activeTasks, projects, groups, areas),
@@ -699,7 +710,7 @@ export function TaskTree({
       buttons[Math.min(index, buttons.length - 1)] ??
       document.querySelector<HTMLElement>("[data-tree-toggle]") ??
       document.querySelector<HTMLElement>(".workspace-task-controls select")
-    )?.focus();
+    )?.focus({ preventScroll: true });
   }, [activeTasks]);
 
   useEffect(() => {
@@ -825,7 +836,6 @@ export function TaskTree({
       setNotice(
         `Filed ${selectedFilingTasks.length} task${selectedFilingTasks.length === 1 ? "" : "s"}.`,
       );
-      router.refresh();
     } catch (failure) {
       setNotice(
         failure instanceof Error
@@ -833,6 +843,11 @@ export function TaskTree({
           : "Some tasks could not be filed.",
       );
     } finally {
+      await onWorkspaceChanged().catch(() => {
+        setNotice(
+          "Could not update the task list. Reopen Tasks to see saved changes.",
+        );
+      });
       setFilingBusy(false);
     }
   };
@@ -872,7 +887,7 @@ export function TaskTree({
         // The archive succeeded. The next focus refresh will reconcile the week.
       }
       setNotice(`Archived “${task.title}”.`);
-      router.refresh();
+      void onWorkspaceChanged().catch(() => {});
     } catch (error) {
       focusPosition.current = null;
       setNotice(
@@ -904,7 +919,7 @@ export function TaskTree({
         // Restore intentionally does not re-add the task; a later read is enough.
       }
       setNotice(`Restored “${task.title}”.`);
-      router.refresh();
+      void onWorkspaceChanged().catch(() => {});
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : "Task could not be restored.",
@@ -981,7 +996,11 @@ export function TaskTree({
             }));
             setCreated(creation);
             onCreated(creation);
-            router.refresh();
+            void onWorkspaceChanged().catch(() => {
+              setNotice(
+                "Created successfully. Reopen Tasks to see the updated list.",
+              );
+            });
           }}
         />
       )}
@@ -1282,7 +1301,11 @@ function TreeNode({
                 <strong>{task.estimateMinutes} min</strong>
               </div>
             )}
-            {task.notes && <p>{task.notes}</p>}
+            {task.notes && (
+              <p>
+                <LinkifiedText text={task.notes} />
+              </p>
+            )}
             {task.blockedReason && (
               <p className="workspace-blocker">
                 Blocked · {task.blockedReason}

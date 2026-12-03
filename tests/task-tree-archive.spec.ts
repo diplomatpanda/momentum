@@ -34,6 +34,80 @@ async function week(request: APIRequestContext, date: string) {
   };
 }
 
+test("task card buttons keep the list at its scroll position", async ({
+  page,
+  request,
+}) => {
+  const project = (
+    await post(request, "/api/projects", {
+      name: `Long card list ${crypto.randomUUID()}`,
+    })
+  ).project;
+  const titles = Array.from(
+    { length: 28 },
+    (_, index) => `Card ${String(index).padStart(2, "0")}`,
+  );
+  for (const title of titles)
+    await post(request, "/api/tasks", {
+      title,
+      projectId: project.id,
+      notes: "Read https://example.test/task-reference.",
+    });
+  const title = titles[16];
+  await page.goto(`/tasks?project=${project.id}`);
+  const card = page.getByRole("button", { name: title, exact: true });
+  const archive = page.getByRole("button", {
+    name: `Archive ${title}`,
+    exact: true,
+  });
+  await archive.evaluate((button) =>
+    button.scrollIntoView({ block: "center" }),
+  );
+  const y = await page.evaluate(() => scrollY);
+  expect(y).toBeGreaterThan(0);
+
+  const pageRequests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/tasks")
+      pageRequests.push(request.url());
+  });
+  await card.click();
+  await expect(
+    page.getByRole("link", { name: "https://example.test/task-reference" }),
+  ).toHaveAttribute("href", "https://example.test/task-reference");
+  await card.click();
+  const weekly = page.getByRole("button", { name: `This week for ${title}` });
+  await weekly.click();
+  await expect(weekly).toHaveAttribute("aria-pressed", "true");
+  const nearbyCard = page.getByRole("button", {
+    name: titles[15],
+    exact: true,
+  });
+  const before = await nearbyCard.evaluate(
+    (button) => button.getBoundingClientRect().top,
+  );
+  const updated = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/projects" && response.ok(),
+  );
+  await archive.click();
+  await updated;
+  await expect(card).toHaveCount(0);
+  await expect(
+    page.getByRole("status").filter({ hasText: `Archived “${title}”.` }),
+  ).toBeAttached();
+  await expect
+    .poll(async () =>
+      Math.abs(
+        (await nearbyCard.evaluate(
+          (button) => button.getBoundingClientRect().top,
+        )) - before,
+      ),
+    )
+    .toBeLessThan(8);
+  expect(pageRequests).toEqual([]);
+});
+
 test("browse the full task hierarchy and add, archive and undo a task", async ({
   page,
   request,

@@ -30,6 +30,7 @@ import { LibraryMediaGallery } from "./library-media-gallery";
 import { LibraryItemPreview } from "./library-item-preview";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
 import MarkdownNoteRenderer from "./markdown-note-renderer";
+import { LinkifiedText } from "./linkified-text";
 
 const MarkdownNoteEditor = dynamic(() => import("./markdown-note-editor"), {
   ssr: false,
@@ -906,7 +907,7 @@ export default function LibraryItemEditor({
           <pre id="note-body" className="capture-raw">
             {item.body.split("\n").map((line, index, lines) => (
               <span id={`source-line-${index + 1}`} key={index}>
-                {line}
+                <LinkifiedText text={line} />
                 {index < lines.length - 1 ? "\n" : ""}
               </span>
             ))}

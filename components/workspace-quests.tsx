@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { LinkifiedText } from "./linkified-text";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -84,8 +86,8 @@ export function WorkspaceUnavailable() {
 }
 
 export function TasksWorkspace({
-  workspace,
-  groups,
+  workspace: initialWorkspace,
+  groups: initialGroups,
   initialNewProject,
   initialSourceItem,
   initialSourceIssue,
@@ -103,6 +105,35 @@ export function TasksWorkspace({
   initialProjectQuery?: string;
 }) {
   const router = useRouter();
+  const [refreshed, setRefreshed] = useState<{
+    source: Workspace;
+    workspace: Workspace;
+    groups: QuestGroup[];
+  } | null>(null);
+  const refreshId = useRef(0);
+  const workspace =
+    refreshed?.source === initialWorkspace
+      ? refreshed.workspace
+      : initialWorkspace;
+  const groups =
+    refreshed?.source === initialWorkspace ? refreshed.groups : initialGroups;
+
+  async function refreshWorkspace() {
+    const id = ++refreshId.current;
+    const [workResponse, groupResponse] = await Promise.all([
+      fetch("/api/projects", { cache: "no-store" }),
+      fetch("/api/quest-groups", { cache: "no-store" }),
+    ]);
+    if (!workResponse.ok || !groupResponse.ok)
+      throw new Error("The task list could not be updated.");
+    const [workspace, { quests }] = await Promise.all([
+      workResponse.json() as Promise<Workspace>,
+      groupResponse.json() as Promise<{ quests: QuestGroup[] }>,
+    ]);
+    if (id === refreshId.current)
+      setRefreshed({ source: initialWorkspace, workspace, groups: quests });
+  }
+
   const [planningVisited, setPlanningVisited] = useState(false);
   useEffect(() => {
     function followLegacyWeeklyLink() {
@@ -292,6 +323,7 @@ export function TasksWorkspace({
         }
         defaultProject={selectedProject}
         creationChoices={{ areas, projects: active, groups: activeGroups }}
+        onWorkspaceChanged={refreshWorkspace}
         onCreated={(creation: WorkspaceCreation) => {
           if (!projectFilterKey) return;
           const parent = creation.parent;
@@ -1387,7 +1419,9 @@ export function QuestPage({
       </nav>
       <section className="workspace-panel" id="task-notes">
         <h2>Notes</h2>
-        <p className="workspace-subtitle">{quest.notes || "No notes yet."}</p>
+        <p className="workspace-subtitle">
+          <LinkifiedText text={quest.notes || "No notes yet."} />
+        </p>
         {quest.blockedReason && (
           <p className="workspace-blocker">Blocked · {quest.blockedReason}</p>
         )}

@@ -29,6 +29,10 @@ test("Markdown reading preserves line and heading destinations without loading r
     `![Archived figure](${imageUrl})`,
     "",
     "<aside>Raw HTML stays inert</aside>",
+    "",
+    "A bare link (https://example.test/plain-link), www.example.test and https://example.test/Function_(math).",
+    "",
+    "`https://example.test/code` and [https://example.test/label](https://example.test/destination).",
   ].join("\n");
   const saved = await request.post("/api/library", {
     data: { requestId: crypto.randomUUID(), text: markdown },
@@ -50,6 +54,21 @@ test("Markdown reading preserves line and heading destinations without loading r
   await expect(
     body.locator("p").filter({ has: page.locator("#source-line-4") }),
   ).toContainText("Second line");
+  await expect(
+    body.getByRole("link", { name: "https://example.test/plain-link" }),
+  ).toHaveAttribute("href", "https://example.test/plain-link");
+  await expect(
+    body.getByRole("link", { name: "www.example.test" }),
+  ).toHaveAttribute("href", "https://www.example.test");
+  await expect(
+    body.getByRole("link", { name: "https://example.test/Function_(math)" }),
+  ).toHaveAttribute("href", "https://example.test/Function_(math)");
+  await expect(
+    body.getByRole("link", { name: "https://example.test/label" }),
+  ).toHaveAttribute("href", "https://example.test/destination");
+  await expect(
+    body.getByRole("link", { name: "https://example.test/code" }),
+  ).toHaveCount(0);
   await expect(
     body.locator("li").filter({ has: page.locator("#source-line-7") }),
   ).toContainText("with a continuation");

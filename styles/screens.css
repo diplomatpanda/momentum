@@ -1116,6 +1116,7 @@
 
 .library-delete-card {
   position: absolute;
+  z-index: 2;
   inset-block-start: 4px;
   inset-inline-end: 4px;
   min-width: 44px;
@@ -1196,6 +1197,18 @@
 
 .library-card-compact {
   display: block;
+  position: relative;
+}
+
+.library-card-title-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.library-card-compact p a {
+  position: relative;
+  z-index: 1;
 }
 
 .library-restore-row {

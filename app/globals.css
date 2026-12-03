@@ -55,6 +55,12 @@ a {
   text-decoration: none;
 }
 button:focus-visible,
+a.detected-link,
+.markdown-note-view a {
+  color: var(--plum);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible {

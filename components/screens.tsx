@@ -17,6 +17,7 @@ import {
 import Link from "next/link";
 import { readableLibraryExcerpt } from "../lib/library-text";
 import type { LibraryCard } from "../lib/library-cards";
+import { LinkifiedText } from "./linkified-text";
 
 function Status({ value }: { value: string }) {
   return (
@@ -938,12 +939,13 @@ export function LibraryScreen({
                   !hasExcerpt &&
                   !card.tags.length;
                 return (
-                  <article className="library-card-row" key={card.id}>
-                    <Link
+                  <article
+                    className="library-card-row"
+                    key={card.id}
+                    data-library-card-container-id={card.id}
+                  >
+                    <div
                       className={`library-card library-card-compact${titleOnly ? " library-card-title-only" : ""}`}
-                      href={`/library/${encodeURIComponent(card.id)}`}
-                      data-library-card-id={card.id}
-                      onClick={() => onOpenLibraryCard?.(card)}
                     >
                       <div className="library-card-body">
                         <span className="item-kind">
@@ -954,8 +956,21 @@ export function LibraryScreen({
                             ? ` · ${domain}`
                             : ""}
                         </span>
-                        <h2>{card.title}</h2>
-                        {hasExcerpt && <p>{excerpt}</p>}
+                        <h2>
+                          <Link
+                            className="library-card-title-link"
+                            href={`/library/${encodeURIComponent(card.id)}`}
+                            data-library-card-id={card.id}
+                            onClick={() => onOpenLibraryCard?.(card)}
+                          >
+                            {card.title}
+                          </Link>
+                        </h2>
+                        {hasExcerpt && (
+                          <p>
+                            <LinkifiedText text={excerpt} />
+                          </p>
+                        )}
                         {card.status === "archived" && (
                           <time
                             className="item-kind"
@@ -998,7 +1013,7 @@ export function LibraryScreen({
                           </div>
                         )}
                       </div>
-                    </Link>
+                    </div>
                     {card.kind === "Note" &&
                       card.status === "active" &&
                       card.version !== undefined &&

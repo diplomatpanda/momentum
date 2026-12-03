@@ -1,5 +1,7 @@
 "use client";
 
+import { plainTextLinks } from "../lib/plain-text-links";
+
 import type { Element, Root, RootContent } from "hast";
 import Markdown from "react-markdown";
 
@@ -15,6 +17,35 @@ const sourceContainers = new Set([
   "h5",
   "h6",
 ]);
+
+type MarkdownNode = {
+  type: string;
+  value?: string;
+  url?: string;
+  children?: MarkdownNode[];
+};
+
+function splitPlainUrls(node: MarkdownNode) {
+  if (node.type === "link" || !node.children) return;
+  node.children = node.children.flatMap((child): MarkdownNode[] => {
+    if (child.type !== "text" || !child.value) {
+      splitPlainUrls(child);
+      return [child];
+    }
+
+    const segments = plainTextLinks(child.value);
+    if (!segments.some(({ href }) => href)) return [child];
+    return segments.map(({ text, href }) =>
+      href
+        ? { type: "link", url: href, children: [{ type: "text", value: text }] }
+        : { type: "text", value: text },
+    );
+  });
+}
+
+function linkifyPlainUrls() {
+  return (tree: MarkdownNode) => splitPlainUrls(tree);
+}
 
 function sourceAnchor(id: string): Element {
   return {
@@ -78,6 +109,7 @@ export default function MarkdownNoteRenderer({ body }: { body: string }) {
     <section id="note-body" className="markdown-note-view">
       <Markdown
         skipHtml
+        remarkPlugins={[linkifyPlainUrls]}
         rehypePlugins={[markSourceLines(body)]}
         components={{
           a: ({ children, href, title }) => {
