@@ -197,6 +197,45 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
       data: missingSourceConvert,
     });
     expect(await missingSourceReplay.json()).toEqual(missingSourceReceipt);
+    expect(missingSourceReceipt.state).toBe("deleted");
+    const captureNotes = await request.get(
+      "/api/library/cards?" +
+        new URLSearchParams({
+          q: capturedReviewTitle,
+          kind: "note",
+          status: "all",
+        }),
+    );
+    expect(captureNotes.ok()).toBe(true);
+    expect((await captureNotes.json()).items).toEqual([]);
+
+    const archivedCapture = (
+      await (await request.get(capturedDetailPath)).json()
+    ).item;
+    const restoredCapture = await request.post(capturedCommandPath, {
+      data: {
+        requestId: randomUUID(),
+        itemId: capturedReview.id,
+        itemVersion: archivedCapture.version,
+        action: "restore",
+      },
+    });
+    expect(restoredCapture.ok()).toBe(true);
+    const currentCapture = (
+      await (await request.get(capturedDetailPath)).json()
+    ).item;
+    const convertedAgain = await request.post(capturedCommandPath, {
+      data: {
+        ...missingSourceConvert,
+        requestId: randomUUID(),
+        itemVersion: currentCapture.version,
+      },
+    });
+    expect(convertedAgain.ok()).toBe(true);
+    expect(await convertedAgain.json()).toMatchObject({
+      state: "deleted",
+      target: missingSourceReceipt.target,
+    });
 
     const archive = await request.post(commandPath, {
       data: {
@@ -288,6 +327,77 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
           expect(archived.ok()).toBe(true);
         }
       }
+    }
+  }
+});
+
+test("task, project, and archive consume the original Scratch review without a new note", async ({
+  baseURL,
+  request,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) || !process.env.MOMENTUM_REVIEW_SOURCE_FIXTURE,
+    "Use the disposable integration workspace.",
+  );
+  for (const action of ["task", "project", "archive", "note"] as const) {
+    const title = `Scratch review ${action} ${randomUUID()}`;
+    const capture = await request.post("/api/library", {
+      data: { requestId: randomUUID(), text: title, kind: "Scratch" },
+    });
+    expect(capture.status()).toBe(201);
+    const { item } = await capture.json();
+    const send = await request.post(`/api/library/${item.id}/scratch`, {
+      data: { version: item.version, target: "review" },
+    });
+    expect(send.ok()).toBe(true);
+    const { id: reviewId } = await send.json();
+    const detail = `/api/movement/review/${reviewId}`;
+    const review = (await (await request.get(detail)).json()).item;
+    const command = {
+      requestId: randomUUID(),
+      itemId: reviewId,
+      itemVersion: review.version,
+      contentVersion: review.itemVersion,
+      action: action === "archive" ? "delete" : "convert",
+      ...(action === "archive" ? {} : { targetKind: action }),
+    };
+    const result = await request.post(`${detail}/actions`, { data: command });
+    expect(result.ok(), await result.text()).toBe(true);
+    const receipt = await result.json();
+    expect(receipt.state).toBe(action === "note" ? "kept" : "deleted");
+    const replay = await request.post(`${detail}/actions`, { data: command });
+    expect(await replay.json()).toEqual(receipt);
+    const fresh = (await (await request.get(detail)).json()).item;
+    expect(fresh.state).toBe(receipt.state);
+    const cardSearch = await request.get(
+      "/api/library/cards?" +
+        new URLSearchParams({
+          q: title,
+          kind: "note",
+        }),
+    );
+    expect(cardSearch.ok()).toBe(true);
+    const notes = (await cardSearch.json()).items;
+    if (action === "note") {
+      expect(notes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: receipt.target.id }),
+        ]),
+      );
+    } else {
+      expect(notes).toEqual([]);
+      expect(fresh.itemStatus).toBe("archived");
+    }
+    if (action === "task") {
+      const target = (
+        await (await request.get(`/api/tasks/${receipt.target.id}`)).json()
+      ).task;
+      expect(target).toMatchObject({ title, notes: title });
+    } else if (action === "project") {
+      const target = (
+        await (await request.get(`/api/projects/${receipt.target.id}`)).json()
+      ).project;
+      expect(target).toMatchObject({ name: title, description: title });
     }
   }
 });

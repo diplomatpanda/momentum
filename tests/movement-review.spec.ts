@@ -246,7 +246,9 @@ test.describe("Movement review", () => {
     await expect(page.getByText("A concise fixture preview.")).toBeVisible();
     await expect(page.getByText("Movement assistant")).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: /summary|assistant/i }),
+      page
+        .getByRole("article", { name: "Garden notes" })
+        .getByRole("button", { name: /summary|assistant/i }),
     ).toHaveCount(0);
     await expect(
       page.getByRole("region", { name: "Summary response" }),

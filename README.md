@@ -51,8 +51,11 @@ decisions stay with their canonical items.
 Open **Library → Review items** to open the reader for pending decisions below the Library toolbar. Choose **Review** on a Scratch item to add it to the queue.
 
 Read the item and its inline text preview, then defer it or turn it into a
-saved note, task, or project. Open the standalone Movement Review reader to convert a deferred item.
-The Movement inbox appears in Collections with a link to its review controls.
+saved note, task, or project. When you turn a capture into a task or project,
+Momentum archives the original review and copies its text to the new work.
+Choose **Note** to save a Library note. Open the standalone Movement Review
+reader to convert a deferred item. The Movement inbox appears in Collections
+with a link to its review controls.
 Item status appears above its title. Actions and
 Previous / Next stay in two sticky rails at the bottom of the Review page.
 Archive moves a Review item to Settings → Archive with Undo. Restore it before the
