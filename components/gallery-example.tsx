@@ -18,6 +18,7 @@ import {
   QuestsScreen,
   CrewScreen,
   LibraryScreen,
+  WorkshopContent,
 } from "./screens";
 import { RunExample, type ApprovalDecision } from "./gallery-runs";
 
@@ -175,7 +176,7 @@ function ExampleSession({ scenario }: { scenario: SurfaceScenario }) {
     <FixtureDataContext.Provider value={data}>
       <CampProvider
         offlineDemo={scenario.slug === "offline-capture"}
-        blockedTool={data.blockedTool}
+        workshopContent={<WorkshopContent blockedTool={data.blockedTool} />}
       >
         <ExamplePreview
           scenario={scenario}
