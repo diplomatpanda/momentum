@@ -58,316 +58,7 @@ function mondayId() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function workflowKind(record: OfflineWorkspaceRecord) {
-  return stringValue(data(record).workflowKind);
-}
-
-function workflowPayload(record: OfflineWorkspaceRecord | undefined) {
-  const payload = data(record).payload;
-  return payload && typeof payload === "object" && !Array.isArray(payload)
-    ? (payload as Json)
-    : {};
-}
-
-function PlanningDraft({
-  kind,
-  title,
-  records,
-  mutate,
-}: {
-  kind: "weekly-closeout" | "work-session" | "handoff";
-  title: string;
-  records: OfflineWorkspaceRecord[];
-  mutate: Mutate;
-}) {
-  const existing = records.find(
-    (record) =>
-      record.kind === "product_workflow" && workflowKind(record) === kind,
-  );
-  const saved = workflowPayload(existing);
-  const [status, setStatus] = useState(
-    stringValue(data(existing).status, "draft"),
-  );
-  const [message, setMessage] = useState("");
-  const [decisions, setDecisions] = useState<Json>(
-    saved.decisions && typeof saved.decisions === "object"
-      ? (saved.decisions as Json)
-      : {},
-  );
-  const [minutes, setMinutes] = useState(numberValue(saved.minutes, 25));
-  const [taskIds, setTaskIds] = useState(
-    Array.isArray(saved.taskIds)
-      ? saved.taskIds.filter((id): id is string => typeof id === "string")
-      : [],
-  );
-  const [projectId, setProjectId] = useState(stringValue(saved.projectId));
-  const [pendingDecisions, setPendingDecisions] = useState(
-    stringValue(saved.pendingDecisions),
-  );
-
-  async function save(payload: Json, nextStatus = "reviewed") {
-    setStatus(nextStatus);
-    setMessage("");
-    const changes = { workflowKind: kind, payload, status: nextStatus };
-    if (existing) {
-      await mutate(
-        "product_workflow",
-        existing.id,
-        "update",
-        existing.version,
-        changes,
-        existing.payload,
-      );
-    } else {
-      await mutate(
-        "product_workflow",
-        createBrowserRequestId(),
-        "create",
-        0,
-        changes,
-        {},
-      );
-    }
-    setMessage("Draft queued for sync.");
-  }
-
-  if (kind === "weekly-closeout") {
-    const weekStart = stringValue(
-      saved.weekStart ?? saved.week_start,
-      mondayId(),
-    );
-    const week = records.find(
-      (record) => record.kind === "weekly_week" && record.id === weekStart,
-    );
-    const items = arrayValue(data(week).items);
-    return (
-      <section
-        className={styles.panel}
-        aria-labelledby="offline-closeout-title"
-      >
-        <h3 id="offline-closeout-title">{title}</h3>
-        <p className={styles.subtle}>
-          Every cached item gets an explicit keep, carry, or drop decision.
-        </p>
-        <div className={styles.tree}>
-          {items.map((item) => {
-            const id = stringValue(item.id);
-            const label = stringValue(item.title, id);
-            return (
-              <label className={styles.treeRow} key={id}>
-                <strong>{label}</strong>
-                <select
-                  aria-label={`Decision for ${label}`}
-                  value={stringValue(decisions[id], "keep")}
-                  onChange={(event) =>
-                    setDecisions({ ...decisions, [id]: event.target.value })
-                  }
-                >
-                  <option value="keep">Keep noted</option>
-                  <option value="carry">Carry forward</option>
-                  <option value="drop">Intentionally drop</option>
-                </select>
-              </label>
-            );
-          })}
-        </div>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.primary}
-            onClick={() => void save({ weekStart, decisions })}
-          >
-            Save closeout
-          </button>
-          {message && <span role="status">{message}</span>}
-        </div>
-        <p className={styles.meta}>Current draft status: {status}</p>
-      </section>
-    );
-  }
-
-  if (kind === "work-session") {
-    const tasks = records.filter(
-      (record) =>
-        record.kind === "quest" &&
-        stringValue(record.status, stringValue(data(record).status)) !==
-          "archived",
-    );
-    return (
-      <section className={styles.panel} aria-labelledby="offline-session-title">
-        <h3 id="offline-session-title">{title}</h3>
-        <p className={styles.subtle}>
-          Choose cached work and save where the focused session starts or stops.
-        </p>
-        <div
-          className={styles.actions}
-          role="group"
-          aria-label="Session length"
-        >
-          {[10, 25, 50].map((value) => (
-            <button
-              type="button"
-              key={value}
-              aria-pressed={minutes === value}
-              onClick={() => setMinutes(value)}
-            >
-              {value} min
-            </button>
-          ))}
-        </div>
-        <div className={styles.tree}>
-          {tasks.map((record) => {
-            const item = data(record);
-            const label = stringValue(item.title, record.id);
-            const checked = taskIds.includes(record.id);
-            return (
-              <label className={styles.treeRow} key={record.id}>
-                <span>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() =>
-                      setTaskIds(
-                        checked
-                          ? taskIds.filter((id) => id !== record.id)
-                          : [...taskIds, record.id],
-                      )
-                    }
-                  />{" "}
-                  <strong>{label}</strong>
-                </span>
-                <span className={styles.meta}>
-                  {stringValue(item.projectName, "No project")} · v
-                  {record.version}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.primary}
-            onClick={() =>
-              void save(
-                { minutes, taskIds, startedAt: new Date().toISOString() },
-                "active",
-              )
-            }
-          >
-            Start session
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void save(
-                {
-                  minutes,
-                  taskIds,
-                  startedAt: stringValue(
-                    saved.startedAt,
-                    new Date().toISOString(),
-                  ),
-                  stoppedAt: new Date().toISOString(),
-                },
-                "stopped",
-              )
-            }
-          >
-            Save where I stopped
-          </button>
-          {message && <span role="status">{message}</span>}
-        </div>
-        <p className={styles.meta}>Current draft status: {status}</p>
-      </section>
-    );
-  }
-
-  const projects = records.filter(
-    (record) => record.kind === "project" && record.status !== "archived",
-  );
-  const project = projects.find((record) => record.id === projectId);
-  const projectData = data(project);
-  return (
-    <section className={styles.panel} aria-labelledby="offline-handoff-title">
-      <h3 id="offline-handoff-title">{title}</h3>
-      <p className={styles.subtle}>
-        Build a handoff from the project facts cached on this device.
-      </p>
-      <div className={styles.form}>
-        <label>
-          Project
-          <select
-            value={projectId}
-            onChange={(event) => setProjectId(event.target.value)}
-          >
-            <option value="">Choose a project…</option>
-            {projects.map((record) => (
-              <option key={record.id} value={record.id}>
-                {stringValue(data(record).name, record.id)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {project && (
-          <div className={styles.notice}>
-            <strong>{stringValue(projectData.name, project.id)}</strong>
-            <p>{stringValue(projectData.description, "No goal cached.")}</p>
-            <p>
-              <strong>Next:</strong>{" "}
-              {stringValue(projectData.nextAction, "None recorded")}
-            </p>
-          </div>
-        )}
-        <label>
-          Pending decisions
-          <textarea
-            value={pendingDecisions}
-            onChange={(event) => setPendingDecisions(event.target.value)}
-            placeholder="What should a returning collaborator decide?"
-          />
-        </label>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.primary}
-            disabled={!project}
-            onClick={() =>
-              project &&
-              void save(
-                {
-                  projectId,
-                  goal: stringValue(projectData.description),
-                  currentState: stringValue(projectData.state),
-                  nextAction: stringValue(projectData.nextAction),
-                  pendingDecisions,
-                  sources: [],
-                  packet: [
-                    stringValue(projectData.name, project.id),
-                    stringValue(projectData.description),
-                    `Current state: ${stringValue(projectData.state)}`,
-                    `Next action: ${stringValue(projectData.nextAction)}`,
-                  ]
-                    .filter(Boolean)
-                    .join("\n\n"),
-                },
-                "reviewed",
-              )
-            }
-          >
-            Save handoff packet
-          </button>
-          {message && <span role="status">{message}</span>}
-        </div>
-      </div>
-    </section>
-  );
-}
-
 export function OfflinePlanning({ records, mutate }: Props) {
-  const [tab, setTab] = useState<"week" | "closeout" | "session" | "handoff">(
-    "week",
-  );
   const week =
     records.find(
       (record) => record.kind === "weekly_week" && record.id === mondayId(),
@@ -397,118 +88,61 @@ export function OfflinePlanning({ records, mutate }: Props) {
 
   return (
     <section className={styles.main} aria-labelledby="offline-planning-title">
-      <div className={styles.panel}>
-        <div className={styles.toolbar}>
-          <div>
-            <h2 id="offline-planning-title">Planning</h2>
-            <p className={styles.subtle}>
-              Edit cached weekly order and save closeout, session, and handoff
-              drafts.
-            </p>
-          </div>
-          <div
-            className={styles.actions}
-            role="tablist"
-            aria-label="Planning tools"
-          >
-            {(["week", "closeout", "session", "handoff"] as const).map(
-              (value) => (
-                <button
-                  type="button"
-                  key={value}
-                  role="tab"
-                  aria-selected={tab === value}
-                  onClick={() => setTab(value)}
+      <h2 id="offline-planning-title">Planning</h2>
+      <section className={styles.panel}>
+        <h3>Cached weekly order</h3>
+        {week ? (
+          <div className={styles.tree}>
+            {items.map((item, index) => {
+              const record = nodes.get(stringValue(item.id));
+              const title = stringValue(
+                data(record).title,
+                stringValue(item.id),
+              );
+              return (
+                <div
+                  className={styles.treeRow}
+                  key={`${stringValue(item.id)}:${index}`}
                 >
-                  {value === "week"
-                    ? "This Week"
-                    : value === "closeout"
-                      ? "Closeout"
-                      : value === "session"
-                        ? "Work session"
-                        : "Handoff"}
-                </button>
-              ),
-            )}
-          </div>
-        </div>
-      </div>
-      {tab === "week" ? (
-        <section className={styles.panel}>
-          <h3>Cached weekly order</h3>
-          {week ? (
-            <div className={styles.tree}>
-              {items.map((item, index) => {
-                const record = nodes.get(stringValue(item.id));
-                const title = stringValue(
-                  data(record).title,
-                  stringValue(item.id),
-                );
-                return (
-                  <div
-                    className={styles.treeRow}
-                    key={`${stringValue(item.id)}:${index}`}
-                  >
-                    <strong>{title}</strong>
-                    <span className={styles.meta}>
-                      {stringValue(item.kind, "task")} · position {index + 1}
-                    </span>
-                    <div className={styles.rowActions}>
-                      <button
-                        type="button"
-                        disabled={index === 0}
-                        onClick={() => move(index, -1)}
-                        aria-label={`Move ${title} earlier`}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        disabled={index === items.length - 1}
-                        onClick={() => move(index, 1)}
-                        aria-label={`Move ${title} later`}
-                      >
-                        ↓
-                      </button>
-                    </div>
+                  <strong>{title}</strong>
+                  <span className={styles.meta}>
+                    {stringValue(item.kind, "task")} · position {index + 1}
+                  </span>
+                  <div className={styles.rowActions}>
+                    <button
+                      type="button"
+                      disabled={index === 0}
+                      onClick={() => move(index, -1)}
+                      aria-label={`Move ${title} earlier`}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index === items.length - 1}
+                      onClick={() => move(index, 1)}
+                      aria-label={`Move ${title} later`}
+                    >
+                      ↓
+                    </button>
                   </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className={styles.empty}>
-              No weekly projection is cached on this device.
-            </p>
-          )}
-          <div className={styles.notice}>
-            <strong>No automatic dates are created offline.</strong>
-            <p>
-              Reconnect before confirming recurrence, templates, or external
-              changes.
-            </p>
+                </div>
+              );
+            })}
           </div>
-        </section>
-      ) : (
-        <PlanningDraft
-          key={tab}
-          kind={
-            tab === "closeout"
-              ? "weekly-closeout"
-              : tab === "session"
-                ? "work-session"
-                : "handoff"
-          }
-          title={
-            tab === "closeout"
-              ? "Weekly closeout"
-              : tab === "session"
-                ? "Focused work session"
-                : "Project handoff"
-          }
-          records={records}
-          mutate={mutate}
-        />
-      )}
+        ) : (
+          <p className={styles.empty}>
+            No weekly projection is cached on this device.
+          </p>
+        )}
+        <div className={styles.notice}>
+          <strong>No automatic dates are created offline.</strong>
+          <p>
+            Reconnect before confirming recurrence, templates, or external
+            changes.
+          </p>
+        </div>
+      </section>
     </section>
   );
 }

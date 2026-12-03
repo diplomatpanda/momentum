@@ -31,6 +31,7 @@ export const NOTE_RELATION_RESOLUTIONS_MIGRATION =
 export const WORKFLOW_PROMPT_CATALOG_MIGRATION = "0059_workflow_prompt_catalog";
 export const LIBRARY_METADATA_RETIREMENT_MIGRATION =
   "0076_retire_library_metadata";
+export const WORKSPACE_ASSISTANT_MIGRATION = "0077_workspace_assistant";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -110,6 +111,7 @@ export function splitReviewedImportMigrations(migrations) {
     [["0074_generalist_run_identity"], "generalistRunIdentity"],
     [["0075_generalist_prompt"], "generalistPrompt"],
     [[LIBRARY_METADATA_RETIREMENT_MIGRATION], "libraryMetadataRetirement"],
+    [[WORKSPACE_ASSISTANT_MIGRATION], "workspaceAssistant"],
   ];
   const applied = {};
   let offset = 0;

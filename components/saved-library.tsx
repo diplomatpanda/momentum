@@ -64,7 +64,7 @@ type PageState = {
 };
 
 const libraryPositionKey = "momentum:library-position";
-const cardSelector = "[data-library-card-id]";
+const cardSelector = "[data-library-card-container-id]";
 
 type LibraryPosition = {
   id: string;
@@ -245,6 +245,7 @@ export function SavedLibrary({
     pathname + (searchParams.size ? "?" + searchParams.toString() : "");
   const restoring = useRef(true);
   const openingCard = useRef(false);
+  const pendingActionPosition = useRef<LibraryPosition | null>(null);
   const sequence = useRef(0);
   const initialLoad = useRef<{
     key: string;
@@ -264,35 +265,62 @@ export function SavedLibrary({
   const loadFirstPage = useCallback(
     async (signal?: AbortSignal) => {
       const requestSequence = ++sequence.current;
-      setPage((current) => ({
-        ...current,
-        items: [],
-        nextCursor: null,
-        subtypeCounts: undefined,
-        tagCounts: undefined,
-        untaggedCount: undefined,
-        loading: true,
-        loadingMore: false,
-        error: null,
-        loadMoreError: null,
-      }));
+      const position =
+        pendingActionPosition.current?.path === viewPath
+          ? pendingActionPosition.current
+          : null;
+      if (!position)
+        setPage((current) => ({
+          ...current,
+          items: [],
+          nextCursor: null,
+          subtypeCounts: undefined,
+          tagCounts: undefined,
+          untaggedCount: undefined,
+          loading: true,
+          loadingMore: false,
+          error: null,
+          loadMoreError: null,
+        }));
       try {
-        const result = await readLibraryCards(filter, signal);
+        const firstPage = await readLibraryCards(filter, signal);
         if (requestSequence !== sequence.current) return;
+        const items = new Map(firstPage.items.map((item) => [item.id, item]));
+        let nextCursor = firstPage.nextCursor;
+        // Keep the existing cards visible until the same depth has been read.
+        while (position && nextCursor && items.size < position.minimumItems) {
+          const nextPage = await readLibraryCards(
+            { ...filter, cursor: nextCursor },
+            signal,
+          );
+          if (requestSequence !== sequence.current) return;
+          for (const item of nextPage.items) items.set(item.id, item);
+          if (nextCursor === nextPage.nextCursor) break;
+          nextCursor = nextPage.nextCursor;
+        }
         setPage({
-          items: result.items,
-          total: result.total,
-          subtypeCounts: result.subtypeCounts,
-          tagCounts: result.tagCounts,
-          untaggedCount: result.untaggedCount,
-          nextCursor: result.nextCursor,
+          items: [...items.values()],
+          total: firstPage.total,
+          subtypeCounts: firstPage.subtypeCounts,
+          tagCounts: firstPage.tagCounts,
+          untaggedCount: firstPage.untaggedCount,
+          nextCursor,
           loading: false,
           loadingMore: false,
           error: null,
           loadMoreError: null,
         });
+        if (position) {
+          pendingActionPosition.current = null;
+          setReturnPosition(position);
+        }
       } catch (cause) {
         if (signal?.aborted || requestSequence !== sequence.current) return;
+        if (position) {
+          pendingActionPosition.current = null;
+          setCardActionError("The Library list could not be updated.");
+          return;
+        }
         setPage((current) => ({
           ...current,
           loading: false,
@@ -303,7 +331,7 @@ export function SavedLibrary({
         }));
       }
     },
-    [filter],
+    [filter, viewPath],
   );
 
   const loadMore = useCallback(async () => {
@@ -434,9 +462,10 @@ export function SavedLibrary({
       return;
     }
     const frame = window.requestAnimationFrame(() => {
-      const card = document.querySelector<HTMLElement>(
+      const link = document.querySelector<HTMLElement>(
         '[data-library-card-id="' + CSS.escape(returnPosition.id) + '"]',
       );
+      const card = link?.closest<HTMLElement>(cardSelector) ?? link;
       const header = libraryHeaderOffset();
       const top =
         returnPosition.restoreFocus === false
@@ -450,9 +479,9 @@ export function SavedLibrary({
           ? window.scrollY + card.getBoundingClientRect().top - top
           : returnPosition.y;
       window.scrollTo({ top: y, behavior: "auto" });
-      if (card && returnPosition.restoreFocus !== false) {
-        card.setAttribute("data-library-return-card", "true");
-        card.focus({ preventScroll: true });
+      if (link && returnPosition.restoreFocus !== false) {
+        link.setAttribute("data-library-return-card", "true");
+        link.focus({ preventScroll: true });
       }
       restoring.current = false;
       setReturnPosition(null);
@@ -508,9 +537,9 @@ export function SavedLibrary({
         const bounds = element.getBoundingClientRect();
         return bounds.bottom > header && bounds.top < window.innerHeight - 80;
       });
-      if (card?.dataset.libraryCardId) {
+      if (card?.dataset.libraryCardContainerId) {
         savePosition(
-          card.dataset.libraryCardId,
+          card.dataset.libraryCardContainerId,
           card.getBoundingClientRect().top,
           false,
         );
@@ -536,8 +565,9 @@ export function SavedLibrary({
     const element = document.querySelector<HTMLElement>(
       '[data-library-card-id="' + CSS.escape(card.id) + '"]',
     );
-    if (element)
-      savePosition(card.id, element.getBoundingClientRect().top, true);
+    const container = element?.closest<HTMLElement>(cardSelector) ?? element;
+    if (container)
+      savePosition(card.id, container.getBoundingClientRect().top, true);
     openingCard.current = true;
   };
 
@@ -618,6 +648,30 @@ export function SavedLibrary({
     }
   }
 
+  function rememberCardActionPosition(cardId: string) {
+    const visibleCard = Array.from(
+      document.querySelectorAll<HTMLElement>(cardSelector),
+    ).find((element) => {
+      const bounds = element.getBoundingClientRect();
+      const header = libraryHeaderOffset();
+      return (
+        element.dataset.libraryCardContainerId !== cardId &&
+        bounds.bottom > header &&
+        bounds.top < window.innerHeight - 80
+      );
+    });
+    const position: LibraryPosition = {
+      id: visibleCard?.dataset.libraryCardContainerId ?? cardId,
+      y: window.scrollY,
+      top: visibleCard?.getBoundingClientRect().top,
+      minimumItems: page.items.length,
+      path: viewPath,
+      restoreFocus: false,
+    };
+    pendingActionPosition.current = position;
+    setReturnPosition(position);
+  }
+
   async function changeCardStatus(
     card: LibraryCard,
     status: "active" | "archived",
@@ -643,8 +697,10 @@ export function SavedLibrary({
         item?: { version?: number };
       } | null;
       if (!response.ok || typeof body?.item?.version !== "number") {
-        if (response.status === 404 || response.status === 409)
+        if (response.status === 404 || response.status === 409) {
+          rememberCardActionPosition(card.id);
           void loadFirstPage();
+        }
         throw new Error(body?.error ?? failureMessage);
       }
       if (movingToArchive) {
@@ -654,6 +710,7 @@ export function SavedLibrary({
         setUndoCard(null);
         setRestored(card);
       }
+      rememberCardActionPosition(card.id);
       notifyLibraryCardsChanged();
     } catch (failure) {
       setCardActionError(
@@ -665,8 +722,8 @@ export function SavedLibrary({
   }
 
   useEffect(() => {
-    if (undoCard) undoButton.current?.focus();
-    else if (restored) restoredLink.current?.focus();
+    if (undoCard) undoButton.current?.focus({ preventScroll: true });
+    else if (restored) restoredLink.current?.focus({ preventScroll: true });
   }, [restored, undoCard]);
 
   const retryFirstPage = () => void loadFirstPage();

@@ -55,6 +55,12 @@ a {
   text-decoration: none;
 }
 button:focus-visible,
+a.detected-link,
+.markdown-note-view a {
+  color: var(--plum);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
@@ -1225,116 +1231,6 @@ dialog.dialog.compact-capture-dialog[data-visual-viewport] {
     margin-bottom: 12px;
   }
 }
-.live-workshop {
-  display: grid;
-  gap: 14px;
-}
-.live-workshop-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.workshop-picker {
-  display: grid;
-  gap: 8px;
-}
-.workshop-picker-list {
-  display: grid;
-  gap: 6px;
-}
-.workshop-picker .workshop-row {
-  width: 100%;
-  justify-content: space-between;
-  text-align: left;
-}
-.workshop-picker .workshop-row > span:first-child {
-  display: grid;
-  gap: 2px;
-}
-.workshop-picker .workshop-row small {
-  color: var(--dim);
-  font-size: 11px;
-}
-.workshop-picker .workshop-row[aria-pressed="true"] {
-  border-color: var(--plum);
-  background: var(--surface-2);
-}
-.live-workshop-list {
-  display: grid;
-  gap: 8px;
-  max-height: min(62vh, 560px);
-  overflow: auto;
-  padding-right: 2px;
-}
-.live-workshop-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 14px;
-  align-items: start;
-  padding: 13px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-}
-.live-workshop-copy {
-  min-width: 0;
-}
-.live-workshop-title {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 9px;
-  align-items: baseline;
-}
-.live-workshop-title span {
-  color: var(--muted);
-  font-size: 12px;
-}
-.live-workshop-copy p {
-  margin: 5px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.live-workshop-copy .form-note {
-  color: var(--dim);
-}
-.grant-toggle {
-  display: grid;
-  gap: 4px;
-  justify-items: end;
-  color: var(--muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.grant-toggle input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--plum);
-}
-.live-workshop-status {
-  grid-column: 1 / -1;
-}
-.status-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-}
-.status-green {
-  color: #b8f0cf;
-  background: #244d3d;
-}
-.status-gold {
-  color: #f5d995;
-  background: #513d24;
-}
-.status-purple {
-  color: #d8c9fb;
-  background: #3b3158;
-}
 .toast {
   position: fixed;
   z-index: 80;
@@ -1393,12 +1289,6 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
 @media (max-width: 640px) {
   .sticky-decision-bar {
     top: 39px;
-  }
-
-  .live-workshop-list {
-    max-height: none;
-    overflow: visible;
-    padding-right: 0;
   }
 }
 

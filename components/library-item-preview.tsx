@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { LinkifiedText } from "./linkified-text";
 
 export type LibraryItemPreviewData = {
   itemId: string;
@@ -143,8 +144,12 @@ export function LibraryItemPreview({
         <div className="library-preview-content">
           {preview.title && <h3>{preview.title}</h3>}
           <p>
-            {preview.excerpt ??
-              "The source did not provide a readable excerpt."}
+            <LinkifiedText
+              text={
+                preview.excerpt ??
+                "The source did not provide a readable excerpt."
+              }
+            />
           </p>
           <a
             href={preview.finalUrl ?? sourceUrl}
@@ -174,7 +179,11 @@ export function LibraryItemPreview({
                   <strong>Previous title:</strong>{" "}
                   {previousPreview.title || "(none)"}
                 </p>
-                <p>{previousPreview.excerpt || "No previous excerpt."}</p>
+                <p>
+                  <LinkifiedText
+                    text={previousPreview.excerpt || "No previous excerpt."}
+                  />
+                </p>
               </details>
             )}
         </div>

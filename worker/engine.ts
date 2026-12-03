@@ -475,6 +475,7 @@ export function createWorker(
   let current: Promise<WorkerResult> | undefined;
   return {
     sql,
+    registry,
     runOnce(stopping = new AbortController().signal): Promise<WorkerResult> {
       if (!current) {
         current = (async () => {

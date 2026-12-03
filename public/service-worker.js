@@ -1,7 +1,7 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v12`;
+const CACHE_NAME = `${CACHE_PREFIX}v13`;
 const NAVIGATION_TIMEOUT_MS = 3000;
 const OFFLINE_SYNC_TAG = "momentum-offline-workspace";
 const WORKSPACE_DATABASE = "momentum-offline-workspace";
@@ -21,7 +21,6 @@ const SHELL_DOCUMENTS = ["/share", "/offline"];
 const WORKSPACE_ROUTES = new Set([
   "capture",
   "collections",
-  "getting-started",
   "library",
   "movement",
   "prompts",
@@ -142,6 +141,10 @@ async function replayWorkspaceOutbox() {
     );
     let entries = (await readWorkspaceStore(database, "outbox"))
       .filter((entry) => entry.status === "pending" || entry.status === "retry")
+      .filter(
+        (entry) =>
+          entry.kind !== "workflow" && entry.kind !== "product_workflow",
+      )
       .filter((entry) =>
         (entry.dependencies || []).every((id) => applied.has(id)),
       );
@@ -257,6 +260,10 @@ async function replayWorkspaceOutbox() {
       entries = (await readWorkspaceStore(database, "outbox"))
         .filter(
           (entry) => entry.status === "pending" || entry.status === "retry",
+        )
+        .filter(
+          (entry) =>
+            entry.kind !== "workflow" && entry.kind !== "product_workflow",
         )
         .filter((entry) =>
           (entry.dependencies || []).every((id) => applied.has(id)),

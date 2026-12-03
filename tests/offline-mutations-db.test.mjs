@@ -165,21 +165,14 @@ test(
         const [savedWorkflow] = await send(workflow);
         assert.equal(
           savedWorkflow.status,
-          "applied",
+          "conflict",
           JSON.stringify(savedWorkflow),
         );
-        const [revisedWorkflow] = await send({
-          ...workflow,
-          requestId: randomUUID(),
-          action: "update",
-          baseVersion: savedWorkflow.record.version,
-          base: savedWorkflow.record.data,
-          changes: { payload: { minutes: 50, taskIds: [task.id] } },
-        });
+        assert.match(savedWorkflow.message, /retired/i);
         assert.equal(
-          revisedWorkflow.status,
-          "applied",
-          JSON.stringify(revisedWorkflow),
+          (await sql`SELECT count(*)::int AS count FROM product_workflows`)[0]
+            .count,
+          0,
         );
         const intent = {
           ...change({}),

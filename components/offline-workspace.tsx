@@ -44,6 +44,18 @@ import {
   OfflinePlanning,
 } from "./offline-planning-collections";
 import { useOfflineShellReady } from "./use-offline-shell-ready";
+import { isRetiredOfflineWorkflow } from "../lib/offline-workflow-retirement";
+
+function downloadRetiredDraft(entry: OfflineOutboxEntry) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(entry, null, 2)], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "momentum-workflow-draft.json";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 type View =
   | "today"
@@ -2171,6 +2183,7 @@ function DeviceView({
           const mutation = entries.find(
             (candidate) => candidate.requestId === entry.id,
           );
+          const retired = mutation && isRetiredOfflineWorkflow(mutation.kind);
           const capture =
             entry.source === "capture"
               ? captures.find((candidate) => candidate.requestId === entry.id)
@@ -2189,16 +2202,25 @@ function DeviceView({
               </div>
               {mutation && (
                 <>
-                  {mutation.action !== "start" && (
-                    <button type="button" onClick={() => onRetry(mutation)}>
-                      Retry
+                  {retired ? (
+                    <button
+                      type="button"
+                      onClick={() => downloadRetiredDraft(mutation)}
+                    >
+                      Download draft
                     </button>
+                  ) : (
+                    mutation.action !== "start" && (
+                      <button type="button" onClick={() => onRetry(mutation)}>
+                        Retry
+                      </button>
+                    )
                   )}
                   <button
                     type="button"
                     onClick={() => onCancel(mutation.requestId)}
                   >
-                    Cancel
+                    {retired ? "Discard draft" : "Cancel"}
                   </button>
                 </>
               )}
@@ -2208,13 +2230,14 @@ function DeviceView({
                 </button>
               )}
               {entry.status === "conflict" &&
+                !retired &&
                 mutation &&
                 mutation.action !== "start" && (
                   <button type="button" onClick={() => onResolve(mutation)}>
                     Use latest + retry
                   </button>
                 )}
-              {entry.status === "conflict" && (
+              {entry.status === "conflict" && !retired && (
                 <Link
                   className={styles.button}
                   href={

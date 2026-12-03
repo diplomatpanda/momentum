@@ -380,8 +380,8 @@ async function trailEvidence(tx: Tx, trail: CompletionTrail) {
 export async function readMilestoneCompletionTrail(
   projectId: string,
   milestoneId: string,
+  sql = getDb().sql,
 ): Promise<CompletionTrailRead[] | null> {
-  const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [milestone] = await tx`
       SELECT id FROM project_milestones

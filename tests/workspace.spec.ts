@@ -152,39 +152,72 @@ test.describe("M2 persisted workspace", () => {
     }
   });
 
-  test("supports ordered milestones and reversible completion", async ({
+  test("supports ordered milestones and reversible completion through the API", async ({
     request,
-    page,
   }) => {
     const project = await createProject(request);
     try {
-      await page.goto(`/quests/projects/${project.id}`);
-      const add = page.getByRole("button", {
-        name: /Add milestone|New milestone/i,
-      });
-      await expect(add).toBeVisible();
-      await add.click();
-      const milestoneName = `First milestone ${crypto.randomUUID()}`;
-      const milestoneInput = page.getByLabel(/Milestone title|Title/i).last();
-      await milestoneInput.fill(milestoneName);
-      await page
-        .getByRole("button", { name: /Save milestone|Add milestone/i })
-        .last()
-        .click();
-      const toggle = page.getByRole("checkbox", {
-        name: milestoneName,
-        exact: true,
-      });
-      await expect(toggle).toBeVisible();
-      const milestone = page.getByRole("listitem").filter({ has: toggle });
-      await expect(milestone.getByText("Open", { exact: true })).toBeVisible();
-      await toggle.click();
-      await expect(toggle).toBeChecked();
-      await expect(
-        milestone.getByText("Complete", { exact: true }),
-      ).toBeVisible();
-      await toggle.click();
-      await expect(toggle).not.toBeChecked();
+      const firstName = `First milestone ${crypto.randomUUID()}`;
+      const secondName = `Second milestone ${crypto.randomUUID()}`;
+      const firstResponse = await request.post(
+        `/api/projects/${project.id}/milestones`,
+        { data: { requestId: crypto.randomUUID(), title: firstName } },
+      );
+      const secondResponse = await request.post(
+        `/api/projects/${project.id}/milestones`,
+        { data: { requestId: crypto.randomUUID(), title: secondName } },
+      );
+      expect(firstResponse.status()).toBe(201);
+      expect(secondResponse.status()).toBe(201);
+      const first = (await firstResponse.json()).milestone as {
+        id: string;
+        version: number;
+      };
+      const second = (await secondResponse.json()).milestone as {
+        id: string;
+        version: number;
+      };
+      let overview = (await (
+        await request.get(`/api/projects/${project.id}`)
+      ).json()) as {
+        milestones: Array<{
+          id: string;
+          title: string;
+          version: number;
+          completedAt: string | null;
+        }>;
+        milestoneProgress: { completed: number; total: number };
+      };
+      expect(overview.milestones.map(({ id }) => id)).toEqual([
+        first.id,
+        second.id,
+      ]);
+      expect(overview.milestoneProgress).toEqual({ completed: 0, total: 2 });
+
+      const completed = await request.patch(
+        `/api/projects/${project.id}/milestones/${first.id}`,
+        { data: { version: first.version, completed: true } },
+      );
+      expect(completed.ok()).toBeTruthy();
+      overview = (await (
+        await request.get(`/api/projects/${project.id}`)
+      ).json()) as typeof overview;
+      expect(overview.milestones[0].completedAt).not.toBeNull();
+      expect(overview.milestoneProgress).toEqual({ completed: 1, total: 2 });
+
+      const completedVersion = overview.milestones.find(
+        ({ id }) => id === first.id,
+      )!.version;
+      const reopened = await request.patch(
+        `/api/projects/${project.id}/milestones/${first.id}`,
+        { data: { version: completedVersion, completed: false } },
+      );
+      expect(reopened.ok()).toBeTruthy();
+      overview = (await (
+        await request.get(`/api/projects/${project.id}`)
+      ).json()) as typeof overview;
+      expect(overview.milestones[0].completedAt).toBeNull();
+      expect(overview.milestoneProgress).toEqual({ completed: 0, total: 2 });
     } finally {
       await archiveProject(request, project);
     }
@@ -259,7 +292,7 @@ test.describe("M2 persisted workspace", () => {
     }
   });
 
-  test("rejects stale project writes without losing the newer modal draft", async ({
+  test("rejects stale project writes without losing the inline draft", async ({
     request,
     browser,
     page,
@@ -273,32 +306,28 @@ test.describe("M2 persisted workspace", () => {
       await first.goto(`/quests/projects/${project.id}`);
       await second.goto(`/quests/projects/${project.id}`);
       await first
-        .getByRole("button", { name: "Edit project", exact: true })
+        .getByRole("button", { name: "Edit title", exact: true })
         .click();
       await second
-        .getByRole("button", { name: "Edit project", exact: true })
+        .getByRole("button", { name: "Edit title", exact: true })
         .click();
       await first
-        .getByLabel("Name", { exact: true })
+        .getByRole("textbox", { name: "Project title", exact: true })
         .fill(`${project.name} newer`);
       await second
-        .getByLabel("Name", { exact: true })
+        .getByRole("textbox", { name: "Project title", exact: true })
         .fill(`${project.name} stale draft`);
-      await first
-        .getByRole("button", { name: "Save project", exact: true })
-        .click();
+      await first.getByRole("button", { name: "Done", exact: true }).click();
       await expect(
         first.getByRole("heading", { name: `${project.name} newer` }),
       ).toBeVisible();
-      await second
-        .getByRole("button", { name: "Save project", exact: true })
-        .click();
-      await expect(second.getByRole("dialog").getByRole("alert")).toContainText(
-        /changed|conflict|refresh|save/i,
+      await second.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(second.locator(".project-inline-conflict")).toContainText(
+        /changed/i,
       );
-      await expect(second.getByLabel("Name", { exact: true })).toHaveValue(
-        `${project.name} stale draft`,
-      );
+      await expect(
+        second.getByRole("textbox", { name: "Project title", exact: true }),
+      ).toHaveValue(`${project.name} stale draft`);
     } finally {
       await second.close();
       await otherContext.close();

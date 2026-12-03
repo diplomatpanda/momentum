@@ -1067,6 +1067,7 @@ export async function assertDisposableDestination(
     crewProfilesAssets,
     generalistRunIdentity,
     libraryMetadataRetirement,
+    workspaceAssistant,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1319,6 +1320,7 @@ export async function assertDisposableDestination(
     ...(attachmentUploadSessions ? ["attachment_upload_sessions"] : []),
     ...(offlineOperationReceipts ? ["offline_operation_receipts"] : []),
     ...(crewProfilesAssets ? ["crew_assets", "crew_agent_assets"] : []),
+    ...(workspaceAssistant ? ["workspace_assistant_turns"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1367,6 +1369,13 @@ export async function assertDisposableDestination(
       throw new Error(
         "destination contains noncanonical offline operational rows",
       );
+  }
+  if (workspaceAssistant) {
+    const [assistantState] = await tx`
+      SELECT EXISTS (SELECT 1 FROM workspace_assistant_turns) AS present
+    `;
+    if (assistantState.present)
+      throw new Error("destination contains workspace assistant turns");
   }
   if (attachmentUploadWireIdentity) {
     const wireColumns = await tx`

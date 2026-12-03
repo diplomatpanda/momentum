@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import {
   canonicalJson,
   exportSyntheticCompletionTrailFixture,
@@ -81,6 +77,7 @@ async function removeOfflineSchema(sql) {
   await sql`DROP TABLE IF EXISTS offline_sync_bootstraps CASCADE`;
   await sql`DROP TABLE IF EXISTS offline_sync_changes CASCADE`;
   await sql`DROP TABLE IF EXISTS offline_sync_state CASCADE`;
+  await sql`DROP TABLE IF EXISTS workspace_assistant_turns CASCADE`;
   await sql`DROP INDEX IF EXISTS content_asset_blobs_storage_format_idx`;
   await sql`ALTER TABLE content_asset_blobs
     DROP CONSTRAINT IF EXISTS content_asset_blobs_stored_checksum_check,
@@ -96,7 +93,8 @@ async function removeOfflineSchema(sql) {
     '0069_attachment_upload_wire_identity', '0070_m17_scope_restore_qualification',
     '0071_offline_restore_generation', '0072_scratch_task_receipt_provenance',
     '0073_crew_profiles_assets', '0074_generalist_run_identity',
-    '0075_generalist_prompt', '0076_retire_library_metadata'
+    '0075_generalist_prompt', '0076_retire_library_metadata',
+    '0077_workspace_assistant'
   )`;
 }
 
@@ -760,8 +758,6 @@ test(
     const root = await tempDirectory();
     const bundle = join(root, "missing-trail-references");
     const assetRoot = join(root, "managed-assets");
-    let web;
-    let webClosed;
     try {
       await exportSyntheticCompletionTrailFixture(bundle, {
         grouping: true,
@@ -844,68 +840,39 @@ test(
           `;
           assert.equal(Number(artifactState.count), 0);
 
-          const listener = createServer();
-          listener.listen(0, "127.0.0.1");
-          await once(listener, "listening");
-          const port = String(listener.address().port);
-          listener.close();
-          await once(listener, "close");
-          const base = `http://127.0.0.1:${port}`;
-          web = spawn(
-            process.execPath,
-            [
-              "node_modules/next/dist/bin/next",
-              "start",
-              "--hostname",
-              "127.0.0.1",
-              "--port",
-              port,
-            ],
-            {
-              env: {
-                ...process.env,
-                DATABASE_URL: database.url,
-                MOMENTUM_ASSET_ROOT: assetRoot,
-              },
-              stdio: "ignore",
-            },
+          const { createJiti } = await import("jiti");
+          const jiti = createJiti(import.meta.url, {
+            interopDefault: false,
+            alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
+          });
+          const { readMilestoneCompletionTrail } = await jiti.import(
+            "../lib/db/completion-trail.ts",
           );
-          webClosed = once(web, "close");
-          try {
-            let ready = false;
-            for (let count = 0; count < 100; count++) {
-              if ((await fetch(base + "/ready").catch(() => null))?.ok) {
-                ready = true;
-                break;
-              }
-              assert.equal(web.exitCode, null, "Recovery test server exited.");
-              await delay(100);
-            }
-            assert.ok(ready, "Recovery test server never became ready.");
-            const response = await fetch(
-              `${base}/quests/projects/${trail.project.id}`,
-            );
-            assert.equal(response.status, 200);
-            const html = await response.text();
-            assert.match(html, /historical quest unavailable/);
-            assert.match(html, /run unavailable/);
-            assert.match(html, /artifact unavailable/);
-            assert.match(html, /source unavailable/);
-            assert.match(html, /Open run/);
-          } finally {
-            web.kill();
-            await webClosed;
-            web = undefined;
-            webClosed = undefined;
-          }
+          const records = await readMilestoneCompletionTrail(
+            trail.project.id,
+            trail.milestoneId,
+            database.sql,
+          );
+          const read = records.find(({ eventId }) => eventId === completion.id);
+          assert.deepEqual(read.trail, trail);
+          assert.equal(
+            read.evidence.quests[missingId("905")].status,
+            "unavailable",
+          );
+          assert.equal(read.evidence.runs[missingRun].status, "unavailable");
+          assert.equal(read.evidence.runs[acceptedRunId].status, "available");
+          assert.equal(
+            read.evidence.artifacts[acceptedRunId].status,
+            "unavailable",
+          );
+          assert.equal(
+            read.evidence.provenance[missingId("903")].status,
+            "unavailable",
+          );
         },
         { resources: [] },
       );
     } finally {
-      if (web) {
-        web.kill();
-        if (webClosed) await webClosed;
-      }
       await rm(root, { recursive: true, force: true });
     }
   },

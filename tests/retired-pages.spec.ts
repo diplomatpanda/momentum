@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 test("retired workspace pages return 404", async ({ request }) => {
   for (const path of [
     "/activity",
+    "/getting-started",
     "/handoff",
     "/work-session",
     "/weekly-closeout",
@@ -39,6 +40,7 @@ test("retired pages are absent from offline navigation", async ({
   expect(routeList).toBeTruthy();
   for (const route of [
     "activity",
+    "getting-started",
     "handoff",
     "work-session",
     "weekly-closeout",

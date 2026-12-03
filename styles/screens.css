@@ -24,6 +24,11 @@
   color: var(--muted);
   margin-top: 8px;
 }
+.eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--plum);
+  font-size: 0.74rem;
+}
 .camp-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -202,9 +207,10 @@
 }
 .library-note-field-heading h1 {
   min-width: 0;
+  font: bold clamp(1.875rem, 2.9vw, 2.5rem) / 1.12 var(--serif);
 }
 .library-inline-title-field input {
-  font: bold clamp(1.45rem, 4vw, 2rem) / 1.2 var(--serif);
+  font: bold clamp(1.4rem, 3.8vw, 1.9rem) / 1.2 var(--serif);
 }
 .library-inline-clickable,
 .library-editable-note-body .markdown-note-view {
@@ -335,6 +341,11 @@
   color: var(--ink);
   background: rgba(115, 92, 139, 0.2);
   font-size: 0.82rem;
+}
+.tag-subtype-controls .tag-chip[aria-pressed="true"] {
+  border-color: var(--plum);
+  background: var(--surface-2);
+  color: var(--plum);
 }
 .tag-chip button {
   display: inline-grid;
@@ -1105,6 +1116,7 @@
 
 .library-delete-card {
   position: absolute;
+  z-index: 2;
   inset-block-start: 4px;
   inset-inline-end: 4px;
   min-width: 44px;
@@ -1185,6 +1197,18 @@
 
 .library-card-compact {
   display: block;
+  position: relative;
+}
+
+.library-card-title-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.library-card-compact p a {
+  position: relative;
+  z-index: 1;
 }
 
 .library-restore-row {

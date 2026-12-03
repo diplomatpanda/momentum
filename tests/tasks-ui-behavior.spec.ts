@@ -237,7 +237,7 @@ test("scoped creation keeps the selected parent and fits phone and desktop layou
   ).toBe(true);
 });
 
-test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", async ({
+test("task hierarchy wraps titles and keeps a capped sticky ancestor stack", async ({
   page,
   request,
 }, testInfo) => {
@@ -254,7 +254,7 @@ test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", as
     parentProjectId: root.id,
   });
   const { project: grandchild } = await create(request, "/api/projects", {
-    name: "Grandchild " + tag,
+    name: "Grandchild with a long project name that wraps on a phone " + tag,
     parentProjectId: child.id,
   });
   for (let index = 0; index < 18; index += 1) {
@@ -287,6 +287,10 @@ test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", as
   const grandchildRow = tree.locator(
     `[data-tree-branch-key="project:${grandchild.id}"]`,
   );
+  await expect(tree.locator(".task-tree-count")).toHaveCount(0);
+  await expect(
+    grandchildRow.getByText("18 tasks", { exact: true }),
+  ).toHaveCount(0);
   const grandchildTop = await grandchildRow.evaluate(
     (row) => row.getBoundingClientRect().top + window.scrollY,
   );
@@ -310,18 +314,16 @@ test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", as
     const rows = [...list.querySelectorAll<HTMLElement>(".task-tree-row")].map(
       (row) => {
         const style = getComputedStyle(row);
+        const title = row.querySelector<HTMLElement>(".task-tree-card-title")!;
+        const titleStyle = getComputedStyle(title);
         return {
+          branchKey: row.getAttribute("data-tree-branch-key"),
           right: row.getBoundingClientRect().right,
           flexWrap: style.flexWrap,
-          titleWhiteSpace: row.querySelector<HTMLElement>(
-            ".task-tree-title-link, .task-tree-task-title, .task-tree-toggle > span:not(.task-tree-count)",
-          )
-            ? getComputedStyle(
-                row.querySelector<HTMLElement>(
-                  ".task-tree-title-link, .task-tree-task-title, .task-tree-toggle > span:not(.task-tree-count)",
-                )!,
-              ).whiteSpace
-            : null,
+          titleClamp: titleStyle.webkitLineClamp,
+          titleLines:
+            title.getBoundingClientRect().height /
+            parseFloat(titleStyle.lineHeight),
         };
       },
     );
@@ -340,7 +342,17 @@ test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", as
   for (const row of layout.rows) {
     expect(row.right).toBeCloseTo(layout.listRight, 0);
     expect(row.flexWrap).toBe("nowrap");
-    expect(row.titleWhiteSpace).toBe("nowrap");
+    expect(row.titleClamp).toBe("2");
+    expect(row.titleLines).toBeLessThanOrEqual(2.01);
+  }
+  if (testInfo.project.name === "phone") {
+    const projectRow = layout.rows.find(
+      (row) => row.branchKey === `project:${grandchild.id}`,
+    );
+    expect(projectRow?.titleLines).toBeCloseTo(2, 1);
+    expect(
+      layout.rows.some((row) => !row.branchKey && row.titleLines > 1.9),
+    ).toBe(true);
   }
   const shortStack = (page.viewportSize()?.width ?? 1366) <= 390;
   const activeRows = tree.locator(".task-tree-branch-row[data-sticky-rank]");

@@ -330,3 +330,21 @@
     animation-duration: 0.01ms !important;
   }
 }
+.check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.check-row > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.check-row strong {
+  overflow-wrap: anywhere;
+}

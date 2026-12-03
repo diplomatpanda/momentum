@@ -20,6 +20,46 @@ test.beforeEach(({ baseURL }) => {
   );
 });
 
+test("shows each note tag as a separate badge", async ({ page, request }) => {
+  const title = "Tag badges " + crypto.randomUUID();
+  await createNote(request, title, ["field notes", "weekly planning"]);
+  await page.goto("/library?q=" + encodeURIComponent(title));
+
+  const card = page.locator(".library-card").filter({
+    has: page.getByRole("heading", { name: title, exact: true }),
+  });
+  await expect(
+    card.getByRole("group", { name: "Tags", exact: true }).locator(".tag-chip"),
+  ).toHaveText(["#field notes", "#weekly planning"]);
+});
+
+test("makes bare URLs clickable in Library card excerpts", async ({
+  page,
+  request,
+}) => {
+  const title = "Card link " + crypto.randomUUID();
+  const url = "https://example.test/card-reference";
+  const note = await createNote(request, `${title}\n\nRead ${url}.`);
+  await page.goto("/library?q=" + encodeURIComponent(title));
+
+  const card = page.locator(".library-card-row").filter({ hasText: title });
+  await expect(
+    card.getByRole("link", { name: title, exact: true }),
+  ).toHaveAttribute("href", `/library/${note.id}`);
+  const external = card.getByRole("link", { name: url, exact: true });
+  await expect(external).toHaveAttribute("href", url);
+  await page
+    .context()
+    .route(url, (route) =>
+      route.fulfill({ contentType: "text/plain", body: "Linked reference" }),
+    );
+  const popup = page.waitForEvent("popup");
+  await external.click();
+  const linked = await popup;
+  await expect(linked).toHaveURL(url);
+  await expect(page).toHaveURL(/\/library\?q=/);
+});
+
 test("opens searchable tag groups with counts and keeps the filter in the URL", async ({
   page,
   request,

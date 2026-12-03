@@ -13,10 +13,10 @@ import { POST as createPerson } from "../../app/api/people/route";
 import { PATCH as changePerson } from "../../app/api/people/[id]/route";
 import { POST as createCollection } from "../../app/api/collections/route";
 import { POST as changeCollection } from "../../app/api/collections/[id]/actions/route";
-import { POST as savePlanning } from "../../app/api/product-workflows/[kind]/route";
 import { PUT as changeWeek } from "../../app/api/weekly-shortlist/route";
 import { PATCH as changePrompt } from "../../app/api/prompts/route";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
+import { isWorkflowKind, RETIRED_WORKFLOW_MESSAGE } from "./product-workflows";
 import type {
   OfflineCommand,
   OfflineFields,
@@ -87,25 +87,23 @@ function targetFor(
   if (kind === "workflow" && (action === "create" || action === "update")) {
     requireFields(changes, "workflowKind payload status");
     const workflowKind = record?.data.workflowKind ?? changes.workflowKind;
-    if (
-      typeof workflowKind !== "string" ||
-      !["weekly-closeout", "work-session", "handoff"].includes(workflowKind)
-    )
+    if (typeof workflowKind !== "string" || !isWorkflowKind(workflowKind))
       return null;
-    // Workflow request IDs identify the whole draft across revisions. The
-    // enclosing sync receipt still identifies this individual edit.
-    const workflowRequest = record?.data.requestId ?? requestId;
     return {
-      handler: (request) =>
-        savePlanning(request, {
-          params: Promise.resolve({ kind: workflowKind }),
-        }),
+      // Retired workflow writes are permanent conflicts. Returning 409 keeps
+      // applyOfflineCommand from recording a receipt, so the original draft
+      // remains in the device outbox for the owner to download or discard.
+      handler: async () =>
+        Response.json(
+          { error: RETIRED_WORKFLOW_MESSAGE, recoverable: true },
+          { status: 409, headers: { "Cache-Control": "no-store" } },
+        ),
       method: "POST",
       fields: {
-        requestId: workflowRequest,
+        requestId: record?.data.requestId ?? requestId,
+        workflowKind,
         payload: changes.payload ?? record?.data.payload,
         status: changes.status ?? record?.data.status,
-        ...(record && { expectedVersion: record.version }),
       },
     };
   }

@@ -9,6 +9,7 @@ type Card = {
   updatedAt: string;
   excerpt: string;
   tags: string[];
+  version: number;
 };
 
 function card(id: string, kind: Card["kind"] = "Note"): Card {
@@ -20,6 +21,7 @@ function card(id: string, kind: Card["kind"] = "Note"): Card {
     updatedAt: new Date(0).toISOString(),
     excerpt: "A bounded saved excerpt.",
     tags: [],
+    version: 1,
   };
 }
 
@@ -141,6 +143,68 @@ test.describe("bounded saved Library browse", () => {
     await expect(page).toHaveURL(/\/settings\/archive$/);
   });
 
+  test("keeps the visible position after moving a card to Archive", async ({
+    page,
+  }) => {
+    const archived = new Set<string>();
+    const refresh = Promise.withResolvers<void>();
+    const cards = Array.from({ length: 25 }, (_, index) =>
+      card(String(index + 1)),
+    );
+    await page.route("**/api/library/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/cards")) {
+        if (archived.size) await refresh.promise;
+        await route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: cards.filter((item) => !archived.has(item.id)),
+            nextCursor: null,
+            total: cards.length - archived.size,
+          }),
+        });
+        return;
+      }
+      if (route.request().method() !== "PATCH") return route.continue();
+      const id = url.pathname.split("/").pop();
+      if (id) archived.add(id);
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ item: { version: 2 } }),
+      });
+    });
+
+    await page.goto("/library");
+    const anchor = page.locator(".library-card-row").nth(7);
+    const remove = page.getByRole("button", {
+      name: "Delete Saved 9",
+      exact: true,
+    });
+    await remove.evaluate((button) =>
+      button.scrollIntoView({ block: "center" }),
+    );
+    await remove.click();
+    const before = await anchor.boundingBox();
+    expect(before).not.toBeNull();
+    const displacement = async () =>
+      Math.abs((await anchor.boundingBox())!.y - before!.y);
+    const refreshRequest = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === "/api/library/cards",
+    );
+    await page.getByRole("button", { name: "Move to Archive" }).click();
+    await refreshRequest;
+    try {
+      await expect(anchor).toBeInViewport();
+      await expect.poll(displacement).toBeLessThan(8);
+    } finally {
+      refresh.resolve();
+    }
+    await expect(
+      page.locator(".library-card-row").filter({ hasText: "Saved 9" }),
+    ).toHaveCount(0);
+    await expect.poll(displacement).toBeLessThan(8);
+  });
+
   test("keeps preview cards compact with the reduced grid gap", async ({
     page,
   }) => {
@@ -159,12 +223,12 @@ test.describe("bounded saved Library browse", () => {
     const grid = page.locator(".library-grid-preview");
     await expect(grid).toBeVisible();
     await expect(grid).toHaveCSS("gap", "8px");
-    const firstRow = grid.locator(".library-card-row").first();
-    await expect(firstRow).toBeVisible();
-    const [row, preview] = await Promise.all([
-      firstRow.boundingBox(),
-      firstRow.locator(".library-card").boundingBox(),
-    ]);
-    expect(row!.height).toBeCloseTo(preview!.height, 0);
+    const firstCard = grid
+      .locator(".library-card-row .library-card-compact")
+      .first();
+    await expect(firstCard).toBeVisible();
+    await expect(firstCard).toHaveCSS("min-height", "150px");
+    const box = await firstCard.boundingBox();
+    expect(box!.height).toBeLessThanOrEqual(150);
   });
 });

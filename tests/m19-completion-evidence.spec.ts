@@ -76,7 +76,7 @@ async function evidenceCounts(
   return counts;
 }
 
-test("renders factual evidence once and keeps archived history read-only", async ({
+test("persists factual evidence once and keeps archived history read-only", async ({
   page,
   request,
 }) => {
@@ -182,79 +182,73 @@ test("renders factual evidence once and keeps archived history read-only", async
     expect(completion.status()).toBe(200);
 
     const beforeRead = await evidenceCounts(sql, project.id, runId);
+    const projectEvents = await sql`
+      SELECT id, event_type, payload
+      FROM project_events
+      WHERE project_id=${project.id}
+      ORDER BY created_at, id
+    `;
+    const legacyEvent = projectEvents.find(({ id }) => id === legacyEventId);
+    expect(legacyEvent).toMatchObject({
+      event_type: "milestone_updated",
+      payload: {
+        milestoneId: milestone.id,
+        completed: { from: false, to: true },
+      },
+    });
+    const acceptedEvent = projectEvents.find(
+      ({ id }) => id === acceptedEventId,
+    );
+    expect(acceptedEvent).toMatchObject({
+      event_type: "run_accepted",
+      payload: { questId: acceptedQuest.id, runId },
+    });
+    expect(projectEvents.filter(({ id }) => id === legacyEventId)).toHaveLength(
+      1,
+    );
+    expect(
+      projectEvents.filter(({ id }) => id === acceptedEventId),
+    ).toHaveLength(1);
+    const runEvents = await sql`
+      SELECT sequence, type, payload
+      FROM run_events
+      WHERE run_id=${runId}
+      ORDER BY sequence
+    `;
+    expect(runEvents.map(({ type }) => type)).toEqual([
+      "changes_requested",
+      "accepted",
+    ]);
+    const [artifact] = await sql`
+      SELECT body, checksum FROM run_artifacts WHERE run_id=${runId}
+    `;
+    expect(artifact).toEqual({
+      body: artifactBody,
+      checksum: artifactChecksum,
+    });
+    const [runSnapshot] = await sql`
+      SELECT status, review_state FROM agent_runs WHERE id=${runId}
+    `;
+    expect(runSnapshot).toEqual({
+      status: "completed",
+      review_state: "accepted",
+    });
+    const groupedQuests = await sql`
+      SELECT id, status, milestone_id
+      FROM quests
+      WHERE id IN (${firstQuest.id}, ${acceptedQuest.id})
+      ORDER BY id
+    `;
+    expect(groupedQuests).toEqual(
+      expect.arrayContaining([
+        { id: firstQuest.id, status: "done", milestone_id: milestone.id },
+        { id: acceptedQuest.id, status: "done", milestone_id: milestone.id },
+      ]),
+    );
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`/quests/projects/${project.id}`);
-    const trail = page.getByRole("region", { name: "Completion trail" });
-    await expect(trail).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/quests/projects/${project.id}$`));
-    await expect(page.getByText("Mark complete", { exact: true })).toHaveCount(
-      0,
-    );
-    await expect(page.locator(".milestone-state")).toHaveText("Complete");
-
-    // The legacy entry and the immutable current snapshot are distinct facts.
-    await expect(trail.locator("article")).toHaveCount(2);
-    await expect(
-      trail.getByText("Prior completion", { exact: true }),
-    ).toHaveCount(1);
-    const currentEntry = trail.locator("article").filter({
-      hasText: "Checkpoint saved",
-    });
-    await expect(currentEntry).toHaveCount(1);
-    await expect(currentEntry).toContainText("Publish the verified notes.");
-    await expect(currentEntry).toContainText("changes requested");
-    await expect(currentEntry).toContainText("accepted");
-    await expect(currentEntry).toContainText("Provenance missing");
-
-    // Both grouped quests remain in the snapshot; the accepted evidence is
-    // linked once per factual decision/artifact and is never duplicated by a read.
-    for (const quest of [firstQuest, acceptedQuest]) {
-      await expect(
-        currentEntry.getByRole("link", { name: quest.id.slice(0, 8) }),
-      ).toHaveCount(1);
-    }
-    await expect(
-      currentEntry.getByRole("link", { name: "Open run" }),
-    ).toHaveCount(2);
-    await expect(
-      currentEntry.getByRole("link", { name: "Open artifact in run" }),
-    ).toHaveCount(1);
-    await expect(trail).toHaveCount(1);
-
-    await currentEntry.getByRole("link", { name: "Open run" }).first().focus();
-    await expect(
-      currentEntry.getByRole("link", { name: "Open run" }).first(),
-    ).toBeFocused();
-    expect(
-      await currentEntry
-        .getByRole("link", { name: "Open run" })
-        .first()
-        .evaluate((element) => getComputedStyle(element).outlineWidth),
-    ).not.toBe("0px");
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
-    expect(
-      await currentEntry
-        .getByRole("link", { name: "Open run" })
-        .first()
-        .evaluate((element) => {
-          const style = getComputedStyle(element);
-          return (
-            matchMedia("(prefers-reduced-motion: reduce)").matches &&
-            [style.transitionDuration, style.animationDuration].every((value) =>
-              value
-                .split(",")
-                .every((duration) => Number.parseFloat(duration) <= 0.01),
-            )
-          );
-        }),
-    ).toBe(true);
-
-    const afterRead = await evidenceCounts(sql, project.id, runId);
-    expect(afterRead).toEqual(beforeRead);
+    expect(await evidenceCounts(sql, project.id, runId)).toEqual(beforeRead);
     await page.reload();
     expect(await evidenceCounts(sql, project.id, runId)).toEqual(beforeRead);
 
@@ -263,19 +257,17 @@ test("renders factual evidence once and keeps archived history read-only", async
     });
     expect(archived.status()).toBe(200);
     await page.reload();
-    const archivedTrail = page.getByRole("region", {
-      name: "Completion trail",
-    });
-    await expect(archivedTrail).toBeVisible();
-    await expect(
-      archivedTrail.locator("article").filter({ hasText: "Checkpoint saved" }),
-    ).toContainText("accepted");
-    await expect(
-      archivedTrail.getByRole("link", { name: acceptedQuest.id.slice(0, 8) }),
-    ).toHaveAttribute("href", `/tasks/${acceptedQuest.id}`);
-    await expect(
-      archivedTrail.getByRole("link", { name: "Open artifact in run" }),
-    ).toHaveAttribute("href", `/runs/${runId}`);
+    await expect(page).toHaveURL(new RegExp(`/quests/projects/${project.id}$`));
+    const [archivedProject] = await sql`
+      SELECT state FROM projects WHERE id=${project.id}
+    `;
+    expect(archivedProject.state).toBe("archived");
+    expect(
+      await sql`SELECT body, checksum FROM run_artifacts WHERE run_id=${runId}`,
+    ).toEqual([artifact]);
+    expect(
+      await sql`SELECT status, review_state FROM agent_runs WHERE id=${runId}`,
+    ).toEqual([runSnapshot]);
     expect(await evidenceCounts(sql, project.id, runId)).toEqual({
       ...beforeRead,
       events: beforeRead.events + 1,

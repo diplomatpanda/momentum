@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { notifyLibraryCardsChanged } from "../lib/library-cards";
 import { readableLibraryExcerpt } from "../lib/library-text";
+import { LinkifiedText } from "./linkified-text";
 import { SourceQuestForm, type SourceQuestProject } from "./source-quest-form";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 
@@ -28,7 +29,6 @@ type DiscoverHistoryEntry = Pick<DiscoverItem, "id" | "title" | "reason">;
 type DiscoverScope = `project:${string}` | `area:${string}` | "";
 
 export function LibraryDiscover() {
-  const router = useRouter();
   const [item, setItem] = useState<DiscoverItem | null>(null);
   const [projects, setProjects] = useState<SourceQuestProject[]>([]);
   const [areas, setAreas] = useState<SourceQuestProject[]>([]);
@@ -152,7 +152,7 @@ export function LibraryDiscover() {
             ? "Kept."
             : "Skipped.",
       );
-      router.refresh();
+      notifyLibraryCardsChanged();
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -210,7 +210,11 @@ export function LibraryDiscover() {
                 : "Signal: recently captured and not filed"}
             </p>
             <h3>{item.title}</h3>
-            <p>{readableLibraryExcerpt(item.previewExcerpt || item.body)}</p>
+            <p>
+              <LinkifiedText
+                text={readableLibraryExcerpt(item.previewExcerpt || item.body)}
+              />
+            </p>
             <div className="discover-actions">
               <Link
                 className="secondary-button"

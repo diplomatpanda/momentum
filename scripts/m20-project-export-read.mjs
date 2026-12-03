@@ -412,6 +412,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0071_offline_restore_generation",
   "0072_scratch_task_receipt_provenance",
   "0076_retire_library_metadata",
+  "0077_workspace_assistant",
 ]);
 
 async function sourceRevision(tx) {

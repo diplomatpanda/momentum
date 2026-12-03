@@ -1,12 +1,14 @@
 # M12 — Project planning and continuity
 
+> Historical milestone. The project page later retired the Resume and Milestones panels. The workspace APIs still expose the saved records.
+
 ## Outcome
 
 When returning to a project after a gap, the owner can see its purpose, the latest factual checkpoint, important recent changes, linked sources, and one actionable quest. The view works for new, active, paused, resumed, and archived projects without inventing history.
 
 ## Current baseline
 
-Projects, milestones, checkpoints, events, quests, archive state, and optimistic versions already persist through the workspace APIs. `ProjectResume` renders checkpoint fields and recent events. See [project resume](../../components/project-resume.tsx), [workspace persistence](../../lib/db/workspace.ts), and the project routes under [app/quests](../../app/quests).
+Projects, milestones, checkpoints, events, quests, archive state, and optimistic versions persist through the workspace APIs. The original project overview surface included checkpoint fields and recent events. See [workspace persistence](../../lib/db/workspace.ts) and the [project routes](../../app/quests).
 
 ## Work packages
 

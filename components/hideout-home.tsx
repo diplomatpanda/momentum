@@ -188,7 +188,7 @@ export function HideoutHome() {
       !previous.isConnected &&
       document.activeElement === document.body
     )
-      weekHeading.current?.focus();
+      weekHeading.current?.focus({ preventScroll: true });
     focusedCardControl.current = null;
   }, [work]);
 

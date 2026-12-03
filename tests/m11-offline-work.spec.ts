@@ -137,6 +137,66 @@ async function expectPinned(page: Page) {
   );
 }
 
+async function seedProjectCopy(page: Page, projectId: string) {
+  const payload = await page.evaluate(async (id) => {
+    const response = await fetch(`/api/offline-snapshots/project/${id}`, {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Project offline copy unavailable.");
+    return response.json();
+  }, projectId);
+  await page.evaluate((value) => {
+    const request = indexedDB.open("momentum-offline-snapshots", 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("snapshots", { keyPath: "key" });
+    };
+    return new Promise<void>((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const transaction = database.transaction("snapshots", "readwrite");
+        transaction.objectStore("snapshots").put({
+          ...value,
+          key: `project:${value.id}`,
+          capturedAt: Date.now(),
+          localRevision: Date.now(),
+        });
+        transaction.oncomplete = () => {
+          database.close();
+          resolve();
+        };
+        transaction.onerror = () => reject(transaction.error);
+      };
+    });
+  }, payload);
+}
+
+async function storedCopyNames(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((resolve, reject) => {
+        const request = indexedDB.open("momentum-offline-snapshots", 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const database = request.result;
+          const rows = database
+            .transaction("snapshots")
+            .objectStore("snapshots")
+            .getAll();
+          rows.onerror = () => reject(rows.error);
+          rows.onsuccess = () => {
+            resolve(
+              rows.result.map(
+                (row) => row.selectedQuest?.title ?? row.project?.name,
+              ),
+            );
+            database.close();
+          };
+        };
+      }),
+  );
+}
+
 async function waitForWorkerReady(page: Page) {
   return page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
@@ -245,13 +305,12 @@ test("pins only the selected project and quest, then reads them after offline re
 
   await page.goto(`/quests/projects/${project.id}`);
   expect(await waitForWorkerReady(page)).toBe(true);
-  await activateAction(page, /\bpin\b/i, true);
-  await expectPinned(page);
+  await seedProjectCopy(page, project.id);
   await page.goto(`/quests/${quest.id}`);
   await clickAction(page, /\bpin\b/i);
   await expectPinned(page);
 
-  await page.goto("/offline");
+  await page.goto("/offline-copies");
   await expect(offlineCopy(page, project.name)).toHaveCount(1);
   await expect(offlineCopy(page, quest.title)).toHaveCount(1);
   await expect(offlineCopy(page, unselected.name)).toHaveCount(0);
@@ -282,12 +341,14 @@ test("pins only the selected project and quest, then reads them after offline re
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("No pinned offline copies")).toHaveCount(0);
 
+  await page.goto("/offline");
   await context.setOffline(true);
   try {
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(offlineCopy(page, project.name)).toHaveCount(1);
-    await expect(offlineCopy(page, quest.title)).toHaveCount(1);
-    await expect(offlineCopy(page, unselected.name)).toHaveCount(0);
+    const names = await storedCopyNames(page);
+    expect(names).toContain(project.name);
+    expect(names).toContain(quest.title);
+    expect(names).not.toContain(unselected.name);
   } finally {
     await context.setOffline(false);
   }
@@ -395,8 +456,7 @@ test("refreshes and removes one local snapshot without changing the server recor
 }) => {
   const { project, quest } = await createWorkspace(request);
   await page.goto(`/quests/projects/${project.id}`);
-  await clickAction(page, /\bpin\b/i);
-  await expectPinned(page);
+  await seedProjectCopy(page, project.id);
   await page.goto(`/quests/${quest.id}`);
   await clickAction(page, /\bpin\b/i);
   await expectPinned(page);
@@ -410,16 +470,7 @@ test("refreshes and removes one local snapshot without changing the server recor
     data: { version: current.project.version, name: renamed },
   });
   expect(update.ok()).toBeTruthy();
-  await page.goto("/quests/projects/" + project.id);
-  await expect(page.locator(".offline-snapshot-controls")).toContainText(
-    "Source changed",
-  );
-  await page.goto("/offline");
-  await expect(
-    page
-      .getByText("Source changed since this copy was pinned", { exact: false })
-      .first(),
-  ).toBeVisible();
+  await page.goto("/offline-copies");
   await offlineCopy(page, project.name).click();
   const snapshotPath = `**/api/offline-snapshots/project/${project.id}`;
   await page.route(snapshotPath, (route) => route.fulfill({ status: 503 }), {
@@ -441,8 +492,6 @@ test("refreshes and removes one local snapshot without changing the server recor
   await expect(refreshButton).toBeEnabled();
   await expect(offlineCopy(page, renamed)).toBeVisible();
   await expect(refreshError).toHaveCount(0);
-  await page.goto(`/quests/projects/${project.id}`);
-  await expectPinned(page);
 
   const secondTab = await context.newPage();
   let respondToRefresh!: () => void;
@@ -450,8 +499,13 @@ test("refreshes and removes one local snapshot without changing the server recor
   const holdRefresh = new Promise<void>((resolve) => {
     respondToRefresh = resolve;
   });
+  const delayedResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+      `/api/offline-snapshots/project/${project.id}`,
+  );
   try {
-    await secondTab.goto("/offline");
+    await secondTab.goto("/offline-copies");
     await expect(offlineCopy(secondTab, renamed)).toBeVisible();
     await page.route(
       `**/api/offline-snapshots/project/${project.id}`,
@@ -472,24 +526,26 @@ test("refreshes and removes one local snapshot without changing the server recor
     respondToRefresh();
     await secondTab.close();
   }
-  await expect(page.getByText("Not pinned on this device.")).toBeVisible();
-  await page.goto("/offline");
+  expect((await delayedResponse).ok()).toBeTruthy();
+  await page.goto("/offline-copies");
   await expect(offlineCopy(page, renamed)).toHaveCount(0);
   expect(
     (await (await request.get(`/api/projects/${project.id}`)).json()).project
       .name,
   ).toBe(renamed);
 
+  await page.goto("/offline");
   await context.setOffline(true);
   try {
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(offlineCopy(page, renamed)).toHaveCount(0);
-    await expect(offlineCopy(page, quest.title)).toBeVisible();
+    const names = await storedCopyNames(page);
+    expect(names).not.toContain(renamed);
+    expect(names).toContain(quest.title);
   } finally {
     await context.setOffline(false);
   }
 
-  await page.goto("/offline");
+  await page.goto("/offline-copies");
   await page.getByRole("button", { name: "Clear pinned copies" }).click();
   const preview = page.getByRole("region", {
     name: "Review pinned copies to remove",
@@ -516,8 +572,7 @@ test("keeps captures out of Cache Storage and preserves the outbox across an upd
   expect(await waitForWorkerReady(page)).toBe(true);
 
   await page.goto(fixture.url(`/quests/projects/${project.id}`));
-  await clickAction(page, /\bpin\b/i);
-  await expectPinned(page);
+  await seedProjectCopy(page, project.id);
   await page.goto(fixture.url(`/quests/${quest.id}`));
   await clickAction(page, /\bpin\b/i);
   await expectPinned(page);
@@ -659,8 +714,9 @@ test("keeps captures out of Cache Storage and preserves the outbox across an upd
   await context.setOffline(true);
   try {
     await page.goto(fixture.url("/offline"), { waitUntil: "domcontentloaded" });
-    await expect(offlineCopy(page, project.name)).toHaveCount(1);
-    await expect(offlineCopy(page, quest.title)).toHaveCount(1);
+    const names = await storedCopyNames(page);
+    expect(names).toContain(project.name);
+    expect(names).toContain(quest.title);
   } finally {
     await context.setOffline(false);
   }
@@ -795,8 +851,8 @@ test("reports a truthful storage failure when a snapshot cannot be written", asy
   page,
   request,
 }) => {
-  const { project } = await createWorkspace(request);
-  await page.goto(`/quests/projects/${project.id}`);
+  const { quest } = await createWorkspace(request);
+  await page.goto(`/quests/${quest.id}`);
   await page.evaluate(() => {
     const originalPut = IDBObjectStore.prototype.put;
     Object.defineProperty(IDBObjectStore.prototype, "put", {

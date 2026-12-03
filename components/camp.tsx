@@ -26,9 +26,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { RecordContent, WorkshopContent } from "./screens";
-import { LiveWorkshopContent } from "./live-workshop";
+import { RecordContent } from "./screens";
 import { Dialog } from "./camp-dialog";
+import { AssistantDrawer } from "./assistant-drawer";
 import { QuickCapture } from "./quick-capture";
 import {
   createCaptureRequestId,
@@ -97,7 +97,6 @@ type CampContextValue = {
   openCapture: () => void;
   showRecord: (kind: RecordKind, id: string) => void;
   openWorkshop: () => void;
-  openCompanionWorkshop: (agentId: string, agentName: string) => void;
   undoCapture: (capture: Pick<Capture, "id" | "version">) => Promise<void>;
   offlineReconnected: boolean;
   reconnectOffline: () => void;
@@ -118,7 +117,7 @@ type CaptureOverlay = {
 
 type Overlay =
   | CaptureOverlay
-  | { type: "workshop"; agentId?: string; agentName?: string }
+  | { type: "workshop" }
   | { type: "record"; kind: RecordKind; id: string };
 
 function pushCaptureOverlay(): CaptureOverlay {
@@ -130,12 +129,12 @@ function pushCaptureOverlay(): CaptureOverlay {
 export function CampProvider({
   children,
   offlineDemo = false,
-  blockedTool,
+  workshopContent,
   workspaceOnly = false,
 }: {
   children: ReactNode;
   offlineDemo?: boolean;
-  blockedTool?: string;
+  workshopContent?: ReactNode;
   workspaceOnly?: boolean;
 }) {
   const pathname = usePathname();
@@ -246,8 +245,6 @@ export function CampProvider({
       openCapture: () => openOverlay({ type: "capture" }),
       showRecord: (kind, id) => openOverlay({ type: "record", kind, id }),
       openWorkshop: () => openOverlay({ type: "workshop" }),
-      openCompanionWorkshop: (agentId, agentName) =>
-        openOverlay({ type: "workshop", agentId, agentName }),
       undoCapture: async (capture) => {
         setCaptures((items) => items.filter((item) => item.id !== capture.id));
       },
@@ -284,7 +281,7 @@ export function CampProvider({
           onClose={closeOverlay}
           opener={opener}
           offlineDemo={offlineDemo}
-          blockedTool={blockedTool}
+          workshopContent={workshopContent}
         />
       )}
     </CampContext.Provider>
@@ -296,13 +293,13 @@ function OverlayLayer({
   onClose,
   opener,
   offlineDemo,
-  blockedTool,
+  workshopContent,
 }: {
   overlay: Overlay | null;
   onClose: () => void;
   opener: HTMLElement | null;
   offlineDemo: boolean;
-  blockedTool?: string;
+  workshopContent?: ReactNode;
 }) {
   const {
     captures,
@@ -330,16 +327,9 @@ function OverlayLayer({
           }}
         />
       )}
-      {overlay?.type === "workshop" && (
+      {gallery && overlay?.type === "workshop" && workshopContent && (
         <Dialog title="Workshop" opener={opener} onClose={onClose}>
-          {gallery ? (
-            <WorkshopContent blockedTool={blockedTool} />
-          ) : (
-            <LiveWorkshopContent
-              agentId={overlay.agentId}
-              agentName={overlay.agentName}
-            />
-          )}
+          {workshopContent}
         </Dialog>
       )}
       {overlay?.type === "record" && (
@@ -656,14 +646,17 @@ export function AppChrome({ children }: { children: ReactNode }) {
             </strong>
           )}
         </div>
-        <button
-          type="button"
-          className="capture-button top-capture"
-          onClick={openCapture}
-        >
-          <Plus size={17} />
-          <span className="capture-label">Capture</span>
-        </button>
+        <div className="topbar-actions">
+          <AssistantDrawer path={pathname} />
+          <button
+            type="button"
+            className="capture-button top-capture"
+            onClick={openCapture}
+          >
+            <Plus size={17} />
+            <span className="capture-label">Capture</span>
+          </button>
+        </div>
       </header>
       <main className="main-content">{children}</main>
       <nav className="bottom-nav" aria-label="Main navigation">

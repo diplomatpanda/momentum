@@ -37,10 +37,9 @@ Review records with their original path, occurrence and SHA-256 provenance.
 Unresolved references remain readable plain text, while approved public URLs
 remain ordinary saved links. The reviewed migration keeps a recovery copy of files outside the native selection.
 
-Use **Library → More in Library → Unresolved note links** to inspect an authored
-reference and its known candidates before deciding how it should be mapped.
+Open **Unresolved note links** at `/library/relations` to review authored references and their known candidates.
 
-Open **Settings → Backups** to check verified backup contents and the last successful restore drill. Device-only captures remain available from **Settings → Sync** until they are confirmed by the workspace.
+Open **Settings → Backups** to check verified backup contents and the last successful restore drill. Device-only captures remain available from **Settings → Sync** until they are confirmed by the workspace. If an older device has an unsent closeout, work session, or handoff, use **Download draft** in Sync to save a copy.
 
 ## Review a saved collection
 
@@ -81,7 +80,7 @@ Choose **Task** on a Scratch item or **Make task** on a Library item to create a
 
 Use **+** next to **This week** on Hideout to create a task directly in the week. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or **Assign to Generalist** to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
-From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
+Open a project to edit its title or goal in place. Use **Project details** to change its area, parent, or state.
 
 Open **Tasks → Planning tools → Recurrence** to preview dates from a project or quest template.
 Review and confirm one date to create its workspace records. Skip or reschedule

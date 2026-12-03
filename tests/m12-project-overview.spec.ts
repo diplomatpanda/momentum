@@ -250,7 +250,7 @@ test("sets next quest to null for archived projects and keeps overview fields", 
   }
 });
 
-test("shows milestone progress and canonical Library links on an archived project", async ({
+test("shows canonical Library links on an archived project", async ({
   page,
   request,
 }) => {
@@ -308,22 +308,12 @@ test("shows milestone progress and canonical Library links on an archived projec
     });
     expect(archived.ok()).toBeTruthy();
 
-    await page.goto(`/quests/projects/${project.id}`);
-    const milestones = page.getByRole("region", { name: "Milestones" });
-    await expect(milestones.getByRole("status")).toHaveText("1 of 2 complete");
-    await expect(milestones.getByText("Finished context")).toBeVisible();
-    await expect(
-      milestones.getByText("Complete", { exact: true }),
-    ).toBeVisible();
-    await expect(milestones.getByText("Open context")).toBeVisible();
-    await expect(milestones.getByText("Open", { exact: true })).toBeVisible();
-    await expect(
-      milestones.getByRole("button", { name: "Add milestone" }),
-    ).toHaveCount(0);
-    await expect(
-      milestones.locator("input[type=checkbox]").first(),
-    ).toBeDisabled();
+    const overview = (await (
+      await request.get(`/api/projects/${project.id}`)
+    ).json()) as ProjectOverview;
+    expect(overview.milestoneProgress).toEqual({ completed: 1, total: 2 });
 
+    await page.goto(`/quests/projects/${project.id}`);
     const library = page.getByRole("region", { name: "Library" });
     const sourceLink = library.getByRole("link", {
       name: "Canonical project source",
@@ -405,10 +395,19 @@ test("pauses with a checkpoint and retains the intended quest after the queue ch
     await expect(
       page.getByRole("link", { name: suggested!.title }).first(),
     ).toBeVisible();
-    await page.getByRole("button", { name: "More activity" }).click();
     await expect(
       page.getByRole("button", { name: "More activity" }),
-    ).toBeHidden();
+    ).toHaveCount(0);
+    const cursor = overview.activityCursor!;
+    const activity = await request.get(endpoint, {
+      params: { activityAt: cursor.at, activityId: cursor.id },
+    });
+    expect(activity.ok()).toBeTruthy();
+    const following = (await activity.json()) as Pick<
+      ProjectOverview,
+      "eventsSinceCheckpoint"
+    >;
+    expect(following.eventsSinceCheckpoint.length).toBeGreaterThan(0);
     const blocked = await request.patch(`/api/quests/${saved.id}`, {
       data: {
         version: saved.version,

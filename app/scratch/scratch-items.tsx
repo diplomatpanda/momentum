@@ -108,7 +108,7 @@ export function ScratchItems({
 
   useLayoutEffect(() => {
     if (removedFocus.current && document.activeElement === document.body)
-      link.current?.focus();
+      link.current?.focus({ preventScroll: true });
     removedFocus.current = null;
   }, [removed]);
 

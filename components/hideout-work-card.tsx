@@ -2,6 +2,7 @@
 
 import { Bot, Check, ChevronDown } from "lucide-react";
 import Link from "next/link";
+import { LinkifiedText } from "./linkified-text";
 import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type {
@@ -454,7 +455,11 @@ function TaskCard({
           </div>
         }
       >
-        {task.notes && <p className="hideout-work-notes">{task.notes}</p>}
+        {task.notes && (
+          <p className="hideout-work-notes">
+            <LinkifiedText text={task.notes} />
+          </p>
+        )}
         <WeeklyContext kind="task" id={task.id} />
         {task.blockedReason && <p>{task.blockedReason}</p>}
         {task.prerequisites.length > 0 && (
