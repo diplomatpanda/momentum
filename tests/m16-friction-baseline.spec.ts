@@ -13,7 +13,13 @@ import {
   type M16Journey,
 } from "./m16-friction-thresholds";
 
-type Project = { id: string; version: number; state: string; name: string };
+type Project = {
+  id: string;
+  version: number;
+  state: string;
+  name: string;
+  checkpoint?: { lastDecision: string; nextAction: string } | null;
+};
 type Quest = {
   id: string;
   version: number;
@@ -623,8 +629,8 @@ async function resume(
     expect(activeResponse.ok()).toBeTruthy();
     await page.goto(`/quests/projects/${project.id}`);
     const nextTask = page
-      .getByRole("region", { name: "Resume", exact: true })
-      .getByRole("link", { name: candidate.title, exact: true });
+      .getByRole("region", { name: "Tasks", exact: true })
+      .locator(`a[href="/tasks/${candidate.id}"]`);
     await expect(nextTask).toBeVisible();
     await beginMeasurement(page);
     const activeResumeStarted = performance.now();
@@ -644,19 +650,19 @@ async function resume(
       },
     });
     await page.goto(`/quests/projects/${project.id}`);
-    const resumeRegion = page.getByRole("region", {
-      name: "Resume",
-      exact: true,
-    });
-    await expect(
-      resumeRegion.getByRole("button", { name: "Resume project" }),
-    ).toBeVisible();
     await beginMeasurement(page);
     const started = performance.now();
-    await resumeRegion.getByRole("button", { name: "Resume project" }).click();
-    await expect(resumeRegion.getByText("Resumed the project.")).toBeVisible();
-    await resumeRegion
-      .getByRole("link", { name: candidate.title, exact: true })
+    const pausedProject = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).project as Project;
+    const resumedProject = await request.patch(`/api/projects/${project.id}`, {
+      data: { version: pausedProject.version, action: "resume" },
+    });
+    expect(resumedProject.ok()).toBeTruthy();
+    await page.reload();
+    await page
+      .getByRole("region", { name: "Tasks", exact: true })
+      .locator(`a[href="/tasks/${candidate.id}"]`)
       .click();
     await expect(page).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
     const metric = await readMeasurement(page, performance.now() - started);
@@ -664,21 +670,8 @@ async function resume(
     await expect(
       page.getByRole("heading", { name: project.name }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Edit checkpoint" }),
-    ).toBeVisible();
     await beginMeasurement(page);
     const conflictStarted = performance.now();
-    await page.getByRole("button", { name: "Edit checkpoint" }).click();
-    const conflictDialog = page.getByRole("dialog", {
-      name: "Project checkpoint",
-    });
-    await conflictDialog
-      .getByLabel("Last decision")
-      .fill("Keep the local synthetic draft.");
-    await conflictDialog
-      .getByRole("textbox", { name: "Next action", exact: true })
-      .fill("Review the local synthetic source.");
     const currentProject = (
       await (await request.get(`/api/projects/${project.id}`)).json()
     ).project as Project;
@@ -692,19 +685,23 @@ async function resume(
       },
     });
     expect(concurrent.ok()).toBeTruthy();
-    await conflictDialog
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    await expect(conflictDialog.getByRole("alert")).toContainText(
-      "This project changed",
-    );
-    await expect(
-      conflictDialog.getByRole("region", { name: "Latest saved checkpoint" }),
-    ).toBeVisible();
-    await conflictDialog
-      .getByRole("button", { name: "Save my checkpoint", exact: true })
-      .click();
-    await expect(conflictDialog).toBeHidden();
+    const stale = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: currentProject.version,
+        checkpoint: {
+          lastDecision: "Keep the local synthetic draft.",
+          nextAction: "Review the local synthetic source.",
+        },
+      },
+    });
+    expect(stale.status()).toBe(409);
+    const latestProject = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).project as Project;
+    expect(latestProject.checkpoint).toMatchObject({
+      lastDecision: "Keep the concurrent synthetic draft.",
+      nextAction: "Review the concurrent synthetic source.",
+    });
     const conflictMetric = await readMeasurement(
       page,
       performance.now() - conflictStarted,

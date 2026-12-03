@@ -6,7 +6,7 @@ When returning to a project after a gap, the owner can see its purpose, the late
 
 ## Current baseline
 
-Projects, milestones, checkpoints, events, quests, archive state, and optimistic versions already persist through the workspace APIs. `ProjectResume` renders checkpoint fields and recent events. See [project resume](../../components/project-resume.tsx), [workspace persistence](../../lib/db/workspace.ts), and the project routes under [app/quests](../../app/quests).
+Projects, milestones, checkpoints, events, quests, archive state, and optimistic versions persist through the workspace APIs. The original project overview surface included checkpoint fields and recent events. See [workspace persistence](../../lib/db/workspace.ts) and the [project routes](../../app/quests).
 
 ## Work packages
 

@@ -540,24 +540,23 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Save the factual checkpoint",
         async () => {
-          const resume = page.getByRole("region", {
-            name: "Resume",
-            exact: true,
+          const current = (await (
+            await request.get(`/api/projects/${project.id}`)
+          ).json()) as { project: Project };
+          const saved = await request.patch(`/api/projects/${project.id}`, {
+            data: {
+              version: current.project.version,
+              checkpoint: {
+                lastDecision: "Keep the synthetic first draft.",
+                nextAction: "Compare the synthetic source links.",
+              },
+            },
           });
-          await resume.getByRole("button", { name: "Save checkpoint" }).click();
-          const dialog = page.getByRole("dialog", {
-            name: "Project checkpoint",
-          });
-          await dialog
-            .getByLabel("Last decision")
-            .fill("Keep the synthetic first draft.");
-          await dialog
-            .getByRole("textbox", { name: "Next action", exact: true })
-            .fill("Compare the synthetic source links.");
-          await dialog
-            .getByRole("button", { name: "Save checkpoint", exact: true })
-            .click();
-          await expect(resume.getByText("Saved a checkpoint.")).toBeVisible();
+          expect(saved.ok()).toBeTruthy();
+          await page.reload();
+          await expect(
+            page.getByRole("heading", { name: project.name }),
+          ).toBeVisible();
         },
       );
       const latest = (await (
@@ -575,17 +574,15 @@ test.describe("M15-01 journey evidence", () => {
         "Return to the paused project",
         async () => {
           await page.reload();
-          const resume = page.getByRole("region", {
-            name: "Resume",
-            exact: true,
-          });
           await expect(
             page.getByText("Paused", { exact: true }).first(),
           ).toBeVisible();
           await expect(
-            resume.getByRole("link", { name: candidate.title, exact: true }),
+            page
+              .getByRole("region", { name: "Tasks", exact: true })
+              .locator(`a[href="/tasks/${candidate.id}"]`),
           ).toBeVisible();
-          evidence.states.push("paused with checkpoint and next quest");
+          evidence.states.push("paused with next task");
         },
       );
       await maybeScreenshot(page, testInfo, evidence, "resume-paused");
@@ -594,19 +591,20 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Resume the project and open its quest",
         async () => {
-          const resume = page.getByRole("region", {
-            name: "Resume",
-            exact: true,
+          const current = (await (
+            await request.get(`/api/projects/${project.id}`)
+          ).json()) as { project: Project };
+          const resumed = await request.patch(`/api/projects/${project.id}`, {
+            data: { version: current.project.version, action: "resume" },
           });
-          await resume.getByRole("button", { name: "Resume project" }).click();
-          await expect(
-            resume.getByRole("button", { name: "Pause project" }),
-          ).toBeVisible();
-          await resume
-            .getByRole("link", { name: candidate.title, exact: true })
+          expect(resumed.ok()).toBeTruthy();
+          await page.reload();
+          await page
+            .getByRole("region", { name: "Tasks", exact: true })
+            .locator(`a[href="/tasks/${candidate.id}"]`)
             .click();
           await expect(page).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
-          evidence.states.push("project resumed");
+          evidence.states.push("project activated");
         },
       );
       await collectAxe(page, evidence);

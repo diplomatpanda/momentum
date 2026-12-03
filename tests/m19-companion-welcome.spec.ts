@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { Project, Quest } from "../lib/workspace";
 import { isLocalTestTarget } from "./local-test-target";
 
-test("recaps recorded work and remembers muted companion language", async ({
+test("project pages omit retired Resume and Milestones cards", async ({
   baseURL,
   page,
   request,
@@ -23,19 +23,12 @@ test("recaps recorded work and remembers muted companion language", async ({
   try {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(path);
-    const resume = page.getByRole("region", { name: "Resume", exact: true });
-    const greeting = resume.getByText("Welcome back.", { exact: false });
-    const mute = resume.getByRole("button", {
-      name: "Mute companion greeting",
-      exact: true,
-    });
-    const unmute = resume.getByRole("button", {
-      name: "Unmute companion greeting",
-      exact: true,
-    });
-    await expect(resume.getByText("No previous session yet")).toBeVisible();
-    await expect(greeting).toHaveCount(0);
-    await expect(mute).toHaveCount(0);
+    await expect(
+      page.getByRole("region", { name: "Resume", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "Milestones", exact: true }),
+    ).toHaveCount(0);
 
     const saved = await request.patch(endpoint, {
       data: {
@@ -47,6 +40,12 @@ test("recaps recorded work and remembers muted companion language", async ({
       },
     });
     expect(saved.ok()).toBeTruthy();
+    expect((await saved.json()).project).toMatchObject({
+      checkpoint: {
+        lastDecision: "Keep the recorded measurements.",
+        nextAction: "Compare the samples.",
+      },
+    });
     const addedQuest = await request.post("/api/quests", {
       data: {
         requestId: crypto.randomUUID(),
@@ -70,15 +69,19 @@ test("recaps recorded work and remembers muted companion language", async ({
     expect(linked.ok()).toBeTruthy();
 
     await page.reload();
-    await expect(greeting).toBeVisible();
     await expect(
-      resume.getByText("Compare the samples.", { exact: true }),
-    ).toBeVisible();
-    await expect(resume.getByText("Saved a checkpoint.")).toBeVisible();
+      page.getByRole("region", { name: "Resume", exact: true }),
+    ).toHaveCount(0);
     await expect(
-      resume.getByRole("link", { name: quest.title }),
+      page.getByRole("heading", { name: "Milestones", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: quest.title, exact: true }),
     ).toHaveAttribute("href", `/tasks/${quest.id}`);
-    const sourceLink = resume.getByRole("link", { name: source.title });
+    const sourceLink = page.getByRole("link", {
+      name: source.title,
+      exact: true,
+    });
     await expect(sourceLink).toHaveAttribute("href", `/library/${source.id}`);
     expect(
       await page.evaluate(
@@ -90,25 +93,14 @@ test("recaps recorded work and remembers muted companion language", async ({
       .analyze();
     expect(accessibility.violations.map(({ id }) => id)).toEqual([]);
 
-    await mute.focus();
-    await mute.press("Space");
-    await expect(unmute).toBeFocused();
-    await expect(greeting).toHaveCount(0);
-    await page.reload();
-    await expect(unmute).toBeVisible();
-    await expect(greeting).toHaveCount(0);
-    await expect(
-      resume.getByText("Keep the recorded measurements.", { exact: true }),
-    ).toBeVisible();
     const archived = await request.patch(`/api/library/${source.id}`, {
       data: { version: source.version, status: "archived" },
     });
     expect(archived.ok()).toBeTruthy();
     source = undefined;
     await page.reload();
-    await expect(sourceLink).toHaveCount(0);
-    await unmute.click();
-    await expect(greeting).toBeVisible();
+    await expect(sourceLink).toBeVisible();
+    await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   } finally {
     if (source) {
       await request.patch(`/api/library/${source.id}`, {

@@ -1,334 +1,246 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import type { Project, ProjectOverview, Quest } from "../lib/workspace";
 import { isLocalTestTarget } from "./local-test-target";
-import { expect, test } from "@playwright/test";
-import type { Project, ProjectView, Quest } from "../lib/workspace";
 
-test("recovers an exact checkpoint and ranks actionable quests after a pause", async ({
-  page,
-  browser,
+async function readProject(request: APIRequestContext, id: string) {
+  const response = await request.get(`/api/projects/${id}`);
+  expect(response.ok()).toBeTruthy();
+  return (await response.json()) as ProjectOverview;
+}
+
+async function archiveProject(request: APIRequestContext, project: Project) {
+  if (project.state === "archived") return;
+  const response = await request.patch(`/api/projects/${project.id}`, {
+    data: { version: project.version, state: "archived" },
+  });
+  expect([200, 409]).toContain(response.status());
+}
+
+async function createProject(request: APIRequestContext, name: string) {
+  const response = await request.post("/api/projects", {
+    data: { requestId: crypto.randomUUID(), name },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).project as Project;
+}
+
+async function createQuest(
+  request: APIRequestContext,
+  projectId: string,
+  title: string,
+  status: Quest["status"],
+  blockedReason?: string,
+) {
+  const response = await request.post("/api/quests", {
+    data: { requestId: crypto.randomUUID(), projectId, title, blockedReason },
+  });
+  expect(response.status()).toBe(201);
+  const quest = (await response.json()).quest as Quest;
+  if (status !== "ready") {
+    const updated = await request.patch(`/api/quests/${quest.id}`, {
+      data: { version: quest.version, status },
+    });
+    expect(updated.ok()).toBeTruthy();
+  }
+  return quest;
+}
+
+test("persists checkpoints and resumes a paused project through the API", async ({
   baseURL,
   request,
 }) => {
   test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
-  const projectResponse = await request.post("/api/projects", {
-    data: {
-      requestId: crypto.randomUUID(),
-      name: `Continuity ${crypto.randomUUID()}`,
-    },
-  });
-  expect(projectResponse.status()).toBe(201);
-  const { project } = (await projectResponse.json()) as { project: Project };
-  const endpoint = `/api/projects/${project.id}`;
-  const path = `/quests/projects/${project.id}`;
-  async function addQuest(
-    title: string,
-    status: Quest["status"],
-    blockedReason?: string,
-  ) {
-    const response = await request.post("/api/quests", {
-      data: {
-        requestId: crypto.randomUUID(),
-        title,
-        projectId: project.id,
-        blockedReason,
-      },
-    });
-    expect(response.status()).toBe(201);
-    const { quest } = (await response.json()) as { quest: Quest };
-    if (status !== "ready") {
-      expect(
-        (
-          await request.patch(`/api/quests/${quest.id}`, {
-            data: { version: quest.version, status },
-          })
-        ).ok(),
-      ).toBeTruthy();
-    }
-    return quest;
-  }
-  const returning = await browser.newContext({ baseURL });
+  const project = await createProject(
+    request,
+    `Continuity ${crypto.randomUUID()}`,
+  );
   try {
-    await page.goto(path);
-    const resume = page.getByRole("region", { name: "Resume", exact: true });
-    await expect(resume.getByText("No previous session yet")).toBeVisible();
-    await addQuest("Earlier task in progress", "in_progress");
-    const candidate = await addQuest("Current task in progress", "in_progress");
-    await addQuest("Latest ready task", "ready");
-    await addQuest(
+    await createQuest(
+      request,
+      project.id,
+      "Earlier task in progress",
+      "in_progress",
+    );
+    const candidate = await createQuest(
+      request,
+      project.id,
+      "Current task in progress",
+      "in_progress",
+    );
+    await createQuest(request, project.id, "Latest ready task", "ready");
+    await createQuest(
+      request,
+      project.id,
       "Blocked in progress",
       "in_progress",
       "Waiting on a reference",
     );
-    await addQuest("Needs review", "review");
+    await createQuest(request, project.id, "Needs review", "review");
 
-    await page.reload();
-    const opener = resume.getByRole("button", { name: "Save checkpoint" });
-    await opener.focus();
-    await opener.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Project checkpoint" });
-    const lastDecision = "  Keep the first draft.\nReview the reference.  ";
-    const nextAction = "  Compare two source links.  ";
-    await expect(dialog.getByLabel("Last decision")).toBeFocused();
-    await dialog.getByLabel("Last decision").fill(lastDecision);
-    await dialog
-      .getByRole("textbox", { name: "Next action", exact: true })
-      .fill(nextAction);
-    await dialog
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    await expect(resume.getByText("Saved a checkpoint.")).toBeVisible();
-    await expect(
-      resume.getByRole("button", { name: "Edit checkpoint" }),
-    ).toBeFocused();
-    const saved = (await (await request.get(endpoint)).json()) as ProjectView;
-    expect(saved.project.checkpoint).toMatchObject({
-      lastDecision,
-      nextAction,
+    const checkpoint = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: project.version,
+        resumeQuestId: candidate.id,
+        checkpoint: {
+          lastDecision: "Keep the first draft.",
+          nextAction: "Compare two source links.",
+        },
+      },
     });
-    const paused = await request.patch(endpoint, {
-      data: { version: saved.project.version, state: "paused" },
+    expect(checkpoint.ok()).toBeTruthy();
+    const saved = (await checkpoint.json()).project as Project;
+    expect(saved.checkpoint).toMatchObject({
+      lastDecision: "Keep the first draft.",
+      nextAction: "Compare two source links.",
     });
-    expect(paused.ok()).toBeTruthy();
 
-    const other = await returning.newPage();
-    await other.clock.setFixedTime(
-      new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    );
-    await other.goto(path);
-    await other.reload();
-    const recap = other.getByRole("region", { name: "Resume", exact: true });
-    await expect(
-      recap.getByText("Your saved next action", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      recap.getByRole("heading", {
-        name: "Suggested from the quest queue",
-        exact: true,
-      }),
-    ).toBeVisible();
-    expect(await recap.locator("dd").allTextContents()).toEqual([
-      lastDecision,
-      nextAction,
-    ]);
-    const recentActivity = recap
-      .locator("ol.resume-events")
-      .first()
-      .locator(":scope > li");
-    await expect(recentActivity).toHaveCount(5);
-    await expect(recentActivity.first()).toContainText("Paused");
-    const next = recap.getByRole("link", {
-      name: `Continue ${candidate.title}`,
-      exact: true,
+    const pausedResponse = await request.patch(`/api/projects/${project.id}`, {
+      data: { version: saved.version, state: "paused" },
     });
-    await expect(next).toHaveAttribute("href", `/tasks/${candidate.id}`);
-    await expect(recap.getByText("In progress", { exact: true })).toBeVisible();
-    await recap
-      .getByRole("button", { name: "Resume project", exact: true })
-      .click();
-    await expect(recentActivity.first()).toContainText("Resumed the project.");
-    await expect(recap.getByRole("status")).toHaveText(
-      "Project is now active.",
-    );
-    await expect(
-      recap.getByRole("heading", { name: "Resume", exact: true }),
-    ).toBeFocused();
-    const resumed = (await (await request.get(endpoint)).json()) as ProjectView;
+    expect(pausedResponse.ok()).toBeTruthy();
+    const paused = await readProject(request, project.id);
+    expect(paused.project.state).toBe("paused");
+    expect(paused.project.checkpoint).toEqual(saved.checkpoint);
+    expect(paused.resumeQuest?.id).toBe(candidate.id);
+
+    const resumedResponse = await request.patch(`/api/projects/${project.id}`, {
+      data: { version: paused.project.version, action: "resume" },
+    });
+    expect(resumedResponse.ok()).toBeTruthy();
+    const resumed = await readProject(request, project.id);
     expect(resumed.project.state).toBe("active");
-    expect(resumed.project.checkpoint).toEqual(saved.project.checkpoint);
+    expect(resumed.project.checkpoint).toEqual(saved.checkpoint);
     expect(
       resumed.events.filter(({ type }) => type === "project_resumed"),
     ).toHaveLength(1);
-    await next.click();
-    await expect(other).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
   } finally {
-    await returning.close();
-    const { project: current } = (await (
-      await request.get(endpoint)
-    ).json()) as ProjectView;
-    if (current.state !== "archived") {
-      await request.patch(endpoint, {
-        data: { version: current.version, state: "archived" },
-      });
-    }
+    await archiveProject(
+      request,
+      (await readProject(request, project.id)).project,
+    );
   }
 });
 
-test("shows the latest checkpoint beside a stale draft before an explicit retry", async ({
-  page,
-  browser,
+test("rejects a stale checkpoint without losing the newer API write", async ({
   baseURL,
   request,
 }) => {
   test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
-  const created = await request.post("/api/projects", {
-    data: {
-      requestId: crypto.randomUUID(),
-      name: `Checkpoint ${crypto.randomUUID()}`,
-    },
-  });
-  expect(created.status()).toBe(201);
-  const { project } = (await created.json()) as { project: Project };
-  const endpoint = `/api/projects/${project.id}`;
-  const path = `/quests/projects/${project.id}`;
-  const other = await browser.newContext({ baseURL });
-  const savedCheckpoint = {
-    lastDecision: "Use the saved outline",
-    nextAction: "Check the saved reference",
-  };
-  const draft = {
-    lastDecision: "Keep my draft outline",
-    nextAction: "Find my draft reference",
-  };
-  async function read() {
-    return (await (await request.get(endpoint)).json()) as ProjectView;
-  }
+  const project = await createProject(
+    request,
+    `Checkpoint ${crypto.randomUUID()}`,
+  );
   try {
-    const first = await other.newPage();
-    await Promise.all([first.goto(path), page.goto(path)]);
-    const opener = page.getByRole("button", {
-      name: "Save checkpoint",
-      exact: true,
+    const savedResponse = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: project.version,
+        checkpoint: {
+          lastDecision: "Use the saved outline",
+          nextAction: "Check the saved reference",
+        },
+      },
     });
-    await opener.focus();
-    await opener.press("Enter");
-    const stale = page.getByRole("dialog", { name: "Project checkpoint" });
-    const decision = stale.getByLabel("Last decision");
-    const action = stale.getByRole("textbox", {
-      name: "Next action",
-      exact: true,
+    expect(savedResponse.ok()).toBeTruthy();
+    const saved = (await savedResponse.json()).project as Project;
+
+    const stale = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: project.version,
+        checkpoint: {
+          lastDecision: "Keep my stale draft",
+          nextAction: "Find my stale reference",
+        },
+      },
     });
-    await expect(decision).toBeFocused();
-    await decision.fill(draft.lastDecision);
-    await action.fill(draft.nextAction);
-
-    await first
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    const editor = first.getByRole("dialog", { name: "Project checkpoint" });
-    await editor.getByLabel("Last decision").fill(savedCheckpoint.lastDecision);
-    await editor
-      .getByRole("textbox", { name: "Next action", exact: true })
-      .fill(savedCheckpoint.nextAction);
-    await editor
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    await expect(editor).toBeHidden();
-
-    await stale
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    await expect(stale.getByRole("alert")).toContainText(
-      "This project changed",
+    expect(stale.status()).toBe(409);
+    expect((await readProject(request, project.id)).project.checkpoint).toEqual(
+      saved.checkpoint,
     );
-    const latest = stale.getByRole("region", {
-      name: "Latest saved checkpoint",
-    });
-    await expect(latest).toContainText(savedCheckpoint.lastDecision);
-    await expect(latest).toContainText(savedCheckpoint.nextAction);
-    await expect(decision).toHaveValue(draft.lastDecision);
-    await expect(action).toHaveValue(draft.nextAction);
-    const beforeRetry = await read();
-    expect(beforeRetry.project.checkpoint).toMatchObject(savedCheckpoint);
-    expect(
-      beforeRetry.events.filter(({ type }) => type === "checkpoint_saved"),
-    ).toHaveLength(1);
 
-    const retry = stale.getByRole("button", {
-      name: "Save my checkpoint",
-      exact: true,
+    const retry = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: saved.version,
+        checkpoint: {
+          lastDecision: "Keep my retry draft",
+          nextAction: "Find my retry reference",
+        },
+      },
     });
-    await retry.focus();
-    await retry.press("Enter");
-    await expect(stale).toBeHidden();
-    await expect(
-      page.getByRole("button", { name: "Edit checkpoint" }),
-    ).toBeFocused();
-    const replay = await request.patch(endpoint, {
-      data: { version: beforeRetry.project.version, checkpoint: draft },
+    expect(retry.ok()).toBeTruthy();
+    const latest = await readProject(request, project.id);
+    expect(latest.project.checkpoint).toMatchObject({
+      lastDecision: "Keep my retry draft",
+      nextAction: "Find my retry reference",
     });
-    expect(replay.status()).toBe(409);
-    const afterRetry = await read();
-    expect(afterRetry.project.checkpoint).toMatchObject(draft);
     expect(
-      afterRetry.events.filter(({ type }) => type === "checkpoint_saved"),
+      latest.events.filter(({ type }) => type === "checkpoint_saved"),
     ).toHaveLength(2);
   } finally {
-    await other.close();
-    const { project: current } = await read();
-    await request.patch(endpoint, {
-      data: { version: current.version, state: "archived" },
-    });
+    await archiveProject(
+      request,
+      (await readProject(request, project.id)).project,
+    );
   }
 });
 
-test("keeps a checkpoint draft visible when its project is archived elsewhere", async ({
-  page,
+test("keeps checkpoint writes version-safe across archive and restore", async ({
   baseURL,
   request,
 }) => {
   test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
-  const created = await request.post("/api/projects", {
-    data: {
-      requestId: crypto.randomUUID(),
-      name: `Archive checkpoint ${crypto.randomUUID()}`,
-    },
-  });
-  expect(created.status()).toBe(201);
-  const { project } = (await created.json()) as { project: Project };
-  const endpoint = `/api/projects/${project.id}`;
+  const project = await createProject(
+    request,
+    `Archive checkpoint ${crypto.randomUUID()}`,
+  );
   try {
-    await page.goto(`/quests/projects/${project.id}`);
-    await page
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Project checkpoint" });
-    const decision = dialog.getByLabel("Last decision");
-    await decision.fill("Unsubmitted decision");
-    const archived = await request.patch(endpoint, {
-      data: { version: project.version, state: "archived" },
-    });
-    expect(archived.ok()).toBeTruthy();
-    const { project: latest } = (await archived.json()) as { project: Project };
-    await dialog
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    await expect(dialog.getByRole("alert")).toContainText(
-      "This project changed",
+    const archivedResponse = await request.patch(
+      `/api/projects/${project.id}`,
+      {
+        data: { version: project.version, state: "archived" },
+      },
     );
-    await expect(
-      dialog.getByText("Restore the project before saving your checkpoint."),
-    ).toBeVisible();
-    const retry = dialog.getByRole("button", {
-      name: "Save my checkpoint",
-      exact: true,
-    });
-    await expect(retry).toBeDisabled();
-    await expect(decision).toHaveValue("Unsubmitted decision");
+    expect(archivedResponse.ok()).toBeTruthy();
+    const archived = (await archivedResponse.json()).project as Project;
 
+    const stale = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: project.version,
+        checkpoint: {
+          lastDecision: "Unsubmitted decision",
+          nextAction: "Retry after restore",
+        },
+      },
+    });
+    expect(stale.status()).toBe(409);
+
+    const restoredResponse = await request.patch(
+      `/api/projects/${project.id}`,
+      {
+        data: { version: archived.version, action: "restore" },
+      },
+    );
+    expect(restoredResponse.ok()).toBeTruthy();
+    const restored = (await restoredResponse.json()).project as Project;
+    const saved = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: restored.version,
+        checkpoint: {
+          lastDecision: "Restored decision",
+          nextAction: "Continue after restore",
+        },
+      },
+    });
+    expect(saved.ok()).toBeTruthy();
     expect(
-      (
-        await request.patch(endpoint, {
-          data: { version: latest.version, action: "restore" },
-        })
-      ).ok(),
-    ).toBeTruthy();
-    await dialog.getByRole("button", { name: "Check project state" }).click();
-    await expect(retry).toBeEnabled();
-    await expect(decision).toHaveValue("Unsubmitted decision");
-    await retry.click();
-    await expect(dialog).toBeHidden();
-    await expect(
-      page
-        .getByRole("region", { name: "Resume", exact: true })
-        .getByText("Unsubmitted decision"),
-    ).toBeVisible();
+      (await readProject(request, project.id)).project.checkpoint,
+    ).toMatchObject({
+      lastDecision: "Restored decision",
+      nextAction: "Continue after restore",
+    });
   } finally {
-    const { project: current } = (await (
-      await request.get(endpoint)
-    ).json()) as ProjectView;
-    if (current.state !== "archived") {
-      await request.patch(endpoint, {
-        data: { version: current.version, state: "archived" },
-      });
-    }
+    await archiveProject(
+      request,
+      (await readProject(request, project.id)).project,
+    );
   }
 });

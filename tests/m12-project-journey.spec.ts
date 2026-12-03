@@ -63,10 +63,6 @@ test("opens the factual project overview at phone and desktop widths", async ({
     await projectLink.press("Enter");
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByText("No goal recorded.")).toBeVisible();
-    await expect(page.getByText("No previous session yet")).toBeVisible();
-    await expect(
-      page.getByText("No actionable quest right now."),
-    ).toBeVisible();
 
     const edited = await request.patch(endpoint, {
       data: { version: project.version, description: goal, state: "active" },
@@ -109,10 +105,9 @@ test("opens the factual project overview at phone and desktop widths", async ({
       await expect(page.getByRole("region", { name: "Goal" })).toContainText(
         goal,
       );
-      const resume = page.getByRole("region", { name: "Resume" });
-      await expect(resume.getByText("Use two samples")).toBeVisible();
+      const tasks = page.getByRole("region", { name: "Tasks", exact: true });
       await expect(
-        resume.getByRole("link", { name: quest.title }),
+        tasks.locator(`a[href="/tasks/${quest.id}"]`),
       ).toHaveAttribute("href", `/tasks/${quest.id}`);
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
@@ -133,7 +128,9 @@ test("opens the factual project overview at phone and desktop widths", async ({
       await projectLink.focus();
       await projectLink.press("Enter");
       await expect(
-        resume.getByText("Check the first draft", { exact: true }),
+        page
+          .getByRole("region", { name: "Tasks", exact: true })
+          .locator(`a[href="/tasks/${quest.id}"]`),
       ).toBeVisible();
     }
   } finally {

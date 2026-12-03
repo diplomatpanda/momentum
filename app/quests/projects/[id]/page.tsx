@@ -10,7 +10,6 @@ import {
   getWorkspace,
   listProjectAreas,
 } from "../../../../lib/db/workspace";
-import { readMilestoneCompletionTrail } from "../../../../lib/db/completion-trail";
 import { WorkspaceLibraryLinks } from "../../../../components/workspace-library";
 
 export const dynamic = "force-dynamic";
@@ -30,26 +29,23 @@ export default async function ProjectRoute({
     return <WorkspaceUnavailable />;
   }
   if (!view) notFound();
-  const [workspace, areas] = await Promise.all([
+  const [workspace, areas, groups] = await Promise.all([
     getWorkspace().catch(() => ({ projects: [], quests: [] })),
     listProjectAreas().catch(() => []),
+    listQuestGroups(id).catch(() => null),
   ]);
-  const completionTrails = Object.fromEntries(
-    await Promise.all(
-      view.milestones.map(
-        async (milestone) =>
-          [
-            milestone.id,
-            (await readMilestoneCompletionTrail(id, milestone.id)) ?? [],
-          ] as const,
-      ),
-    ),
-  );
-  const groups = await listQuestGroups(id).catch(() => null);
   return (
     <ProjectPage
       key={id}
-      view={{ ...view, completionTrails }}
+      view={{
+        project: view.project,
+        milestones: view.milestones,
+        quests: view.quests,
+        children: view.children,
+        breadcrumbs: view.breadcrumbs,
+        subtreeQuests: view.subtreeQuests,
+        subtreeGroups: view.subtreeGroups,
+      }}
       groups={groups}
       areas={areas}
       projects={workspace.projects}

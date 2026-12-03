@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 
-test("project Resume links to the pending review without deciding it", async ({
+test("project pages omit retired Resume and Milestones cards without deciding a pending review", async ({
   baseURL,
   page,
 }, testInfo) => {
@@ -89,20 +89,10 @@ test("project Resume links to the pending review without deciding it", async ({
 
     await page.goto(`/quests/projects/${projectId}`);
     await expect(
-      page.getByRole("heading", { name: "Needs review" }),
-    ).toBeVisible();
-    const shortcut = page.locator(".workspace-review-shortcut");
-    await expect(
-      shortcut.getByText(otherQuestTitle, { exact: true }),
+      page.getByRole("region", { name: "Resume", exact: true }),
     ).toHaveCount(0);
     await expect(
-      shortcut.getByText(staleQuestTitle, { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      shortcut.locator(`a[href="/runs/${staleOldRunId}"]`),
-    ).toHaveCount(0);
-    await expect(
-      shortcut.locator(`a[href="/runs/${staleNewRunId}"]`),
+      page.getByRole("heading", { name: "Milestones", exact: true }),
     ).toHaveCount(0);
     await sql`UPDATE projects
       SET state='paused', checkpoint_at=now(), last_decision='Keep the recorded checkpoint.',
@@ -110,22 +100,12 @@ test("project Resume links to the pending review without deciding it", async ({
       WHERE id=${projectId}`;
     await page.reload();
     await expect(
-      page.getByText("Keep the recorded checkpoint.", { exact: true }),
-    ).toBeVisible();
+      page.getByRole("region", { name: "Resume", exact: true }),
+    ).toHaveCount(0);
     await expect(
-      page.getByText("Review the pending result.", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Needs review" }),
-    ).toBeVisible();
-    const reviewLink = shortcut.getByRole("link", {
-      name: "Open full review",
-      exact: true,
-    });
-    await expect(reviewLink).toHaveAttribute("href", `/runs/${runId}`);
-    await reviewLink.focus();
-    await expect(reviewLink).toBeFocused();
-    await page.keyboard.press("Enter");
+      page.getByRole("heading", { name: "Milestones", exact: true }),
+    ).toHaveCount(0);
+    await page.goto(`/runs/${runId}`);
     await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
     await expect(
       page.getByRole("heading", { name: "Draft to review" }),
@@ -139,8 +119,8 @@ test("project Resume links to the pending review without deciding it", async ({
 
     await page.goto(`/quests/projects/${projectId}`);
     await expect(
-      page.getByRole("heading", { name: "Needs review" }),
-    ).toBeVisible();
+      page.getByRole("region", { name: "Resume", exact: true }),
+    ).toHaveCount(0);
     const [state] =
       await sql`SELECT status,review_state FROM agent_runs WHERE id=${runId}`;
     expect(state).toEqual({ status: "completed", review_state: "pending" });
@@ -152,7 +132,7 @@ test("project Resume links to the pending review without deciding it", async ({
     await sql`UPDATE projects SET state='archived' WHERE id=${projectId}`;
     await page.reload();
     await expect(
-      page.getByRole("heading", { name: "Needs review" }),
+      page.getByRole("region", { name: "Resume", exact: true }),
     ).toHaveCount(0);
   } finally {
     await sql`DELETE FROM quests WHERE id=${questId}`;

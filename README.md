@@ -81,7 +81,7 @@ Choose **Task** on a Scratch item or **Make task** on a Library item to create a
 
 Use **+** next to **This week** on Hideout to create a task directly in the week. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or **Assign to Generalist** to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
-From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
+Open a project to edit its title or goal in place. Use **Project details** to change its area, parent, or state.
 
 Open **Tasks → Planning tools → Recurrence** to preview dates from a project or quest template.
 Review and confirm one date to create its workspace records. Skip or reschedule
