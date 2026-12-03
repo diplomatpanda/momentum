@@ -523,10 +523,6 @@
   padding-top: 0;
 }
 
-.quest-view-content:not([hidden]) {
-  display: contents;
-}
-
 .quest-planning-tools > summary {
   cursor: pointer;
 }
@@ -866,16 +862,6 @@
   border-bottom: 1px solid var(--line);
 }
 
-.project-list-filter {
-  flex: 0 1 15rem;
-  min-width: 0;
-}
-
-.project-list-search {
-  width: 100%;
-  min-height: 44px;
-}
-
 .workspace-disclosure-row {
   cursor: pointer;
   list-style: none;
@@ -894,10 +880,6 @@
   border-inline-end: 2px solid;
   color: var(--task-tree-accent);
   transform: rotate(45deg);
-}
-
-.quest-group-disclosure[open] .workspace-disclosure-chevron {
-  transform: rotate(135deg);
 }
 
 .workspace-tree-title {
@@ -943,12 +925,6 @@ a.workspace-tree-title {
 .workspace-tree-context {
   color: var(--muted);
   font-size: 0.8125rem;
-}
-
-.quest-group-disclosure .task-tree-children > a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
 }
 
 .workspace-milestone input {
