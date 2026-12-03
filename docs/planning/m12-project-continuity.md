@@ -1,5 +1,7 @@
 # M12 — Project planning and continuity
 
+> Historical milestone. The project page later retired the Resume and Milestones panels. The workspace APIs still expose the saved records.
+
 ## Outcome
 
 When returning to a project after a gap, the owner can see its purpose, the latest factual checkpoint, important recent changes, linked sources, and one actionable quest. The view works for new, active, paused, resumed, and archived projects without inventing history.

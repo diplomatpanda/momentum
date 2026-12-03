@@ -37,10 +37,9 @@ Review records with their original path, occurrence and SHA-256 provenance.
 Unresolved references remain readable plain text, while approved public URLs
 remain ordinary saved links. The reviewed migration keeps a recovery copy of files outside the native selection.
 
-Use **Library → More in Library → Unresolved note links** to inspect an authored
-reference and its known candidates before deciding how it should be mapped.
+Open **Unresolved note links** at `/library/relations` to review authored references and their known candidates.
 
-Open **Settings → Backups** to check verified backup contents and the last successful restore drill. Device-only captures remain available from **Settings → Sync** until they are confirmed by the workspace.
+Open **Settings → Backups** to check verified backup contents and the last successful restore drill. Device-only captures remain available from **Settings → Sync** until they are confirmed by the workspace. If an older device has an unsent closeout, work session, or handoff, use **Download draft** in Sync to save a copy.
 
 ## Review a saved collection
 
