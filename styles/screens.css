@@ -24,6 +24,11 @@
   color: var(--muted);
   margin-top: 8px;
 }
+.eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--plum);
+  font-size: 0.74rem;
+}
 .camp-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,6 +1,10 @@
 "use client";
 
 import { createBrowserRequestId } from "./browser-request-id";
+import {
+  isRetiredOfflineWorkflow,
+  retiredOfflineWorkflowMessage,
+} from "./offline-workflow-retirement";
 
 /**
  * The offline workspace is a client-side read model.  It is deliberately not
@@ -1094,6 +1098,8 @@ export class OfflineWorkspaceClient {
   async enqueueMutation(
     input: Omit<OfflineMutationOperation, "requestId"> & { requestId?: string },
   ) {
+    if (isRetiredOfflineWorkflow(input.kind))
+      throw new Error(retiredOfflineWorkflowMessage);
     const restoreGeneration = await this.restoreGeneration();
     const libraryInput =
       input.kind === "library"
@@ -1155,6 +1161,8 @@ export class OfflineWorkspaceClient {
     );
     if (!previous)
       throw new Error("That offline conflict is no longer pending.");
+    if (isRetiredOfflineWorkflow(previous.kind))
+      throw new Error(retiredOfflineWorkflowMessage);
     await transaction(["outbox", "pending"], "readwrite", (tx) => {
       tx.objectStore("outbox").delete(requestId);
       tx.objectStore("pending").delete(requestId);
@@ -1219,7 +1227,17 @@ export class OfflineWorkspaceClient {
       (await transaction<OfflineOutboxEntry[]>(["outbox"], "readonly", (tx) =>
         tx.objectStore("outbox").getAll(),
       )) ?? []
-    ).sort((a, b) => a.createdAt - b.createdAt);
+    )
+      .map((entry): OfflineOutboxEntry =>
+        isRetiredOfflineWorkflow(entry.kind)
+          ? {
+              ...entry,
+              status: "conflict",
+              lastError: retiredOfflineWorkflowMessage,
+            }
+          : entry,
+      )
+      .sort((a, b) => a.createdAt - b.createdAt);
   }
 
   async listRecords(kind?: string, includeArchived = false) {

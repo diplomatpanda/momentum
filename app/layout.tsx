@@ -13,7 +13,6 @@ import "../styles/library-preview.css";
 import "../styles/review-collections.css";
 import "../styles/library-media-gallery.css";
 import "../styles/movement-review.css";
-import "../styles/product-workflows.css";
 import "../styles/assistant-drawer.css";
 
 export const metadata: Metadata = {
