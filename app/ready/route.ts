@@ -74,6 +74,7 @@ const requiredMigrations = [
   "0074_generalist_run_identity",
   "0075_generalist_prompt",
   "0076_retire_library_metadata",
+  "0077_workspace_assistant",
 ];
 
 export async function GET() {
@@ -107,6 +108,7 @@ export async function GET() {
     await db.execute(
       sql`SELECT content_item_id, source_checksum FROM native_source_provenance LIMIT 0`,
     );
+    await db.execute(sql`SELECT 1 FROM workspace_assistant_turns LIMIT 0`);
     await db.execute(
       sql`SELECT epoch, restore_generation FROM offline_sync_state LIMIT 0`,
     );

@@ -308,6 +308,7 @@ export async function supportsBundleMigrations(source) {
     "0074_generalist_run_identity",
     "0075_generalist_prompt",
     "0076_retire_library_metadata",
+    "0077_workspace_assistant",
   ]) {
     const index = expected.indexOf(migration);
     if (
@@ -655,12 +656,20 @@ export async function validateSelectedBundle(bundleDirectory) {
   if (acceptedImport) {
     acceptedImportSelection(selection);
     const expected = await expectedMigrations();
+    const sourceMigrations = canonicalJson(manifest.sourceMigrations);
+    const currentMigrations = canonicalJson(expected);
+    // Workspace Assistant is operational state and is intentionally omitted
+    // from portable bundles. A bundle written at the 0076 boundary therefore
+    // remains valid against the current 0077 schema.
+    const withoutWorkspaceAssistant = canonicalJson(expected.slice(0, -1));
+    // Preserve the pre-0076 compatibility boundary separately: those bundles
+    // also omit the Library metadata retirement migration.
+    const withoutLibraryRetirement = canonicalJson(expected.slice(0, -2));
     if (
-      canonicalJson(manifest.sourceMigrations) !== canonicalJson(expected) &&
+      sourceMigrations !== currentMigrations &&
+      sourceMigrations !== withoutWorkspaceAssistant &&
       !(
-        legacyLibraryMetadata &&
-        canonicalJson(manifest.sourceMigrations) ===
-          canonicalJson(expected.slice(0, -1))
+        legacyLibraryMetadata && sourceMigrations === withoutLibraryRetirement
       ) &&
       !isPreCompanionHarnessMigrationSet(manifest.sourceMigrations, expected) &&
       !isPreAgentPromptsMigrationSet(manifest.sourceMigrations, expected) &&

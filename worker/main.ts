@@ -8,6 +8,7 @@ import {
   OPENCODE_GO_MODEL,
   OPENCODE_HARNESS,
 } from "../lib/harness";
+import { processWorkspaceAssistantQueue } from "./workspace-assistant";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() || "";
 const healthOnly = process.argv.includes("--health");
@@ -111,11 +112,24 @@ async function run() {
   rollover();
   let nextReviewSweep = 0;
   let nextArchiveRetentionSweep = 0;
+  let workspaceAssistantRunning: Promise<void> | null = null;
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   try {
     while (!stopping.signal.aborted) {
       await worker.runOnce(stopping.signal);
+      if (!workspaceAssistantRunning) {
+        workspaceAssistantRunning = processWorkspaceAssistantQueue(
+          worker.sql,
+          worker.registry,
+          stopping.signal,
+        )
+          .then(() => undefined)
+          .catch(() => undefined)
+          .finally(() => {
+            workspaceAssistantRunning = null;
+          });
+      }
       if (
         purgeEnabled &&
         !stopping.signal.aborted &&
@@ -164,6 +178,8 @@ async function run() {
     }
   } finally {
     clearInterval(rolloverTimer);
+    stopping.abort();
+    if (workspaceAssistantRunning) await workspaceAssistantRunning;
     if (rolloverRunning) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {

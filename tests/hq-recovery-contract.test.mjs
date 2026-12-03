@@ -149,6 +149,44 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
   );
 });
 
+test("workspace assistant migration remains in the current reviewed ledger", () => {
+  const result = splitReviewedImportMigrations([
+    "0039_people_followups_privacy",
+    "0040_import_operation_proofs",
+    "0041_reviewed_vault_import",
+    "0042_movement_review",
+    "0043_movement_review_assistant",
+    "0044_project_resume_intent",
+    ...currentSuffix,
+    "0054_task_archive",
+    "0055_weekly_rollover",
+    "0056_companion_default_harness",
+    "0057_agent_prompts",
+    "0058_note_relation_resolutions",
+    "0059_workflow_prompt_catalog",
+    "0060_native_source_provenance",
+    "0061_scratch_conversion_undo",
+    "0062_product_workflows",
+    "0063_workflow_prompt_extensions",
+    "0064_m17_live_scope_compatibility",
+    "0065_offline_sync",
+    "0066_image_storage_representations",
+    "0067_attachment_upload_sessions",
+    "0068_offline_operation_receipts",
+    "0069_attachment_upload_wire_identity",
+    "0070_m17_scope_restore_qualification",
+    "0071_offline_restore_generation",
+    "0072_scratch_task_receipt_provenance",
+    "0073_crew_profiles_assets",
+    "0074_generalist_run_identity",
+    "0075_generalist_prompt",
+    "0076_retire_library_metadata",
+    "0077_workspace_assistant",
+  ]);
+  assert.equal(result.libraryMetadataRetirement, true);
+  assert.equal(result.workspaceAssistant, true);
+});
+
 test("Library retirement fingerprints the reduced recovery profiles", async () => {
   const profile = await recoveryProfileContract();
   assert.equal(profile.version, 1);

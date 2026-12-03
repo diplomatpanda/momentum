@@ -409,6 +409,7 @@ test(
           "0074_generalist_run_identity",
           "0075_generalist_prompt",
           "0076_retire_library_metadata",
+          "0077_workspace_assistant",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

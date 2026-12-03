@@ -29,6 +29,7 @@ import {
 import { RecordContent, WorkshopContent } from "./screens";
 import { LiveWorkshopContent } from "./live-workshop";
 import { Dialog } from "./camp-dialog";
+import { AssistantDrawer } from "./assistant-drawer";
 import { QuickCapture } from "./quick-capture";
 import {
   createCaptureRequestId,
@@ -656,14 +657,17 @@ export function AppChrome({ children }: { children: ReactNode }) {
             </strong>
           )}
         </div>
-        <button
-          type="button"
-          className="capture-button top-capture"
-          onClick={openCapture}
-        >
-          <Plus size={17} />
-          <span className="capture-label">Capture</span>
-        </button>
+        <div className="topbar-actions">
+          <AssistantDrawer path={pathname} />
+          <button
+            type="button"
+            className="capture-button top-capture"
+            onClick={openCapture}
+          >
+            <Plus size={17} />
+            <span className="capture-label">Capture</span>
+          </button>
+        </div>
       </header>
       <main className="main-content">{children}</main>
       <nav className="bottom-nav" aria-label="Main navigation">

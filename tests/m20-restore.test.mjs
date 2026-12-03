@@ -81,6 +81,7 @@ async function removeOfflineSchema(sql) {
   await sql`DROP TABLE IF EXISTS offline_sync_bootstraps CASCADE`;
   await sql`DROP TABLE IF EXISTS offline_sync_changes CASCADE`;
   await sql`DROP TABLE IF EXISTS offline_sync_state CASCADE`;
+  await sql`DROP TABLE IF EXISTS workspace_assistant_turns CASCADE`;
   await sql`DROP INDEX IF EXISTS content_asset_blobs_storage_format_idx`;
   await sql`ALTER TABLE content_asset_blobs
     DROP CONSTRAINT IF EXISTS content_asset_blobs_stored_checksum_check,
@@ -96,7 +97,8 @@ async function removeOfflineSchema(sql) {
     '0069_attachment_upload_wire_identity', '0070_m17_scope_restore_qualification',
     '0071_offline_restore_generation', '0072_scratch_task_receipt_provenance',
     '0073_crew_profiles_assets', '0074_generalist_run_identity',
-    '0075_generalist_prompt', '0076_retire_library_metadata'
+    '0075_generalist_prompt', '0076_retire_library_metadata',
+    '0077_workspace_assistant'
   )`;
 }
 
