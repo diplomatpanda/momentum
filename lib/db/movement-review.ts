@@ -573,10 +573,25 @@ export async function dispatchMovementReviewAction(input: {
         409,
       );
     let target: { kind: string; id: string } | null = null;
+    let archiveCapture = false;
     const now = new Date().toISOString();
     if (input.action === "convert") {
       if (!targetKind)
         throw new WorkspaceError("Choose a conversion type.", 400);
+      if (targetKind !== "note") {
+        const [origin] = await tx`
+          SELECT c.request_id, EXISTS (
+            SELECT 1 FROM scratch_conversions sc
+            WHERE sc.owner_key=c.owner_key AND sc.target_kind='review'
+              AND sc.target_id=${current.id}
+          ) AS from_scratch
+          FROM content_items c
+          WHERE c.owner_key=${OWNER} AND c.id=${current.contentItemId}
+        `;
+        archiveCapture =
+          origin?.from_scratch === true ||
+          current.sourceId === `capture:${origin?.request_id}`;
+      }
       const existing =
         await tx`SELECT target_kind,target_id FROM movement_review_conversions WHERE owner_key=${OWNER} AND review_item_id=${current.id} AND target_kind=${targetKind}`;
       if (existing[0])
@@ -587,56 +602,71 @@ export async function dispatchMovementReviewAction(input: {
           VALUES (${id},${OWNER},${crypto.randomUUID()},'Note',${input.title?.trim() || current.title},${input.body ?? current.body},'active',${now},${now},${now},1)`;
         await tx`INSERT INTO movement_review_conversions (id,owner_key,review_item_id,target_kind,target_id,source_content_item_id) VALUES (${crypto.randomUUID()},${OWNER},${current.id},'note',${id},${id})`;
         target = { kind: "note", id };
-      } else if (targetKind === "project") {
-        const sourceContentItemId = await resolveConversionSource(
-          tx,
-          current,
-          now,
-        );
-        const created = await insertProjectTx(tx as WorkspaceTx, {
-          requestId: crypto.randomUUID(),
-          name: input.title?.trim() || current.title,
-          description: input.body ?? current.body,
-        });
-        target = { kind: "project", id: created.entity.id };
-        await tx`INSERT INTO movement_review_conversions (id,owner_key,review_item_id,target_kind,target_id,source_content_item_id) VALUES (${crypto.randomUUID()},${OWNER},${current.id},'project',${target.id},${sourceContentItemId})`;
-        await setWorkspaceLinkInTransaction(tx as WorkspaceTx, {
-          kind: "project",
-          destinationId: target.id,
-          itemId: sourceContentItemId,
-          linked: true,
-        });
       } else {
-        const sourceContentItemId = await resolveConversionSource(
-          tx,
-          current,
-          now,
-        );
-        const created = await insertQuestTx(tx as WorkspaceTx, {
-          requestId: crypto.randomUUID(),
-          title: input.title?.trim() || current.title,
-          notes: input.body ?? current.body,
-          projectId: input.projectId ?? null,
-        });
-        target = { kind: "quest", id: created.entity.id };
-        await tx`INSERT INTO movement_review_conversions (id,owner_key,review_item_id,target_kind,target_id,source_content_item_id) VALUES (${crypto.randomUUID()},${OWNER},${current.id},'quest',${target.id},${sourceContentItemId})`;
-        await setWorkspaceLinkInTransaction(tx as WorkspaceTx, {
-          kind: "quest",
-          destinationId: target.id,
-          itemId: sourceContentItemId,
-          linked: true,
-        });
+        // A direct Review capture is its own source. The action receipt
+        // preserves provenance without manufacturing a second Library item.
+        const standaloneCapture =
+          archiveCapture &&
+          current.kind === "Review" &&
+          !current.canonicalSourceItemId;
+        const sourceContentItemId = standaloneCapture
+          ? null
+          : await resolveConversionSource(tx, current, now);
+        const [priorCapture] = standaloneCapture
+          ? await tx`
+            SELECT result->'target' AS target
+            FROM movement_review_action_receipts
+            WHERE owner_key=${OWNER} AND item_id=${current.id}
+              AND action='convert' AND result->'target'->>'kind'=${targetKind}
+            ORDER BY created_at, request_id LIMIT 1
+          `
+          : [];
+        if (priorCapture) {
+          const prior = priorCapture.target as { kind: string; id: string };
+          target = prior;
+        } else {
+          const title = input.title?.trim() || current.title;
+          const body = input.body ?? current.body;
+          const requestId = crypto.randomUUID();
+          const created =
+            targetKind === "project"
+              ? await insertProjectTx(tx as WorkspaceTx, {
+                  requestId,
+                  name: title,
+                  description: body,
+                })
+              : await insertQuestTx(tx as WorkspaceTx, {
+                  requestId,
+                  title,
+                  notes: body,
+                  projectId: input.projectId ?? null,
+                });
+          target = { kind: targetKind, id: created.entity.id };
+          if (sourceContentItemId) {
+            await tx`INSERT INTO movement_review_conversions (id,owner_key,review_item_id,target_kind,target_id,source_content_item_id) VALUES (${crypto.randomUUID()},${OWNER},${current.id},${targetKind},${target.id},${sourceContentItemId})`;
+            await setWorkspaceLinkInTransaction(tx as WorkspaceTx, {
+              kind: targetKind === "project" ? "project" : "quest",
+              destinationId: target.id,
+              itemId: sourceContentItemId,
+              linked: true,
+            });
+          }
+        }
       }
     }
     let nextState: "pending" | "kept" | "deferred" | "deleted";
-    if (input.action === "delete" || input.action === "restore") {
+    if (
+      input.action === "delete" ||
+      input.action === "restore" ||
+      archiveCapture
+    ) {
       const transition = await transitionMovementReviewArchiveInTransaction(
         tx,
         {
           contentItemId: current.contentItemId,
           contentVersion: current.itemVersion,
           useLegacyMemberDecision: false,
-          status: input.action === "delete" ? "archived" : "active",
+          status: input.action === "restore" ? "active" : "archived",
           now,
         },
       );
