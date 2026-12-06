@@ -60,7 +60,7 @@ test("keeps progress under the task through multiple updates without a reload", 
     agents: [active],
   };
   const work: HideoutWork = {
-    weekStart: "2026-11-23",
+    weekStart: "2026-11-22",
     weekVersion: 1,
     taskProgress: { completed: 0, total: 0 },
     items: [

@@ -2,6 +2,10 @@
 
 import { useState } from "react";
 import { createBrowserRequestId } from "../lib/browser-request-id";
+import {
+  currentWorkspaceWeek,
+  rebaseLegacyWeeklyKey,
+} from "../lib/weekly-shortlist";
 import type {
   OfflineMutationAction,
   OfflineWorkspaceRecord,
@@ -44,24 +48,13 @@ function arrayValue(value: unknown): Json[] {
     : [];
 }
 
-function mondayId() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const value = (type: string) =>
-    Number(parts.find((part) => part.type === type)?.value);
-  const date = new Date(value("year"), value("month") - 1, value("day"));
-  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
 export function OfflinePlanning({ records, mutate }: Props) {
+  const currentWeek = currentWorkspaceWeek();
   const week =
     records.find(
-      (record) => record.kind === "weekly_week" && record.id === mondayId(),
+      (record) =>
+        record.kind === "weekly_week" &&
+        rebaseLegacyWeeklyKey(record.id) === currentWeek,
     ) ?? records.find((record) => record.kind === "weekly_week");
   const items = arrayValue(data(week).items);
   const nodes = new Map(records.map((record) => [record.id, record] as const));

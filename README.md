@@ -81,7 +81,7 @@ Use **Create multiple** in Quick Capture and repeatable creation dialogs to ente
 
 Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Open **Planning tools** on Tasks for templates and recurrence.
 
-Use **+** next to **This week** on Hideout to create a task directly in the week. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or **Assign to Generalist** to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
+Use **+** next to **This week** on Hideout to create a task directly in the week. Weeks run Sunday through Saturday in America/New_York, and unfinished selected work carries forward at Sunday midnight. On a Task card, use the checkmark to complete it or **Assign to Generalist** to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
 Open a project to edit its title or goal in place. Use **Project details** to change its area, parent, or state.
 

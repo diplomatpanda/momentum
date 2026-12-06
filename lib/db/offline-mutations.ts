@@ -12,6 +12,7 @@ import {
   type OperationRecord,
 } from "../offline-operation";
 import { WorkspaceError } from "../workspace";
+import { rebaseLegacyWeeklyKey } from "../weekly-shortlist";
 
 const domains: Record<string, string> = {
   project_area: "area",
@@ -100,6 +101,15 @@ export async function applyOfflineCommand(
 ): Promise<OfflineResult> {
   const { restoreGeneration: queuedGeneration, ...operation } = op;
   const { requestId } = operation;
+  const effectiveOperation =
+    operation.kind === "weekly_week"
+      ? {
+          ...operation,
+          id: rebaseLegacyWeeklyKey(operation.id),
+          base: rebaseWeeklyFields(operation.base),
+          changes: rebaseWeeklyFields(operation.changes),
+        }
+      : operation;
   const digest = createHash("sha256")
     .update(normalizedJson(operation))
     .digest("hex");
@@ -129,7 +139,11 @@ export async function applyOfflineCommand(
             "This request ID was already used for a different change.",
           );
         async function readRecord(): Promise<OperationRecord | null> {
-          const row = await getOfflineRecord(sql, op.kind, op.id);
+          const row = await getOfflineRecord(
+            sql,
+            effectiveOperation.kind,
+            effectiveOperation.id,
+          );
           return row?.data ? { ...row, data: row.data } : null;
         }
         const current = await readRecord();
@@ -174,14 +188,14 @@ export async function applyOfflineCommand(
             "Open the task online to review its Generalist assignment.",
             current ?? undefined,
           );
-        if (current && offlineConflict(op, current))
+        if (current && offlineConflict(effectiveOperation, current))
           throw new CommandError(
             "conflict",
             "The same item changed on another device.",
             current,
           );
         const response = await dispatchOfflineCommand(
-          { ...op, kind: domain },
+          { ...effectiveOperation, kind: domain },
           current,
         );
         if (!response.ok) {
@@ -243,4 +257,10 @@ export async function applyOfflineCommand(
       message: "The change is still on this device. Sync will retry.",
     };
   }
+}
+
+function rebaseWeeklyFields(fields: OfflineCommand["base"]) {
+  return typeof fields.weekStart === "string"
+    ? { ...fields, weekStart: rebaseLegacyWeeklyKey(fields.weekStart) }
+    : fields;
 }

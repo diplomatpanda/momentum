@@ -13,6 +13,10 @@ import {
   type OfflineWorkspaceState,
 } from "../lib/offline-workspace-client";
 import {
+  currentWorkspaceWeek,
+  rebaseLegacyWeeklyKey,
+} from "../lib/weekly-shortlist";
+import {
   listOfflineSnapshots,
   refreshOfflineSnapshot,
   removeOfflineSnapshot,
@@ -263,20 +267,16 @@ function uniqueNodes(nodes: LocalNode[]) {
 }
 
 function currentWeekId() {
-  // Weekly shortlist IDs are civil dates in the workspace timezone, not UTC
-  // instants.  Converting local midnight with toISOString() can move Monday
-  // back to Sunday for owners west of UTC.
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const value = (type: string) =>
-    Number(parts.find((part) => part.type === type)?.value);
-  const monday = new Date(value("year"), value("month") - 1, value("day"));
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-  return `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, "0")}-${String(monday.getDate()).padStart(2, "0")}`;
+  return currentWorkspaceWeek();
+}
+
+function currentWeekRecord(records: OfflineWorkspaceRecord[]) {
+  const currentWeek = currentWeekId();
+  return records.find(
+    (record) =>
+      record.kind === "weekly_week" &&
+      rebaseLegacyWeeklyKey(record.id) === currentWeek,
+  );
 }
 
 function applyWeeklyMembership(
@@ -286,7 +286,8 @@ function applyWeeklyMembership(
   const weekly = records
     .filter(
       (record) =>
-        record.kind === "weekly_week" && record.id === currentWeekId(),
+        record.kind === "weekly_week" &&
+        rebaseLegacyWeeklyKey(record.id) === currentWeekId(),
     )
     .flatMap((record) => {
       const payload =
@@ -716,9 +717,7 @@ export function OfflineWorkspace({
       return;
     }
     const weekId = currentWeekId();
-    const weekRecord = records.find(
-      (record) => record.kind === "weekly_week" && record.id === weekId,
-    );
+    const weekRecord = currentWeekRecord(records);
     const items = updateWeeklyRefs(
       weeklyRefs(weekRecord?.payload),
       { kind: node.kind === "quest" ? "quest" : "task", id: node.id },
@@ -726,7 +725,7 @@ export function OfflineWorkspace({
     );
     await mutate(
       "weekly_week",
-      weekId,
+      weekRecord?.id ?? weekId,
       "reorder",
       weekRecord?.version ?? 0,
       {
@@ -737,9 +736,7 @@ export function OfflineWorkspace({
   }
   async function moveWeek(node: LocalNode, direction: -1 | 1) {
     const weekId = currentWeekId();
-    const weekRecord = records.find(
-      (record) => record.kind === "weekly_week" && record.id === weekId,
-    );
+    const weekRecord = currentWeekRecord(records);
     const items = updateWeeklyRefs(
       weeklyRefs(weekRecord?.payload),
       { kind: node.kind === "quest" ? "quest" : "task", id: node.id },
@@ -747,7 +744,7 @@ export function OfflineWorkspace({
     );
     await mutate(
       "weekly_week",
-      weekId,
+      weekRecord?.id ?? weekId,
       "reorder",
       weekRecord?.version ?? 0,
       {

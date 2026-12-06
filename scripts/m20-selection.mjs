@@ -309,6 +309,7 @@ export async function supportsBundleMigrations(source) {
     "0075_generalist_prompt",
     "0076_retire_library_metadata",
     "0077_workspace_assistant",
+    "0078_sunday_week_boundary",
   ]) {
     const index = expected.indexOf(migration);
     if (
@@ -658,15 +659,18 @@ export async function validateSelectedBundle(bundleDirectory) {
     const expected = await expectedMigrations();
     const sourceMigrations = canonicalJson(manifest.sourceMigrations);
     const currentMigrations = canonicalJson(expected);
-    // Workspace Assistant is operational state and is intentionally omitted
-    // from portable bundles. A bundle written at the 0076 boundary therefore
-    // remains valid against the current 0077 schema.
-    const withoutWorkspaceAssistant = canonicalJson(expected.slice(0, -1));
+    // Weekly operational state is intentionally omitted from portable bundles.
+    // A bundle written at the 0077 boundary remains valid after the week-key
+    // rebase because the selected recovery profile does not restore those rows.
+    const withoutSundayWeekBoundary = canonicalJson(expected.slice(0, -1));
+    // Workspace Assistant is also omitted from portable bundles.
+    const withoutWorkspaceAssistant = canonicalJson(expected.slice(0, -2));
     // Preserve the pre-0076 compatibility boundary separately: those bundles
     // also omit the Library metadata retirement migration.
-    const withoutLibraryRetirement = canonicalJson(expected.slice(0, -2));
+    const withoutLibraryRetirement = canonicalJson(expected.slice(0, -3));
     if (
       sourceMigrations !== currentMigrations &&
+      sourceMigrations !== withoutSundayWeekBoundary &&
       sourceMigrations !== withoutWorkspaceAssistant &&
       !(
         legacyLibraryMetadata && sourceMigrations === withoutLibraryRetirement

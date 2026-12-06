@@ -196,6 +196,42 @@ test(
         const { readOfflineCommand } = await jiti.import(
           "../lib/db/offline-mutations.ts",
         );
+        const { currentWorkspaceWeek } = await jiti.import(
+          "../lib/weekly-shortlist.ts",
+        );
+        const sundayWeek = currentWorkspaceWeek();
+        const legacyMondayDate = new Date(`${sundayWeek}T00:00:00.000Z`);
+        legacyMondayDate.setUTCDate(legacyMondayDate.getUTCDate() + 1);
+        const legacyMonday = legacyMondayDate.toISOString().slice(0, 10);
+        await sql`
+          INSERT INTO weekly_weeks (week_start, version)
+          VALUES (${sundayWeek}, 6)
+        `;
+        const legacyWeekEdit = {
+          requestId: randomUUID(),
+          kind: "weekly_week",
+          id: legacyMonday,
+          action: "reorder",
+          baseVersion: 6,
+          base: { weekStart: legacyMonday, version: 6, items: [] },
+          changes: { items: [{ kind: "task", id: task.id }] },
+        };
+        const [legacyWeekResult] = await send(legacyWeekEdit);
+        assert.equal(legacyWeekResult.status, "applied");
+        assert.equal(legacyWeekResult.record.data.weekStart, sundayWeek);
+        assert.deepEqual(legacyWeekResult.record.data.items, [
+          { kind: "task", id: task.id },
+        ]);
+        const staleLegacyWeekEdit = {
+          ...legacyWeekEdit,
+          requestId: randomUUID(),
+          baseVersion: 6,
+          base: { weekStart: legacyMonday, version: 6, items: [] },
+        };
+        const [staleLegacyWeekResult] = await send(staleLegacyWeekEdit);
+        assert.equal(staleLegacyWeekResult.status, "conflict");
+        assert.equal(staleLegacyWeekResult.record.data.weekStart, sundayWeek);
+        assert.match(staleLegacyWeekResult.message, /same item changed/i);
         const { normalizedJson } = await jiti.import(
           "../lib/offline-operation.ts",
         );

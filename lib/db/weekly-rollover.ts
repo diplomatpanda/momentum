@@ -1,5 +1,5 @@
 import type { Sql } from "postgres";
-import { previousMondayForWeekStart } from "../weekly-shortlist";
+import { previousSundayForWeekStart } from "../weekly-shortlist";
 import { lockWeeklyWrite } from "./weekly-lock";
 
 const OWNER = "local" as const;
@@ -10,7 +10,7 @@ function civilDate(value: unknown): string {
     : String(value);
 }
 
-function nextMonday(value: string): string {
+function nextSunday(value: string): string {
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day + 7));
   return [
@@ -37,7 +37,7 @@ async function rolloverSingleInTransaction(
   tx: Sql,
   weekStart: string,
 ): Promise<WeeklyRolloverResult> {
-  const previousWeekStart = previousMondayForWeekStart(weekStart);
+  const previousWeekStart = previousSundayForWeekStart(weekStart);
   const existingReceipt = await tx`
     SELECT previous_week_start, carried_count, processed_cutoff
     FROM weekly_rollover_receipts
@@ -194,14 +194,14 @@ export async function rolloverInTransaction(
   if (latestWeek && compareCivilDates(latestWeek, currentWeekStart) >= 0)
     return {
       weekStart: currentWeekStart,
-      previousWeekStart: previousMondayForWeekStart(currentWeekStart),
+      previousWeekStart: previousSundayForWeekStart(currentWeekStart),
       processed: false,
       carriedCount: 0,
       processedCutoff: null,
       processedWeeks: [],
     };
   let weekStart = latestWeek
-    ? nextMonday(civilDate(latest[0].week_start))
+    ? nextSunday(civilDate(latest[0].week_start))
     : currentWeekStart;
   const processedWeeks: string[] = [];
   let carriedCount = 0;
@@ -213,12 +213,12 @@ export async function rolloverInTransaction(
       carriedCount += result.carriedCount;
       last = result;
     }
-    weekStart = nextMonday(weekStart);
+    weekStart = nextSunday(weekStart);
   }
   if (!last)
     return {
       weekStart: currentWeekStart,
-      previousWeekStart: previousMondayForWeekStart(currentWeekStart),
+      previousWeekStart: previousSundayForWeekStart(currentWeekStart),
       processed: false,
       carriedCount: 0,
       processedCutoff: null,

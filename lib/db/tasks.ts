@@ -4,7 +4,7 @@ import { insertQuestTx, type CreateQuestInput } from "./workspace";
 import { WorkspaceError } from "../workspace";
 import {
   currentWorkspaceWeek,
-  previousMondayForWeekStart,
+  previousSundayForWeekStart,
 } from "../weekly-shortlist";
 import { lockWeeklyWrite } from "./weekly-lock";
 import { rolloverInTransaction } from "./weekly-rollover";
@@ -23,7 +23,7 @@ async function prepareCurrentWeek(
   const currentWeek = currentWorkspaceWeek();
   const weekStart =
     previousWeekConfirmed &&
-    expectedWeekStart === previousMondayForWeekStart(currentWeek)
+    expectedWeekStart === previousSundayForWeekStart(currentWeek)
       ? expectedWeekStart
       : currentWeek;
   if (expectedWeekStart && expectedWeekStart !== weekStart)

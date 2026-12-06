@@ -5,8 +5,8 @@ import test from "node:test";
 import { createJiti } from "jiti";
 import { createDisposableDatabase } from "./disposable-database.mjs";
 
-const weekStart = "2026-11-30";
-const previousWeekStart = "2026-11-23";
+const weekStart = "2026-11-29";
+const previousWeekStart = "2026-11-22";
 
 test(
   "a weekly task capture is atomic and replay never re-adds a removed membership",
@@ -91,19 +91,33 @@ test(
   },
 );
 
-test("the workspace week starts at New York midnight across daylight saving changes", async () => {
+test("the workspace week starts Sunday at New York midnight across DST changes", async () => {
   const jiti = createJiti(fileURLToPath(import.meta.url));
   const { currentWorkspaceWeek } = await jiti.import(
     "../lib/weekly-shortlist.ts",
   );
   for (const [instant, expected] of [
-    ["2027-03-15T03:59:59Z", "2027-03-08"],
-    ["2027-03-15T04:00:00Z", "2027-03-15"],
-    ["2027-11-08T04:59:59Z", "2027-11-01"],
-    ["2027-11-08T05:00:00Z", "2027-11-08"],
+    ["2027-03-14T04:59:59Z", "2027-03-07"],
+    ["2027-03-14T05:00:00Z", "2027-03-14"],
+    ["2027-03-21T03:59:59Z", "2027-03-14"],
+    ["2027-03-21T04:00:00Z", "2027-03-21"],
+    ["2027-11-07T03:59:59Z", "2027-10-31"],
+    ["2027-11-07T04:00:00Z", "2027-11-07"],
+    ["2027-11-14T04:59:59Z", "2027-11-07"],
+    ["2027-11-14T05:00:00Z", "2027-11-14"],
   ]) {
     assert.equal(currentWorkspaceWeek(new Date(instant)), expected);
   }
+});
+
+test("pre-Sunday offline week keys map to the corresponding Sunday", async () => {
+  const jiti = createJiti(fileURLToPath(import.meta.url));
+  const { rebaseLegacyWeeklyKey } = await jiti.import(
+    "../lib/weekly-shortlist.ts",
+  );
+  assert.equal(rebaseLegacyWeeklyKey("2026-11-30"), "2026-11-29");
+  assert.equal(rebaseLegacyWeeklyKey("2026-11-29"), "2026-11-29");
+  assert.equal(rebaseLegacyWeeklyKey("not-a-date"), "not-a-date");
 });
 
 test(
@@ -269,18 +283,18 @@ test(
           INSERT INTO quests (id, request_id, owner_key, title, status, created_at, updated_at)
           VALUES (${id}, ${randomUUID()}, 'local', ${id}, 'ready', now(), now())
         `;
-      await database.sql`INSERT INTO weekly_weeks (week_start, version) VALUES ('2026-11-23', 1)`;
+      await database.sql`INSERT INTO weekly_weeks (week_start, version) VALUES ('2026-11-22', 1)`;
       for (let index = 0; index < ids.length; index++)
         await database.sql`
           INSERT INTO weekly_quest_memberships (week_start, quest_id, position)
-          VALUES ('2026-11-23', ${ids[index]}, ${index})
+          VALUES ('2026-11-22', ${ids[index]}, ${index})
         `;
       const results = await Promise.all([
         database.sql.begin((tx) =>
-          rollover.rolloverInTransaction(tx, "2026-11-30"),
+          rollover.rolloverInTransaction(tx, "2026-11-29"),
         ),
         database.sql.begin((tx) =>
-          rollover.rolloverInTransaction(tx, "2026-11-30"),
+          rollover.rolloverInTransaction(tx, "2026-11-29"),
         ),
       ]);
       assert.equal(results.filter((result) => result.processed).length, 1);
@@ -293,16 +307,16 @@ test(
       );
       await database.sql`
         DELETE FROM weekly_quest_memberships
-        WHERE week_start='2026-11-30' AND quest_id=${ids[0]}
+        WHERE week_start='2026-11-29' AND quest_id=${ids[0]}
       `;
       const afterRemoval = await database.sql.begin((tx) =>
-        rollover.rolloverInTransaction(tx, "2026-11-30"),
+        rollover.rolloverInTransaction(tx, "2026-11-29"),
       );
       assert.equal(afterRemoval.processed, false);
       assert.equal(afterRemoval.carriedCount, 0);
       const rows = await database.sql`
         SELECT count(*)::int AS count
-        FROM weekly_quest_memberships WHERE week_start='2026-11-30'
+        FROM weekly_quest_memberships WHERE week_start='2026-11-29'
       `;
       assert.equal(Number(rows[0].count), 29);
       const jiti = createJiti(fileURLToPath(import.meta.url), {
@@ -364,26 +378,26 @@ test(
           INSERT INTO quests (id, request_id, owner_key, title, status, created_at, updated_at)
           VALUES (${id}, ${randomUUID()}, 'local', ${id}, 'ready', now(), now())
         `;
-      await database.sql`INSERT INTO weekly_weeks (week_start, version) VALUES ('2026-11-16', 1)`;
+      await database.sql`INSERT INTO weekly_weeks (week_start, version) VALUES ('2026-11-15', 1)`;
       await database.sql`
         INSERT INTO weekly_quest_memberships (week_start, quest_id, position)
-        VALUES ('2026-11-16', ${firstTask}, 0)
+        VALUES ('2026-11-15', ${firstTask}, 0)
       `;
       const first = await database.sql.begin((tx) =>
-        rollover.rolloverInTransaction(tx, "2026-11-23"),
+        rollover.rolloverInTransaction(tx, "2026-11-22"),
       );
-      assert.deepEqual(first.processedWeeks, ["2026-11-23"]);
+      assert.deepEqual(first.processedWeeks, ["2026-11-22"]);
       await database.sql`
         INSERT INTO weekly_quest_memberships (week_start, quest_id, position)
-        VALUES ('2026-11-23', ${secondTask}, 1)
+        VALUES ('2026-11-22', ${secondTask}, 1)
       `;
       const catchup = await database.sql.begin((tx) =>
-        rollover.rolloverInTransaction(tx, "2026-11-30"),
+        rollover.rolloverInTransaction(tx, "2026-11-29"),
       );
-      assert.deepEqual(catchup.processedWeeks, ["2026-11-30"]);
+      assert.deepEqual(catchup.processedWeeks, ["2026-11-29"]);
       const rows = await database.sql`
         SELECT quest_id FROM weekly_quest_memberships
-        WHERE week_start='2026-11-30' ORDER BY position
+        WHERE week_start='2026-11-29' ORDER BY position
       `;
       assert.deepEqual(
         rows.map((row) => String(row.quest_id)),
@@ -410,14 +424,14 @@ test(
         alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
       }).import("../lib/db/weekly-rollover.ts");
       const result = await database.sql.begin((tx) =>
-        rollover.rolloverInTransaction(tx, "2026-11-30"),
+        rollover.rolloverInTransaction(tx, "2026-11-29"),
       );
       assert.equal(result.processed, true);
       assert.equal(result.carriedCount, 0);
       const rows = await database.sql`
         SELECT
-          (SELECT count(*)::int FROM weekly_weeks WHERE week_start='2026-11-30') AS weeks,
-          (SELECT count(*)::int FROM weekly_rollover_receipts WHERE week_start='2026-11-30') AS receipts
+          (SELECT count(*)::int FROM weekly_weeks WHERE week_start='2026-11-29') AS weeks,
+          (SELECT count(*)::int FROM weekly_rollover_receipts WHERE week_start='2026-11-29') AS receipts
       `;
       assert.equal(Number(rows[0].weeks), 0);
       assert.equal(Number(rows[0].receipts), 1);

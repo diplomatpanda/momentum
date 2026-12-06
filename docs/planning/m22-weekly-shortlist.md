@@ -37,7 +37,7 @@ feed/API.
 
 ### M22-03 follow-through contract
 
-The current-week response also includes the immediately prior civil Monday's
+The current-week response also includes the immediately prior civil Sunday's
 membership as read-only history. Each quest projection derives
 `followThrough` from canonical current facts: `done` is `completed`; a manual
 blocker, latest local blocked run, incomplete prerequisite, or terminal project
