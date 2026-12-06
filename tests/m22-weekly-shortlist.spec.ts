@@ -1,18 +1,19 @@
 import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import {
-  mondayForCivilDate,
+  sundayForCivilDate,
   parseCivilDate,
-  previousMondayForWeekStart,
+  previousSundayForWeekStart,
+  rebaseLegacyWeeklyKey,
 } from "../lib/weekly-shortlist";
 import { isLocalTestTarget } from "./local-test-target";
 
-function uniquePastMonday() {
+function uniquePastSunday() {
   const date = new Date();
   date.setUTCHours(0, 0, 0, 0);
   date.setUTCDate(
     date.getUTCDate() -
-      ((date.getUTCDay() + 6) % 7) -
+      date.getUTCDay() -
       (1 + (Number.parseInt(crypto.randomUUID().slice(0, 8), 16) % 50000)) * 7,
   );
   return [
@@ -22,9 +23,9 @@ function uniquePastMonday() {
   ].join("-");
 }
 
-function nextMonday(value: string) {
+function nextSunday(value: string) {
   const date = parseCivilDate(value);
-  if (!date) throw new Error(`Invalid test Monday: ${value}`);
+  if (!date) throw new Error(`Invalid test Sunday: ${value}`);
   const [year, month, day] = date.split("-").map(Number);
   const next = new Date(Date.UTC(year, month - 1, day + 7));
   return [
@@ -35,12 +36,14 @@ function nextMonday(value: string) {
 }
 
 test.describe("M22 weekly shortlist contract", () => {
-  test("normalizes civil dates to Monday without timezone assumptions", () => {
+  test("normalizes civil dates to Sunday without timezone assumptions", () => {
     expect(parseCivilDate("2026-01-05")).toBe("2026-01-05");
-    expect(mondayForCivilDate("2026-01-11")).toBe("2026-01-05");
-    expect(mondayForCivilDate("2026-01-12")).toBe("2026-01-12");
-    expect(nextMonday("2026-12-28")).toBe("2027-01-04");
-    expect(previousMondayForWeekStart("2027-01-04")).toBe("2026-12-28");
+    expect(sundayForCivilDate("2026-01-11")).toBe("2026-01-11");
+    expect(sundayForCivilDate("2026-01-12")).toBe("2026-01-11");
+    expect(rebaseLegacyWeeklyKey("2026-01-12")).toBe("2026-01-11");
+    expect(rebaseLegacyWeeklyKey("2026-01-11")).toBe("2026-01-11");
+    expect(nextSunday("2026-12-27")).toBe("2027-01-03");
+    expect(previousSundayForWeekStart("2027-01-03")).toBe("2026-12-27");
     expect(parseCivilDate("2026-02-29")).toBeNull();
     expect(parseCivilDate("2026-02-30")).toBeNull();
     expect(parseCivilDate("2026-1-05")).toBeNull();
@@ -75,8 +78,8 @@ test.describe("M22 weekly shortlist contract", () => {
       ).quest;
     const alpha = await create("History Alpha");
     const beta = await create("History Beta");
-    const previous = uniquePastMonday();
-    const current = nextMonday(previous);
+    const previous = uniquePastSunday();
+    const current = nextSunday(previous);
     try {
       const previousSaved = await request.put(
         `/api/weekly-shortlist?date=${previous}`,
@@ -171,14 +174,14 @@ test.describe("M22 weekly shortlist contract", () => {
     const missing = await request.get("/api/weekly-shortlist");
     expect(missing.status()).toBe(400);
     const malformed = await request.put(
-      "/api/weekly-shortlist?date=2026-01-05",
+      "/api/weekly-shortlist?date=2026-01-04",
       {
         data: { expectedVersion: 0, questIds: ["not-a-uuid"] },
       },
     );
     expect(malformed.status()).toBe(400);
     const malformedMixed = await request.put(
-      "/api/weekly-shortlist?date=2026-01-05",
+      "/api/weekly-shortlist?date=2026-01-04",
       {
         data: {
           expectedVersion: 0,
@@ -232,8 +235,8 @@ test.describe("M22 weekly shortlist contract", () => {
       },
     });
     expect(membership.ok()).toBeTruthy();
-    const date = uniquePastMonday();
-    const next = nextMonday(date);
+    const date = uniquePastSunday();
+    const next = nextSunday(date);
     try {
       const mixed = await request.put("/api/weekly-shortlist?date=" + date, {
         data: {
@@ -359,7 +362,7 @@ test.describe("M22 weekly shortlist contract", () => {
       },
     );
     expect(prerequisiteLink.status()).toBe(201);
-    const date = uniquePastMonday();
+    const date = uniquePastSunday();
     try {
       const first = await request.get(`/api/weekly-shortlist?date=${date}`);
       const firstBody = await first.json();
@@ -460,7 +463,7 @@ test.describe("M22 weekly shortlist contract", () => {
            ${crypto.randomUUID()}, 'draft', 'running')
       `;
       const body = await (
-        await request.get(`/api/weekly-shortlist?date=${uniquePastMonday()}`)
+        await request.get(`/api/weekly-shortlist?date=${uniquePastSunday()}`)
       ).json();
       expect(body.suggestions.map((item: { id: string }) => item.id)).toContain(
         quest.id,
@@ -540,7 +543,7 @@ test.describe("M22 weekly shortlist contract", () => {
       );
       expect(archived.ok()).toBeTruthy();
       const body = await (
-        await request.get(`/api/weekly-shortlist?date=${uniquePastMonday()}`)
+        await request.get(`/api/weekly-shortlist?date=${uniquePastSunday()}`)
       ).json();
       const dependentSuggestion = body.suggestions.find(
         (item: { id: string }) => item.id === dependent.id,
@@ -609,7 +612,7 @@ test.describe("M22 weekly shortlist contract", () => {
       data: { title: "Beta", projectId: project.id },
     });
     const beta = (await betaResponse.json()).quest;
-    const date = uniquePastMonday();
+    const date = uniquePastSunday();
     let target: { id: string; version: number; name: string } | null = null;
     try {
       const initial = await request.get(`/api/weekly-shortlist?date=${date}`);

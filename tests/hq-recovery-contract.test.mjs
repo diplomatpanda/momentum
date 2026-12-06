@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertHqGraphRecoveryBoundary } from "../scripts/m20-project-export-read.mjs";
-import { recoveryProfileContract } from "../scripts/m20-selection.mjs";
+import {
+  expectedMigrations,
+  recoveryProfileContract,
+  supportsBundleMigrations,
+} from "../scripts/m20-selection.mjs";
 import { splitReviewedImportMigrations } from "../scripts/vault/reviewed-migrations.mjs";
 
 const currentSuffix = [
@@ -149,7 +153,7 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
   );
 });
 
-test("workspace assistant migration remains in the current reviewed ledger", () => {
+test("Sunday week boundary remains in the current reviewed ledger", () => {
   const result = splitReviewedImportMigrations([
     "0039_people_followups_privacy",
     "0040_import_operation_proofs",
@@ -182,9 +186,18 @@ test("workspace assistant migration remains in the current reviewed ledger", () 
     "0075_generalist_prompt",
     "0076_retire_library_metadata",
     "0077_workspace_assistant",
+    "0078_sunday_week_boundary",
   ]);
   assert.equal(result.libraryMetadataRetirement, true);
   assert.equal(result.workspaceAssistant, true);
+  assert.equal(result.sundayWeekBoundary, true);
+});
+
+test("selected recovery accepts the migration ledger before the Sunday rebase", async () => {
+  const migrations = await expectedMigrations();
+  assert.equal(migrations.at(-1), "0078_sunday_week_boundary");
+  assert.equal(await supportsBundleMigrations(migrations), true);
+  assert.equal(await supportsBundleMigrations(migrations.slice(0, -1)), true);
 });
 
 test("Library retirement fingerprints the reduced recovery profiles", async () => {

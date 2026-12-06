@@ -413,6 +413,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0072_scratch_task_receipt_provenance",
   "0076_retire_library_metadata",
   "0077_workspace_assistant",
+  "0078_sunday_week_boundary",
 ]);
 
 async function sourceRevision(tx) {

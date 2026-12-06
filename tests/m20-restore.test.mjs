@@ -59,6 +59,25 @@ async function removeTaskPlanningSchema(sql) {
 // their triggers, foreign keys and representation columns cannot leak into an
 // older exact-schema simulation.
 async function removeOfflineSchema(sql) {
+  await sql`ALTER TABLE weekly_weeks
+    DROP CONSTRAINT IF EXISTS weekly_weeks_sunday_start_ck`;
+  await sql`ALTER TABLE weekly_rollover_receipts
+    DROP CONSTRAINT IF EXISTS weekly_rollover_receipts_sunday_week_start_ck,
+    DROP CONSTRAINT IF EXISTS weekly_rollover_receipts_sunday_previous_week_start_ck`;
+  await sql`UPDATE weekly_quest_memberships SET week_start = week_start + 1`;
+  await sql`UPDATE weekly_weeks SET week_start = week_start + 1`;
+  await sql`UPDATE note_review_outcomes SET week_start = week_start + 1`;
+  await sql`UPDATE weekly_rollover_receipts
+    SET week_start = week_start + 1,
+        previous_week_start = previous_week_start + 1`;
+  await sql`ALTER TABLE weekly_weeks
+    ADD CONSTRAINT weekly_weeks_check
+      CHECK (EXTRACT(ISODOW FROM week_start) = 1)`;
+  await sql`ALTER TABLE weekly_rollover_receipts
+    ADD CONSTRAINT weekly_rollover_receipts_week_start_check
+      CHECK (EXTRACT(ISODOW FROM week_start) = 1),
+    ADD CONSTRAINT weekly_rollover_receipts_previous_week_start_check
+      CHECK (EXTRACT(ISODOW FROM previous_week_start) = 1)`;
   // The latest disposable schema also carries the OpenCode generalist and
   // crew asset suffix. Historical restore fixtures must remove that suffix
   // before asserting an older exact migration/table set.
@@ -94,7 +113,7 @@ async function removeOfflineSchema(sql) {
     '0071_offline_restore_generation', '0072_scratch_task_receipt_provenance',
     '0073_crew_profiles_assets', '0074_generalist_run_identity',
     '0075_generalist_prompt', '0076_retire_library_metadata',
-    '0077_workspace_assistant'
+    '0077_workspace_assistant', '0078_sunday_week_boundary'
   )`;
 }
 

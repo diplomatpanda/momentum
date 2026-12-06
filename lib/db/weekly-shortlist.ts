@@ -10,7 +10,7 @@ import type {
 } from "../weekly-shortlist";
 import {
   currentWorkspaceWeek,
-  previousMondayForWeekStart,
+  previousSundayForWeekStart,
   type WeeklyItemRef,
 } from "../weekly-shortlist";
 import {
@@ -441,7 +441,7 @@ export async function getWeeklyShortlist(weekStart: string) {
   const { sql } = getDb();
   return sql.begin(async (tx) => ({
     week: await readWeek(tx, weekStart),
-    previousWeek: await readWeek(tx, previousMondayForWeekStart(weekStart)),
+    previousWeek: await readWeek(tx, previousSundayForWeekStart(weekStart)),
     suggestions: await readSuggestions(tx, weekStart),
     reviewSuggestions: await readReviewSuggestions(tx, weekStart),
   }));

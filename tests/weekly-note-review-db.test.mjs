@@ -66,7 +66,7 @@ test(
           VALUES (${randomUUID()}, 'local', ${pending.id}, 'pending', ${randomUUID()}, CURRENT_DATE)
         `;
 
-          const initial = await getWeeklyShortlist("2026-11-23");
+          const initial = await getWeeklyShortlist("2026-11-22");
           assert.deepEqual(initial.suggestions, []);
           assert.deepEqual(
             initial.reviewSuggestions.map((item) => item.id),
@@ -78,7 +78,7 @@ test(
           );
 
           const added = await addWeeklyItem({
-            weekStart: "2026-11-23",
+            weekStart: "2026-11-22",
             expectedVersion: 0,
             item: { kind: "review", id: pending.id },
           });
@@ -89,13 +89,13 @@ test(
 
           await recordWeeklyReviewOutcome({
             reviewItemId: pending.id,
-            weekStart: "2026-11-23",
+            weekStart: "2026-11-22",
             position: selected.weekPosition ?? 0,
             reviewEnrollmentId: selected.reviewEnrollmentId,
             outcome: "complete",
             requestId: randomUUID(),
           });
-          const completed = await getWeeklyShortlist("2026-11-23");
+          const completed = await getWeeklyShortlist("2026-11-22");
           assert.equal(completed.week.items[0].status, "completed");
           assert.equal(
             completed.week.items[0].history.some(
@@ -111,12 +111,12 @@ test(
           );
 
           const requeued = await addWeeklyItem({
-            weekStart: "2026-11-30",
+            weekStart: "2026-11-29",
             expectedVersion: 0,
             item: { kind: "review", id: pending.id },
           });
           assert.equal(requeued.week.items[0].status, "pending");
-          const oldWeek = await getWeeklyShortlist("2026-11-23");
+          const oldWeek = await getWeeklyShortlist("2026-11-22");
           assert.equal(oldWeek.week.items[0].status, "completed");
           assert.equal(
             (
@@ -127,14 +127,14 @@ test(
 
           await assert.rejects(
             loaded.module.saveWeeklyShortlist({
-              weekStart: "2026-11-30",
+              weekStart: "2026-11-29",
               expectedVersion: requeued.week.version,
               questIds: [],
             }),
             /legacy task-only/i,
           );
           await loaded.module.saveWeeklyShortlist({
-            weekStart: "2026-11-30",
+            weekStart: "2026-11-29",
             expectedVersion: requeued.week.version,
             items: [],
           });
@@ -171,12 +171,12 @@ test(
         `;
           const outcomes = await Promise.allSettled([
             addWeeklyItem({
-              weekStart: "2026-12-07",
+              weekStart: "2026-12-06",
               expectedVersion: 0,
               item: { kind: "task", id: taskId },
             }),
             addWeeklyItem({
-              weekStart: "2026-12-07",
+              weekStart: "2026-12-06",
               expectedVersion: 0,
               item: { kind: "task", id: taskId },
             }),
@@ -186,7 +186,7 @@ test(
             2,
           );
           assert.equal(
-            (await getWeeklyShortlist("2026-12-07")).week.items.length,
+            (await getWeeklyShortlist("2026-12-06")).week.items.length,
             1,
           );
 
@@ -197,13 +197,13 @@ test(
             VALUES (${id}, 'local', ${randomUUID()}, ${id}, '', 'ready', now(), now())
           `;
           const saved = await saveWeeklyShortlist({
-            weekStart: "2026-12-14",
+            weekStart: "2026-12-13",
             expectedVersion: 0,
             items: ids.map((id) => ({ kind: "task", id })),
           });
           assert.equal(saved.week.items.length, 25);
           const added = await addWeeklyItem({
-            weekStart: "2026-12-14",
+            weekStart: "2026-12-13",
             expectedVersion: saved.week.version,
             item: { kind: "task", id: taskId },
           });
@@ -222,13 +222,13 @@ test(
             ...questRefs.slice(0, 25),
           ];
           const mixed = await saveWeeklyShortlist({
-            weekStart: "2026-12-14",
+            weekStart: "2026-12-13",
             expectedVersion: added.week.version,
             items,
           });
           assert.equal(mixed.week.items.length, 51);
           const extraQuest = await addWeeklyItem({
-            weekStart: "2026-12-14",
+            weekStart: "2026-12-13",
             expectedVersion: mixed.week.version,
             item: questRefs.at(-1),
           });
@@ -238,7 +238,7 @@ test(
           await insertNote(sql, firstReview);
           await insertNote(sql, secondReview);
           const withReview = await addWeeklyItem({
-            weekStart: "2026-12-14",
+            weekStart: "2026-12-13",
             expectedVersion: extraQuest.week.version,
             item: { kind: "review", id: firstReview.id },
           });
@@ -251,7 +251,7 @@ test(
             ...withReview.week.items.map(({ kind, id }) => ({ kind, id })),
           ];
           const reordered = await saveWeeklyShortlist({
-            weekStart: "2026-12-14",
+            weekStart: "2026-12-13",
             expectedVersion: withReview.week.version,
             items: reorderedItems,
           });

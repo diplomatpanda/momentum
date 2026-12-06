@@ -12,7 +12,7 @@ test("hideout keeps weekly work visible without an editor", async ({
     if (fail) return route.fulfill({ status: 503, json: {} });
     return route.fulfill({
       json: {
-        weekStart: "2026-11-30",
+        weekStart: "2026-11-29",
         weekVersion: 1,
         taskProgress: { total: 0, completed: 0 },
         items: [],

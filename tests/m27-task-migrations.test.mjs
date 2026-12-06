@@ -266,3 +266,174 @@ test("0045-0047 preserve legacy tasks and restore mixed task state", async (t) =
     await control.end({ timeout: 5 });
   }
 });
+
+test("0078 rebases weekly dates and preserves selections and history", async (t) => {
+  const baseUrl = process.env.TEST_DATABASE_URL;
+  if (!baseUrl) {
+    t.skip("TEST_DATABASE_URL is required for migration verification");
+    return;
+  }
+  const control = postgres(baseUrl, {
+    max: 1,
+    prepare: false,
+    connect_timeout: 5,
+    onnotice: () => {},
+  });
+  const database = `momentum_sunday_${Date.now()}_${randomUUID().slice(0, 8)}`;
+  let source;
+  try {
+    await control.unsafe(`CREATE DATABASE ${quoteIdentifier(database)}`);
+    source = postgres(databaseUrl(baseUrl, database), {
+      max: 1,
+      prepare: false,
+      connect_timeout: 5,
+      onnotice: () => {},
+    });
+    await applyMigrations(source, "0077");
+
+    const taskId = randomUUID();
+    const nextTaskId = randomUUID();
+    const noteId = randomUUID();
+    const membershipStart = "2026-11-23";
+    const currentStart = "2026-11-30";
+    const processedAt = "2026-12-01T12:30:00.000Z";
+    await source`
+      INSERT INTO quests
+        (id, owner_key, request_id, title, status, created_at, updated_at)
+      VALUES
+        (${taskId}, 'local', ${randomUUID()}, 'Selected task', 'ready', now(), now())
+    `;
+    await source`
+      INSERT INTO quests
+        (id, owner_key, request_id, title, status, created_at, updated_at)
+      VALUES
+        (${nextTaskId}, 'local', ${randomUUID()}, 'Another selected task', 'ready', now(), now())
+    `;
+    await source`
+      INSERT INTO content_items
+        (id, owner_key, request_id, kind, title, body, captured_at, created_at, updated_at)
+      VALUES
+        (${noteId}, 'local', ${randomUUID()}, 'Note', 'Review note', 'Body', now(), now(), now())
+    `;
+    await source`
+      INSERT INTO weekly_weeks (owner_key, week_start, version)
+      VALUES ('local', ${membershipStart}, 4), ('local', ${currentStart}, 7)
+    `;
+    await source`
+      INSERT INTO weekly_quest_memberships
+        (owner_key, week_start, quest_id, position)
+      VALUES
+        ('local', ${membershipStart}, ${taskId}, 3),
+        ('local', ${membershipStart}, ${nextTaskId}, 4)
+    `;
+    const enrollmentId = randomUUID();
+    await source`
+      INSERT INTO note_review_outcomes
+        (id, owner_key, review_item_id, review_enrollment_id, week_start,
+         position, outcome, reason, request_id, occurred_at)
+      VALUES
+        (${randomUUID()}, 'local', ${noteId}, ${enrollmentId}, ${membershipStart},
+         5, 'complete', 'Reviewed', ${randomUUID()}, ${processedAt})
+    `;
+    await source`
+      INSERT INTO weekly_rollover_receipts
+        (owner_key, week_start, previous_week_start, processed_cutoff, carried_count)
+      VALUES ('local', ${currentStart}, ${membershipStart}, ${processedAt}, 1)
+    `;
+
+    await applyMigrations(source, "0078");
+
+    const weeks = await source`
+      SELECT week_start, version FROM weekly_weeks ORDER BY week_start
+    `;
+    assert.deepEqual(
+      Array.from(weeks, (row) => [String(row.week_start), Number(row.version)]),
+      [
+        ["2026-11-22", 4],
+        ["2026-11-29", 7],
+      ],
+    );
+    const memberships = await source`
+      SELECT week_start, quest_id, position
+      FROM weekly_quest_memberships
+      WHERE week_start='2026-11-22' ORDER BY position
+    `;
+    assert.deepEqual(
+      Array.from(memberships, (membership) => [
+        String(membership.week_start),
+        String(membership.quest_id),
+        Number(membership.position),
+      ]),
+      [
+        ["2026-11-22", taskId, 3],
+        ["2026-11-22", nextTaskId, 4],
+      ],
+    );
+    const [outcome] = await source`
+      SELECT week_start, review_item_id, review_enrollment_id, position,
+             outcome, reason, request_id, occurred_at
+      FROM note_review_outcomes WHERE review_item_id=${noteId}
+    `;
+    assert.deepEqual(
+      [
+        String(outcome.week_start),
+        String(outcome.review_item_id),
+        String(outcome.review_enrollment_id),
+        Number(outcome.position),
+        outcome.outcome,
+        outcome.reason,
+        outcome.occurred_at.toISOString(),
+      ],
+      [
+        "2026-11-22",
+        noteId,
+        enrollmentId,
+        5,
+        "complete",
+        "Reviewed",
+        processedAt,
+      ],
+    );
+    const [receipt] = await source`
+      SELECT week_start, previous_week_start, processed_cutoff, carried_count
+      FROM weekly_rollover_receipts
+    `;
+    assert.deepEqual(
+      [
+        String(receipt.week_start),
+        String(receipt.previous_week_start),
+        receipt.processed_cutoff.toISOString(),
+        Number(receipt.carried_count),
+      ],
+      ["2026-11-29", "2026-11-22", processedAt, 1],
+    );
+    const [nonSundayRows] = await source`
+      SELECT
+        (SELECT count(*) FROM weekly_weeks
+          WHERE EXTRACT(ISODOW FROM week_start) <> 7) +
+        (SELECT count(*) FROM weekly_quest_memberships
+          WHERE EXTRACT(ISODOW FROM week_start) <> 7) +
+        (SELECT count(*) FROM note_review_outcomes
+          WHERE EXTRACT(ISODOW FROM week_start) <> 7) +
+        (SELECT count(*) FROM weekly_rollover_receipts
+          WHERE EXTRACT(ISODOW FROM week_start) <> 7
+             OR EXTRACT(ISODOW FROM previous_week_start) <> 7)
+        AS count
+    `;
+    assert.equal(Number(nonSundayRows.count), 0);
+    await assert.rejects(
+      source`INSERT INTO weekly_weeks (week_start) VALUES ('2026-11-30')`,
+      /weekly_weeks_sunday_start_ck/,
+    );
+  } catch (error) {
+    if (error?.code === "ECONNREFUSED" || error?.code === "ENOTFOUND")
+      t.skip("disposable PostgreSQL is unavailable");
+    else throw error;
+  } finally {
+    if (source) await source.end({ timeout: 5 }).catch(() => {});
+    await control
+      .unsafe(`DROP DATABASE IF EXISTS ${quoteIdentifier(database)}`)
+      .catch(() => {});
+    await control.end({ timeout: 5 });
+  }
+});

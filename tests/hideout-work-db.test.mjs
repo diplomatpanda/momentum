@@ -5,7 +5,7 @@ import test from "node:test";
 import { createJiti } from "jiti";
 import { createDisposableDatabase } from "./disposable-database.mjs";
 
-const weekStart = "2026-11-23";
+const weekStart = "2026-11-22";
 
 function ids() {
   return Object.fromEntries(
@@ -168,7 +168,7 @@ test(
         ],
       );
 
-      const empty = await getHideoutWork("2026-11-30");
+      const empty = await getHideoutWork("2026-11-29");
       assert.equal(empty.weekVersion, 0);
       assert.deepEqual(empty.taskProgress, { completed: 0, total: 0 });
       assert.deepEqual(empty.items, []);

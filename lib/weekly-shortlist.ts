@@ -99,12 +99,11 @@ export function parseCivilDate(value: unknown): string | null {
   return value;
 }
 
-/** Return the Monday for a valid civil date, using UTC only as date arithmetic. */
-export function mondayForCivilDate(value: string): string {
+/** Return the Sunday for a valid civil date, using UTC only as date arithmetic. */
+export function sundayForCivilDate(value: string): string {
   const [year, month, day] = value.split("-").map(Number);
   const candidate = new Date(Date.UTC(year, month - 1, day));
-  const offset = (candidate.getUTCDay() + 6) % 7;
-  candidate.setUTCDate(candidate.getUTCDate() - offset);
+  candidate.setUTCDate(candidate.getUTCDate() - candidate.getUTCDay());
   return [
     candidate.getUTCFullYear(),
     String(candidate.getUTCMonth() + 1).padStart(2, "0"),
@@ -112,9 +111,24 @@ export function mondayForCivilDate(value: string): string {
   ].join("-");
 }
 
-export function previousMondayForWeekStart(value: string): string {
+export function previousSundayForWeekStart(value: string): string {
   const [year, month, day] = value.split("-").map(Number);
   const candidate = new Date(Date.UTC(year, month - 1, day - 7));
+  return [
+    candidate.getUTCFullYear(),
+    String(candidate.getUTCMonth() + 1).padStart(2, "0"),
+    String(candidate.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+/** Rebase a week key emitted by pre-Sunday offline clients. */
+export function rebaseLegacyWeeklyKey(value: string): string {
+  const parsed = parseCivilDate(value);
+  if (!parsed) return value;
+  const [year, month, day] = parsed.split("-").map(Number);
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  if (candidate.getUTCDay() !== 1) return value;
+  candidate.setUTCDate(candidate.getUTCDate() - 1);
   return [
     candidate.getUTCFullYear(),
     String(candidate.getUTCMonth() + 1).padStart(2, "0"),
@@ -155,7 +169,7 @@ export function localCivilDate(timeZone?: string, now = new Date()) {
 }
 
 export function currentWorkspaceWeek(now = new Date()): string {
-  return mondayForCivilDate(localCivilDate("America/New_York", now));
+  return sundayForCivilDate(localCivilDate("America/New_York", now));
 }
 
 export function resolveWeeklyRequest(request: Request) {
@@ -167,7 +181,7 @@ export function resolveWeeklyRequest(request: Request) {
     weekStart: current
       ? currentWorkspaceWeek()
       : date
-        ? mondayForCivilDate(date)
+        ? sundayForCivilDate(date)
         : null,
   };
 }

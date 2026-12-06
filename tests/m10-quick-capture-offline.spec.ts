@@ -3,7 +3,7 @@ import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 import {
   currentWorkspaceWeek,
-  previousMondayForWeekStart,
+  previousSundayForWeekStart,
 } from "../lib/weekly-shortlist";
 
 const saveScratchButtonName = /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/;
@@ -220,7 +220,7 @@ test("replays all six offline types once without touching a newer draft", async 
 
   try {
     const currentWeek = currentWorkspaceWeek();
-    const priorWeek = previousMondayForWeekStart(currentWeek);
+    const priorWeek = previousSundayForWeekStart(currentWeek);
     await page.clock.setFixedTime(new Date(priorWeek + "T12:00:00Z"));
     await page.goto("/");
     await page.context().setOffline(true);

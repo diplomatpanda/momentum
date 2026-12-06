@@ -4,7 +4,7 @@ import postgres from "postgres";
 import {
   currentWeeklyUrl,
   currentWorkspaceWeek,
-  previousMondayForWeekStart,
+  previousSundayForWeekStart,
   type WeeklyItemRef,
   type WeeklyWeek,
 } from "../lib/weekly-shortlist";
@@ -54,7 +54,7 @@ test("adds weekly quests through the task detail flow", async ({
   } as const;
   const groupRefs = groups.map(({ id }) => ({ kind: "quest" as const, id }));
   const initial = await currentWeek(request);
-  const priorUrl = `/api/weekly-shortlist?date=${previousMondayForWeekStart(initial.weekStart)}`;
+  const priorUrl = `/api/weekly-shortlist?date=${previousSundayForWeekStart(initial.weekStart)}`;
   const priorResponse = await request.get(priorUrl);
   expect(priorResponse.ok()).toBe(true);
   const prior = (await priorResponse.json()).week as WeeklyWeek;
@@ -144,7 +144,7 @@ test("current-week removal preserves work and rejects stale week and version", a
   const wrongWeek = await remove(
     taskRef,
     week.version,
-    previousMondayForWeekStart(week.weekStart),
+    previousSundayForWeekStart(week.weekStart),
   );
   expect(wrongWeek.status()).toBe(409);
   expect((await wrongWeek.json()).week.weekStart).toBe(week.weekStart);
@@ -291,7 +291,7 @@ test("a weekly rollover keeps the required destination below the actions", async
         ...work,
         weekStart: rolled
           ? work.weekStart
-          : previousMondayForWeekStart(work.weekStart),
+          : previousSundayForWeekStart(work.weekStart),
       },
     }),
   );
@@ -340,7 +340,7 @@ test("a weekly rollover keeps the required destination below the actions", async
 test("rejects a weekly task create when the expected week is stale", async ({
   request,
 }) => {
-  const staleWeek = previousMondayForWeekStart(currentWorkspaceWeek());
+  const staleWeek = previousSundayForWeekStart(currentWorkspaceWeek());
   const title = `Stale weekly task ${crypto.randomUUID().slice(0, 8)}`;
   const response = await request.post("/api/tasks", {
     data: {
