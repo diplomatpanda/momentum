@@ -22,50 +22,56 @@ test.describe("primary navigation", () => {
     await expect(settings).toHaveAttribute("aria-current", "page");
   });
 
-  test("keeps capture at the right edge on desktop and phone", async ({
+  test("keeps capture beside assistant at the far right of the header", async ({
     page,
   }) => {
-    for (const width of [1440, 393]) {
+    for (const width of [1440, 1024, 768, 393, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
-      if (width > 1099) {
-        const topbar = page.locator("header.topbar");
-        const captureBox = await topbar
-          .getByRole("button", { name: "Capture" })
-          .boundingBox();
-        const headerBox = await topbar.boundingBox();
-        expect(captureBox).not.toBeNull();
-        expect(headerBox).not.toBeNull();
-        expect(
-          headerBox!.x + headerBox!.width - captureBox!.x - captureBox!.width,
-        ).toBeLessThan(50);
-      } else {
-        const nav = page.getByRole("navigation", { name: "Main navigation" });
-        const items = nav.locator(".bottom-link");
-        await expect(items).toHaveCount(6);
-        await expect(items.last()).toContainText("Capture");
-        const capture = items.last();
-        const settings = nav.getByRole("link", {
-          name: "Settings",
-          exact: true,
-        });
-        await expect(settings).toBeVisible();
-        const captureBox = await capture.boundingBox();
-        const settingsBox = await settings.boundingBox();
-        expect(captureBox).not.toBeNull();
-        expect(settingsBox).not.toBeNull();
-        expect(captureBox!.x).toBeGreaterThan(settingsBox!.x);
-      }
-      const trigger = page.getByRole("button", {
+
+      const topbar = page.locator("header.topbar");
+      const assistant = topbar.getByRole("button", {
+        name: "Ask assistant",
+        exact: true,
+      });
+      const capture = topbar.getByRole("button", {
         name: "Capture",
         exact: true,
       });
-      await trigger.press("Enter");
+      await expect(assistant).toBeVisible();
+      await expect(capture).toBeVisible();
+
+      const assistantBox = await assistant.boundingBox();
+      const captureBox = await capture.boundingBox();
+      const headerBox = await topbar.boundingBox();
+      expect(assistantBox).not.toBeNull();
+      expect(captureBox).not.toBeNull();
+      expect(headerBox).not.toBeNull();
+      expect(
+        captureBox!.x - (assistantBox!.x + assistantBox!.width),
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        captureBox!.x - (assistantBox!.x + assistantBox!.width),
+      ).toBeLessThan(24);
+      expect(
+        headerBox!.x + headerBox!.width - captureBox!.x - captureBox!.width,
+      ).toBeLessThan(50);
+
+      const nav = page.getByRole("navigation", { name: "Main navigation" });
+      if (width < 1100) {
+        await expect(nav).toBeVisible();
+        await expect(nav.locator(".bottom-link")).toHaveCount(5);
+        await expect(nav.getByText("Capture", { exact: true })).toHaveCount(0);
+      } else {
+        await expect(nav).toBeHidden();
+      }
+
+      await capture.press("Enter");
       await expect(
         page.getByRole("dialog", { name: "Quick capture" }),
       ).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(trigger).toBeFocused();
+      await expect(capture).toBeFocused();
     }
   });
 

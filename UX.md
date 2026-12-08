@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Scratch, Library, and Settings. Capture sits at the right edge of the desktop header and in the far-right slot of the mobile bar. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Scratch, Library, and Settings. Capture sits beside Assistant at the far right of the header at every width; the mobile bottom navigation contains only its five destinations. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
@@ -127,6 +127,5 @@ secondary to the name and primary actions.
 
 Use a native disclosure with an accessible label and remembered open state.
 Keep the due list readable at 320px, maintain 44px controls, and keep content
-clear of fixed bottom navigation. The six-item mobile navigation plus Capture
-must fit at 320, 393, 768, 1024, and 1440px. Due occurrences reconcile on page
+clear of fixed bottom navigation. The five-item mobile navigation and header actions must fit at 320, 393, 768, 1024, and 1440px. Due occurrences reconcile on page
 open and refresh at the user's civil date boundary while the app is open.
