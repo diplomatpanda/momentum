@@ -83,6 +83,14 @@ Choose **Task** on a Scratch item or **Make task** on a Library item to create a
 
 Use **+** next to **This week** on Hideout to create a task directly in the week. Weeks run Sunday through Saturday in America/New_York, and unfinished selected work carries forward at Sunday midnight. On a Task card, use the checkmark to complete it or **Assign to Generalist** to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
+The **Habits** disclosure above This Week is for recurring routines that stay
+separate from tasks and Library notes. Add a habit with a daily or selected
+weekday schedule, check or undo a day in the current week, and archive or
+restore it without losing history. Check-ins queue on this device while
+offline; habit setup and edits need a connection. Habits do not create streaks
+or affect task completion. Workspace backups include habits and their dated
+check-ins.
+
 Open a project to edit its title or goal in place. Use **Project details** to change its area, parent, or state.
 
 Open **Tasks → Planning tools → Recurrence** to preview dates from a project or quest template.

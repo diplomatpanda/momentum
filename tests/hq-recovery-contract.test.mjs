@@ -187,15 +187,16 @@ test("Sunday week boundary remains in the current reviewed ledger", () => {
     "0076_retire_library_metadata",
     "0077_workspace_assistant",
     "0078_sunday_week_boundary",
+    "0079_habits",
   ]);
   assert.equal(result.libraryMetadataRetirement, true);
   assert.equal(result.workspaceAssistant, true);
   assert.equal(result.sundayWeekBoundary, true);
 });
 
-test("selected recovery accepts the migration ledger before the Sunday rebase", async () => {
+test("selected recovery accepts the migration ledger before additive boundaries", async () => {
   const migrations = await expectedMigrations();
-  assert.equal(migrations.at(-1), "0078_sunday_week_boundary");
+  assert.equal(migrations.at(-1), "0079_habits");
   assert.equal(await supportsBundleMigrations(migrations), true);
   assert.equal(await supportsBundleMigrations(migrations.slice(0, -1)), true);
 });

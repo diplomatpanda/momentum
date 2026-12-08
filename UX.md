@@ -35,6 +35,7 @@ field. Closing the dialog ends the batch.
 2. A Task card offers a completion checkmark and an action to assign to Generalist. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.
 3. Agent progress appears below its task and updates in place. Off-week activity has a separate section. Expand a card to see the run, proposal, or draft.
 4. Completed work goes into a collapsed section. An empty week offers the same task creation control. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
+5. A compact **Habits** disclosure sits above This Week, opens on first use, and remembers the owner's open/collapsed choice. Show a Sunday–Saturday check-in grid with scheduled days, reversible completed states, and neutral unscheduled/future days. Create, edit, archive, and restore habits in the same disclosure. Never show streaks, rewards, or pressure copy; queue check-ins while offline and direct conflicts to Settings → Sync.
 
 ## Tasks
 

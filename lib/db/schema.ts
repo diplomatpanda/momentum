@@ -53,6 +53,85 @@ export const contentItems = pgTable(
 
 export type ContentItem = typeof contentItems.$inferSelect;
 
+export const habits = pgTable(
+  "habits",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    title: text("title").notNull(),
+    weekdays: text("weekdays")
+      .array()
+      .notNull()
+      .default(sql`ARRAY['SU','MO','TU','WE','TH','FR','SA']::text[]`),
+    state: text("state").notNull().default("active"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerIdUnique: unique("habits_owner_id_uq").on(table.ownerKey, table.id),
+    ownerRequestUnique: unique("habits_owner_request_id_uq").on(
+      table.ownerKey,
+      table.requestId,
+    ),
+    ownerStateCreatedIdx: index("habits_owner_state_created_idx").on(
+      table.ownerKey,
+      table.state,
+      table.createdAt,
+      table.id,
+    ),
+    weekdaysValid: check(
+      "habits_weekdays_ck",
+      sql`cardinality(${table.weekdays}) BETWEEN 1 AND 7 AND momentum_recurrence_weekdays_valid(${table.weekdays})`,
+    ),
+    archiveStateValid: check(
+      "habits_archive_state_ck",
+      sql`(${table.state} = 'active' AND ${table.archivedAt} IS NULL) OR (${table.state} = 'archived' AND ${table.archivedAt} IS NOT NULL)`,
+    ),
+  }),
+);
+
+export type Habit = typeof habits.$inferSelect;
+
+export const habitCheckIns = pgTable(
+  "habit_check_ins",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    habitId: uuid("habit_id").notNull(),
+    checkInDate: pgDate("check_in_date", { mode: "string" }).notNull(),
+    completed: boolean("completed").notNull().default(true),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerIdUnique: unique("habit_check_ins_owner_id_uq").on(
+      table.ownerKey,
+      table.id,
+    ),
+    ownerHabitDateUnique: unique("habit_check_ins_owner_habit_date_uq").on(
+      table.ownerKey,
+      table.habitId,
+      table.checkInDate,
+    ),
+    ownerHabitFk: foreignKey({
+      name: "habit_check_ins_owner_habit_fk",
+      columns: [table.ownerKey, table.habitId],
+      foreignColumns: [habits.ownerKey, habits.id],
+    }),
+    ownerDateIdx: index("habit_check_ins_owner_date_idx").on(
+      table.ownerKey,
+      table.checkInDate,
+      table.habitId,
+    ),
+  }),
+);
+
+export type HabitCheckIn = typeof habitCheckIns.$inferSelect;
+
 export const people = pgTable(
   "people",
   {

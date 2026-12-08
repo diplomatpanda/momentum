@@ -76,6 +76,7 @@ const requiredMigrations = [
   "0076_retire_library_metadata",
   "0077_workspace_assistant",
   "0078_sunday_week_boundary",
+  "0079_habits",
 ];
 
 export async function GET() {
@@ -110,6 +111,12 @@ export async function GET() {
       sql`SELECT content_item_id, source_checksum FROM native_source_provenance LIMIT 0`,
     );
     await db.execute(sql`SELECT 1 FROM workspace_assistant_turns LIMIT 0`);
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, title, weekdays, state, archived_at, version FROM habits LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, habit_id, check_in_date, completed, version FROM habit_check_ins LIMIT 0`,
+    );
     await db.execute(
       sql`SELECT epoch, restore_generation FROM offline_sync_state LIMIT 0`,
     );

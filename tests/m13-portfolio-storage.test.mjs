@@ -41,6 +41,8 @@ test("0027 readiness and held-order markers are exact", async () => {
     "target_end_date",
     "portfolio_batch_receipts",
     "quest_events",
+    "habits",
+    "habit_check_ins",
   ])
     assert.match(readiness, new RegExp(field));
   assert.match(recovery, /0027_portfolio/);

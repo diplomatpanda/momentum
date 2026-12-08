@@ -15,6 +15,7 @@ import { POST as createCollection } from "../../app/api/collections/route";
 import { POST as changeCollection } from "../../app/api/collections/[id]/actions/route";
 import { PUT as changeWeek } from "../../app/api/weekly-shortlist/route";
 import { PATCH as changePrompt } from "../../app/api/prompts/route";
+import { PUT as changeHabitCheckIn } from "../../app/api/habit-check-ins/[id]/route";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
 import { isWorkflowKind, RETIRED_WORKFLOW_MESSAGE } from "./product-workflows";
 import type {
@@ -104,6 +105,31 @@ function targetFor(
         workflowKind,
         payload: changes.payload ?? record?.data.payload,
         status: changes.status ?? record?.data.status,
+      },
+    };
+  }
+  if (
+    kind === "habit_check_in" &&
+    (action === "create" || action === "update")
+  ) {
+    requireFields(changes, "habitId checkInDate completed");
+    const habitId = changes.habitId ?? record?.data.habitId;
+    const checkInDate = changes.checkInDate ?? record?.data.checkInDate;
+    const completed = changes.completed ?? record?.data.completed;
+    if (
+      typeof habitId !== "string" ||
+      typeof checkInDate !== "string" ||
+      typeof completed !== "boolean"
+    )
+      return null;
+    return {
+      handler: changeHabitCheckIn,
+      method: "PUT",
+      fields: {
+        habitId,
+        checkInDate,
+        completed,
+        version: action === "create" ? 0 : version,
       },
     };
   }

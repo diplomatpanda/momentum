@@ -23,6 +23,10 @@ export {
 
 export const FORMAT = "momentum-portable-export";
 export const SCHEMA_VERSION = 3;
+// Habit records were added as a new portable record family after schema v3.
+// Keep v3 as the default workspace contract so existing exports remain byte
+// compatible, while allowing habit-bearing bundles to opt into v4.
+export const HABIT_SCHEMA_VERSION = 4;
 export const LEGACY_SCHEMA_VERSION = 2;
 export const COMPLETION_TRAIL_SCHEMA_VERSION = 1;
 export const COMPLETION_TRAIL_MAX_BYTES = 64 * 1024;
@@ -43,10 +47,16 @@ export const RECORD_ORDER = [
   "attachment",
 ];
 export const NOTE_RELATION_RECORD_ORDER = [...RECORD_ORDER, "note_relation"];
+export const HABIT_RECORD_ORDER = [
+  ...NOTE_RELATION_RECORD_ORDER,
+  "habit",
+  "habit_check_in",
+];
 
 export function recordOrderForSchema(schemaVersion) {
   if (schemaVersion === LEGACY_SCHEMA_VERSION) return RECORD_ORDER;
   if (schemaVersion === SCHEMA_VERSION) return NOTE_RELATION_RECORD_ORDER;
+  if (schemaVersion === HABIT_SCHEMA_VERSION) return HABIT_RECORD_ORDER;
   throw new Error("unsupported manifest contract");
 }
 
@@ -162,6 +172,26 @@ const RECORD_FIELDS = {
   ],
   artifact: ["id", "runId", "body", "bodySha256", "createdAt", "provenance"],
   attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
+  habit: [
+    "id",
+    "requestId",
+    "title",
+    "weekdays",
+    "state",
+    "archivedAt",
+    "createdAt",
+    "updatedAt",
+    "version",
+  ],
+  habit_check_in: [
+    "id",
+    "habitId",
+    "checkInDate",
+    "completed",
+    "createdAt",
+    "updatedAt",
+    "version",
+  ],
 };
 
 // Schema v2 bundles were written before Library context and review metadata
@@ -1629,14 +1659,23 @@ export function makeRecords(fixture, { schemaVersion } = {}) {
   fixture.artifacts.forEach((row) => add("artifact", row));
   fixture.attachments.forEach((row) => add("attachment", withoutBytes(row)));
   (fixture.noteRelations ?? []).forEach((row) => add("note_relation", row));
+  (fixture.habits ?? []).forEach((row) => add("habit", row));
+  (fixture.habitCheckIns ?? []).forEach((row) => add("habit_check_in", row));
+  const hasHabits = Boolean(
+    fixture.habits?.length || fixture.habitCheckIns?.length,
+  );
   const recordOrder =
-    schemaVersion === SCHEMA_VERSION
-      ? NOTE_RELATION_RECORD_ORDER
-      : schemaVersion === LEGACY_SCHEMA_VERSION
-        ? RECORD_ORDER
-        : fixture.noteRelations?.length
-          ? NOTE_RELATION_RECORD_ORDER
-          : RECORD_ORDER;
+    schemaVersion === HABIT_SCHEMA_VERSION
+      ? HABIT_RECORD_ORDER
+      : schemaVersion === SCHEMA_VERSION
+        ? NOTE_RELATION_RECORD_ORDER
+        : schemaVersion === LEGACY_SCHEMA_VERSION
+          ? RECORD_ORDER
+          : hasHabits
+            ? HABIT_RECORD_ORDER
+            : fixture.noteRelations?.length
+              ? NOTE_RELATION_RECORD_ORDER
+              : RECORD_ORDER;
   const rank = new Map(recordOrder.map((type, index) => [type, index]));
   const questOrder = new Map(
     orderedQuests.map((row, index) => [row.id, index]),
@@ -1702,7 +1741,11 @@ export function manifestFor(
 ) {
   const selectedSchemaVersion =
     schemaVersion ??
-    (fixture.noteRelations?.length ? SCHEMA_VERSION : LEGACY_SCHEMA_VERSION);
+    (fixture.habits?.length || fixture.habitCheckIns?.length
+      ? HABIT_SCHEMA_VERSION
+      : fixture.noteRelations?.length
+        ? SCHEMA_VERSION
+        : LEGACY_SCHEMA_VERSION);
   const recordOrder = recordOrderForSchema(selectedSchemaVersion);
   return {
     format: FORMAT,
@@ -1782,6 +1825,62 @@ function validateMediaAttachmentRecord(record) {
   )
     throw new Error("invalid media attachment metadata");
   return true;
+}
+
+const HABIT_WEEKDAYS = new Set(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]);
+const CIVIL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+
+function validateHabitRecord(record) {
+  assertUuid(record.id, "habit.id");
+  assertUuid(record.requestId, "habit.requestId");
+  assertString(record.title, "habit.title", { nonEmpty: true });
+  if (!Array.isArray(record.weekdays) || record.weekdays.length === 0)
+    throw new Error("habit.weekdays must be a non-empty array");
+  const weekdays = new Set();
+  for (const weekday of record.weekdays) {
+    if (typeof weekday !== "string" || !HABIT_WEEKDAYS.has(weekday))
+      throw new Error("habit.weekdays contains an unsupported day");
+    if (weekdays.has(weekday))
+      throw new Error("habit.weekdays contains duplicates");
+    weekdays.add(weekday);
+  }
+  if (
+    !new Set([...HABIT_WEEKDAYS].filter((day) => record.weekdays.includes(day)))
+      .size
+  )
+    throw new Error("habit.weekdays must contain a valid day");
+  if (!["active", "archived"].includes(record.state))
+    throw new Error("habit.state is unsupported");
+  if (record.archivedAt !== null)
+    assertIso(record.archivedAt, "habit.archivedAt");
+  if (record.state === "active" && record.archivedAt !== null)
+    throw new Error("active habit cannot have archivedAt");
+  if (record.state === "archived" && record.archivedAt === null)
+    throw new Error("archived habit must have archivedAt");
+  assertIso(record.createdAt, "habit.createdAt");
+  assertIso(record.updatedAt, "habit.updatedAt");
+  assertPositiveInteger(record.version, "habit.version");
+}
+
+function validateHabitCheckInRecord(record) {
+  assertUuid(record.id, "habit_check_in.id");
+  assertUuid(record.habitId, "habit_check_in.habitId");
+  if (
+    typeof record.checkInDate !== "string" ||
+    !CIVIL_DATE_PATTERN.test(record.checkInDate)
+  )
+    throw new Error("habit_check_in.checkInDate must be a civil date");
+  const candidate = new Date(`${record.checkInDate}T00:00:00Z`);
+  if (
+    Number.isNaN(candidate.getTime()) ||
+    candidate.toISOString().slice(0, 10) !== record.checkInDate
+  )
+    throw new Error("habit_check_in.checkInDate is invalid");
+  if (typeof record.completed !== "boolean")
+    throw new Error("habit_check_in.completed must be boolean");
+  assertIso(record.createdAt, "habit_check_in.createdAt");
+  assertIso(record.updatedAt, "habit_check_in.updatedAt");
+  assertPositiveInteger(record.version, "habit_check_in.version");
 }
 
 function hasGroupingFields(record) {
@@ -2045,6 +2144,9 @@ function validateRecord(record, recordOrder, schemaVersion = SCHEMA_VERSION) {
     throw new Error(`${record.type}:${record.id} checksum mismatch`);
   assertNoForbiddenKeys(record.record, `${record.type}:${record.id}`);
   validateTimestamps(record.record, `${record.type}:${record.id}`);
+  if (record.type === "habit") validateHabitRecord(record.record);
+  if (record.type === "habit_check_in")
+    validateHabitCheckInRecord(record.record);
   if (record.type === "note_relation")
     validateNoteRelationRecord(record.record);
   if (record.type === "attempt") {
@@ -2294,6 +2396,7 @@ function validateReferences(rows) {
   const runEventSequences = new Set();
   const mediaSourceKeys = new Set();
   const mediaPositions = new Set();
+  const habitCheckInDates = new Set();
   const questRows = rows.filter((row) => row.type === "quest");
   const groupedQuestRows = questRows.filter((row) =>
     hasGroupingFields(row.record),
@@ -2402,6 +2505,14 @@ function validateReferences(rows) {
         ))
     )
       throw new Error("note relation reference is broken");
+    if (row.type === "habit_check_in" && !has("habit", record.habitId))
+      throw new Error("habit check-in reference is broken");
+    if (row.type === "habit_check_in") {
+      const dateKey = `${record.habitId}\0${record.checkInDate}`;
+      if (habitCheckInDates.has(dateKey))
+        throw new Error("duplicate habit check-in date");
+      habitCheckInDates.add(dateKey);
+    }
     if (
       row.type === "source_link" &&
       (!has(
@@ -2759,7 +2870,9 @@ export async function validateBundle(
   );
   if (
     manifest.format !== FORMAT ||
-    ![LEGACY_SCHEMA_VERSION, SCHEMA_VERSION].includes(manifest.schemaVersion) ||
+    ![LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, HABIT_SCHEMA_VERSION].includes(
+      manifest.schemaVersion,
+    ) ||
     manifest.owner !== "local"
   )
     throw new Error("unsupported manifest contract");

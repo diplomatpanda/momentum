@@ -570,6 +570,7 @@ export async function restoreRecoveryBundle({
       validated.manifest.selection.reviewItemIds ||
       validated.manifest.selection.reviewSourceIds,
     ),
+    includeHabits: Boolean(validated.manifest.selection.habitIds),
   });
   const ordered = orderRecoveryRecords(records, registry);
   return state.begin(async (tx) => {
