@@ -106,6 +106,7 @@ async function recoveryProfileGroups({
   movementReview = false,
   legacyCompanionHarness = false,
   includeHabits = false,
+  includeRecurringTasks = false,
 } = {}) {
   const [workspace, family, history, review] = await Promise.all([
     import("./m20-profile-workspace.mjs"),
@@ -113,11 +114,13 @@ async function recoveryProfileGroups({
     import("./m20-profile-history.mjs"),
     import("./m20-profile-review.mjs"),
   ]);
-  const selectedWorkspaceProfiles = includeHabits
-    ? workspace.workspaceProfiles
-    : workspace.workspaceProfiles.filter(
-        (entry) => !["habits", "habit_check_ins"].includes(entry.table),
-      );
+  const selectedWorkspaceProfiles = workspace.workspaceProfiles.filter((entry) => {
+    if (["habits", "habit_check_ins"].includes(entry.table))
+      return includeHabits;
+    if (["quest_groups", "recurring_tasks", "recurring_task_occurrences"].includes(entry.table))
+      return includeRecurringTasks;
+    return true;
+  });
   const workspaceProfiles = movementReview
     ? selectedWorkspaceProfiles.map((entry) =>
         entry.table === "content_items"
@@ -154,7 +157,9 @@ async function recoveryProfileGroups({
       id: workspace.WORKSPACE_PROFILE_ID,
       version: legacyCompanionHarness
         ? workspace.WORKSPACE_PROFILE_VERSION - 1
-        : includeHabits
+        : includeRecurringTasks
+          ? workspace.RECURRING_TASK_WORKSPACE_PROFILE_VERSION
+          : includeHabits
           ? workspace.HABIT_WORKSPACE_PROFILE_VERSION
           : workspace.WORKSPACE_PROFILE_VERSION,
       profiles: portableWorkspaceProfiles,
@@ -185,6 +190,7 @@ export async function recoveryProfileContract({
   movementReview = false,
   legacyCompanionHarness = false,
   includeHabits = false,
+  includeRecurringTasks = false,
 } = {}) {
   if (collection && acceptedImport)
     throw new Error(
@@ -196,6 +202,7 @@ export async function recoveryProfileContract({
     movementReview,
     legacyCompanionHarness,
     includeHabits,
+    includeRecurringTasks,
   });
   const profiles = groups.flatMap(({ profiles }) => profiles);
   const legacyRegistry = makeRecoveryRegistry(profiles);
@@ -321,6 +328,7 @@ export async function supportsBundleMigrations(source) {
     "0077_workspace_assistant",
     "0078_sunday_week_boundary",
     "0079_habits",
+    "0080_recurring_tasks",
   ]) {
     const index = expected.indexOf(migration);
     if (
@@ -666,8 +674,11 @@ export async function validateSelectedBundle(bundleDirectory) {
     selection.reviewItemIds || selection.reviewSourceIds,
   );
   const includeHabits = Boolean(selection.habitIds);
+  const includeRecurringTasks = Boolean(selection.recurringTaskIds);
   if (includeHabits && !manifest.sourceMigrations.includes("0079_habits"))
     throw new Error("habit recovery requires the 0079_habits migration");
+  if (includeRecurringTasks && !manifest.sourceMigrations.includes("0080_recurring_tasks"))
+    throw new Error("recurring task recovery requires the 0080_recurring_tasks migration");
   if (acceptedImport) {
     acceptedImportSelection(selection);
     const expected = await expectedMigrations();
@@ -677,6 +688,9 @@ export async function validateSelectedBundle(bundleDirectory) {
     // migration, while older accepted bundles remain valid before that suffix.
     const withoutHabitTracking = canonicalJson(
       expected.slice(0, expected.indexOf("0079_habits")),
+    );
+    const withoutRecurringTasks = canonicalJson(
+      expected.slice(0, expected.indexOf("0080_recurring_tasks")),
     );
     // Weekly operational state is intentionally omitted from portable bundles.
     // A bundle written at the 0077 boundary remains valid after the week-key
@@ -695,6 +709,7 @@ export async function validateSelectedBundle(bundleDirectory) {
     );
     if (
       sourceMigrations !== currentMigrations &&
+      sourceMigrations !== withoutRecurringTasks &&
       sourceMigrations !== withoutHabitTracking &&
       sourceMigrations !== withoutSundayWeekBoundary &&
       sourceMigrations !== withoutWorkspaceAssistant &&
@@ -718,6 +733,7 @@ export async function validateSelectedBundle(bundleDirectory) {
     acceptedImport,
     movementReview,
     includeHabits,
+    includeRecurringTasks,
   });
   let validatedProfile = profile;
   let legacyCompanionHarness = false;
@@ -732,6 +748,7 @@ export async function validateSelectedBundle(bundleDirectory) {
       movementReview,
       legacyCompanionHarness: true,
       includeHabits,
+      includeRecurringTasks,
     });
     const legacyFamily = acceptedImport
       ? "acceptedImport"
@@ -862,6 +879,7 @@ export async function exportSelectedBundle({
       selection.reviewItemIds || selection.reviewSourceIds,
     ),
     includeHabits: Boolean(selection.habitIds),
+    includeRecurringTasks: Boolean(selection.recurringTaskIds),
   });
   const { registry } = profile;
   const sql = postgres(databaseUrl, {

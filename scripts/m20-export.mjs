@@ -27,6 +27,9 @@ export const SCHEMA_VERSION = 3;
 // Keep v3 as the default workspace contract so existing exports remain byte
 // compatible, while allowing habit-bearing bundles to opt into v4.
 export const HABIT_SCHEMA_VERSION = 4;
+// Recurring task records extend the habit portable contract without changing
+// the bytes or acceptance rules of v2-v4 bundles.
+export const RECURRING_TASK_SCHEMA_VERSION = 5;
 export const LEGACY_SCHEMA_VERSION = 2;
 export const COMPLETION_TRAIL_SCHEMA_VERSION = 1;
 export const COMPLETION_TRAIL_MAX_BYTES = 64 * 1024;
@@ -52,11 +55,19 @@ export const HABIT_RECORD_ORDER = [
   "habit",
   "habit_check_in",
 ];
+export const RECURRING_TASK_RECORD_ORDER = [
+  ...HABIT_RECORD_ORDER,
+  "quest_group",
+  "recurring_task",
+  "recurring_task_occurrence",
+];
 
 export function recordOrderForSchema(schemaVersion) {
   if (schemaVersion === LEGACY_SCHEMA_VERSION) return RECORD_ORDER;
   if (schemaVersion === SCHEMA_VERSION) return NOTE_RELATION_RECORD_ORDER;
   if (schemaVersion === HABIT_SCHEMA_VERSION) return HABIT_RECORD_ORDER;
+  if (schemaVersion === RECURRING_TASK_SCHEMA_VERSION)
+    return RECURRING_TASK_RECORD_ORDER;
   throw new Error("unsupported manifest contract");
 }
 
@@ -110,6 +121,17 @@ const RECORD_FIELDS = {
     "status",
     "blockedReason",
     "sourceItemId",
+    "createdAt",
+    "updatedAt",
+    "version",
+  ],
+  quest_group: [
+    "id",
+    "requestId",
+    "projectId",
+    "title",
+    "notes",
+    "legacyRootTaskId",
     "createdAt",
     "updatedAt",
     "version",
@@ -191,6 +213,17 @@ const RECORD_FIELDS = {
     "createdAt",
     "updatedAt",
     "version",
+  ],
+  recurring_task: [
+    "id", "requestId", "title", "projectId", "questGroupId",
+    "legacyRecurrenceId", "legacyTemplateId", "legacyTemplateVersion",
+    "timezone", "startDate", "endDate", "frequency", "scheduleInterval",
+    "weekdays", "monthDay", "dueOffsetDays", "state", "archivedFromState",
+    "archivedAt", "lastSatisfiedOn", "version", "createdAt", "updatedAt",
+  ],
+  recurring_task_occurrence: [
+    "id", "recurringTaskId", "occurrenceKey", "scheduledOn", "dueOn",
+    "state", "completedAt", "version", "createdAt", "updatedAt",
   ],
 };
 
@@ -1661,17 +1694,29 @@ export function makeRecords(fixture, { schemaVersion } = {}) {
   (fixture.noteRelations ?? []).forEach((row) => add("note_relation", row));
   (fixture.habits ?? []).forEach((row) => add("habit", row));
   (fixture.habitCheckIns ?? []).forEach((row) => add("habit_check_in", row));
+  (fixture.questGroups ?? []).forEach((row) => add("quest_group", row));
+  (fixture.recurringTasks ?? []).forEach((row) => add("recurring_task", row));
+  (fixture.recurringTaskOccurrences ?? []).forEach((row) =>
+    add("recurring_task_occurrence", row),
+  );
   const hasHabits = Boolean(
     fixture.habits?.length || fixture.habitCheckIns?.length,
   );
+  const hasRecurringTasks = Boolean(
+    fixture.questGroups?.length || fixture.recurringTasks?.length || fixture.recurringTaskOccurrences?.length,
+  );
   const recordOrder =
-    schemaVersion === HABIT_SCHEMA_VERSION
+    schemaVersion === RECURRING_TASK_SCHEMA_VERSION
+      ? RECURRING_TASK_RECORD_ORDER
+      : schemaVersion === HABIT_SCHEMA_VERSION
       ? HABIT_RECORD_ORDER
       : schemaVersion === SCHEMA_VERSION
         ? NOTE_RELATION_RECORD_ORDER
         : schemaVersion === LEGACY_SCHEMA_VERSION
           ? RECORD_ORDER
-          : hasHabits
+          : hasRecurringTasks
+            ? RECURRING_TASK_RECORD_ORDER
+            : hasHabits
             ? HABIT_RECORD_ORDER
             : fixture.noteRelations?.length
               ? NOTE_RELATION_RECORD_ORDER
@@ -1741,8 +1786,10 @@ export function manifestFor(
 ) {
   const selectedSchemaVersion =
     schemaVersion ??
-    (fixture.habits?.length || fixture.habitCheckIns?.length
-      ? HABIT_SCHEMA_VERSION
+    (fixture.questGroups?.length || fixture.recurringTasks?.length || fixture.recurringTaskOccurrences?.length
+      ? RECURRING_TASK_SCHEMA_VERSION
+      : fixture.habits?.length || fixture.habitCheckIns?.length
+        ? HABIT_SCHEMA_VERSION
       : fixture.noteRelations?.length
         ? SCHEMA_VERSION
         : LEGACY_SCHEMA_VERSION);
@@ -1881,6 +1928,60 @@ function validateHabitCheckInRecord(record) {
   assertIso(record.createdAt, "habit_check_in.createdAt");
   assertIso(record.updatedAt, "habit_check_in.updatedAt");
   assertPositiveInteger(record.version, "habit_check_in.version");
+}
+
+function validateQuestGroupRecord(record) {
+  assertUuid(record.id, "quest_group.id");
+  assertUuid(record.requestId, "quest_group.requestId");
+  if (record.projectId !== null) assertUuid(record.projectId, "quest_group.projectId");
+  if (typeof record.title !== "string" || !record.title.trim())
+    throw new Error("quest_group.title is invalid");
+  if (typeof record.notes !== "string")
+    throw new Error("quest_group.notes is invalid");
+  if (record.legacyRootTaskId !== null)
+    assertUuid(record.legacyRootTaskId, "quest_group.legacyRootTaskId");
+  assertIso(record.createdAt, "quest_group.createdAt");
+  assertIso(record.updatedAt, "quest_group.updatedAt");
+  assertPositiveInteger(record.version, "quest_group.version");
+}
+
+function validateRecurringTaskRecord(record) {
+  assertUuid(record.id, "recurring_task.id");
+  assertUuid(record.requestId, "recurring_task.requestId");
+  assertString(record.title, "recurring_task.title", { nonEmpty: true });
+  for (const key of ["projectId", "questGroupId", "legacyRecurrenceId", "legacyTemplateId"])
+    if (record[key] !== null) assertUuid(record[key], `recurring_task.${key}`);
+  if (record.legacyTemplateVersion !== null)
+    assertPositiveInteger(record.legacyTemplateVersion, "recurring_task.legacyTemplateVersion");
+  assertString(record.timezone, "recurring_task.timezone", { nonEmpty: true });
+  if (!CIVIL_DATE_PATTERN.test(record.startDate)) throw new Error("recurring_task.startDate is invalid");
+  if (record.endDate !== null && !CIVIL_DATE_PATTERN.test(record.endDate)) throw new Error("recurring_task.endDate is invalid");
+  if (!["daily", "weekly", "monthly"].includes(record.frequency)) throw new Error("recurring_task.frequency is unsupported");
+  assertPositiveInteger(record.scheduleInterval, "recurring_task.scheduleInterval");
+  if (!Array.isArray(record.weekdays)) throw new Error("recurring_task.weekdays must be an array");
+  if (record.monthDay !== null && !(record.monthDay === "last" || (Number.isInteger(record.monthDay) && record.monthDay >= 1 && record.monthDay <= 31))) throw new Error("recurring_task.monthDay is invalid");
+  if (!Number.isInteger(record.dueOffsetDays)) throw new Error("recurring_task.dueOffsetDays is invalid");
+  if (!["waiting_to_schedule", "needs_doing", "archived"].includes(record.state)) throw new Error("recurring_task.state is unsupported");
+  if (record.archivedFromState !== null && typeof record.archivedFromState !== "string") throw new Error("recurring_task.archivedFromState is invalid");
+  if (record.archivedAt !== null) assertIso(record.archivedAt, "recurring_task.archivedAt");
+  if (record.lastSatisfiedOn !== null && !CIVIL_DATE_PATTERN.test(record.lastSatisfiedOn)) throw new Error("recurring_task.lastSatisfiedOn is invalid");
+  assertIso(record.createdAt, "recurring_task.createdAt");
+  assertIso(record.updatedAt, "recurring_task.updatedAt");
+  assertPositiveInteger(record.version, "recurring_task.version");
+}
+
+function validateRecurringTaskOccurrenceRecord(record) {
+  assertUuid(record.id, "recurring_task_occurrence.id");
+  assertUuid(record.recurringTaskId, "recurring_task_occurrence.recurringTaskId");
+  assertString(record.occurrenceKey, "recurring_task_occurrence.occurrenceKey", { nonEmpty: true });
+  for (const key of ["scheduledOn", "dueOn"])
+    if (!CIVIL_DATE_PATTERN.test(record[key])) throw new Error(`recurring_task_occurrence.${key} is invalid`);
+  if (!["needs_doing", "complete"].includes(record.state)) throw new Error("recurring_task_occurrence.state is unsupported");
+  if (record.completedAt !== null) assertIso(record.completedAt, "recurring_task_occurrence.completedAt");
+  if (record.state === "complete" && record.completedAt === null) throw new Error("complete recurring occurrence requires completedAt");
+  assertIso(record.createdAt, "recurring_task_occurrence.createdAt");
+  assertIso(record.updatedAt, "recurring_task_occurrence.updatedAt");
+  assertPositiveInteger(record.version, "recurring_task_occurrence.version");
 }
 
 function hasGroupingFields(record) {
@@ -2147,6 +2248,10 @@ function validateRecord(record, recordOrder, schemaVersion = SCHEMA_VERSION) {
   if (record.type === "habit") validateHabitRecord(record.record);
   if (record.type === "habit_check_in")
     validateHabitCheckInRecord(record.record);
+  if (record.type === "quest_group") validateQuestGroupRecord(record.record);
+  if (record.type === "recurring_task") validateRecurringTaskRecord(record.record);
+  if (record.type === "recurring_task_occurrence")
+    validateRecurringTaskOccurrenceRecord(record.record);
   if (record.type === "note_relation")
     validateNoteRelationRecord(record.record);
   if (record.type === "attempt") {
@@ -2397,6 +2502,7 @@ function validateReferences(rows) {
   const mediaSourceKeys = new Set();
   const mediaPositions = new Set();
   const habitCheckInDates = new Set();
+  const recurringOpenTasks = new Set();
   const questRows = rows.filter((row) => row.type === "quest");
   const groupedQuestRows = questRows.filter((row) =>
     hasGroupingFields(row.record),
@@ -2507,6 +2613,22 @@ function validateReferences(rows) {
       throw new Error("note relation reference is broken");
     if (row.type === "habit_check_in" && !has("habit", record.habitId))
       throw new Error("habit check-in reference is broken");
+    if (row.type === "quest_group" && !has("project", record.projectId))
+      throw new Error("quest group project reference is broken");
+    if (
+      row.type === "recurring_task" &&
+      (!has("project", record.projectId) || !has("quest_group", record.questGroupId))
+    )
+      throw new Error("recurring task parent reference is broken");
+    if (row.type === "recurring_task_occurrence") {
+      if (!has("recurring_task", record.recurringTaskId))
+        throw new Error("recurring task occurrence reference is broken");
+      if (record.state === "needs_doing") {
+        if (recurringOpenTasks.has(record.recurringTaskId))
+          throw new Error("recurring task has multiple open occurrences");
+        recurringOpenTasks.add(record.recurringTaskId);
+      }
+    }
     if (row.type === "habit_check_in") {
       const dateKey = `${record.habitId}\0${record.checkInDate}`;
       if (habitCheckInDates.has(dateKey))
@@ -2870,7 +2992,12 @@ export async function validateBundle(
   );
   if (
     manifest.format !== FORMAT ||
-    ![LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, HABIT_SCHEMA_VERSION].includes(
+    ![
+      LEGACY_SCHEMA_VERSION,
+      SCHEMA_VERSION,
+      HABIT_SCHEMA_VERSION,
+      RECURRING_TASK_SCHEMA_VERSION,
+    ].includes(
       manifest.schemaVersion,
     ) ||
     manifest.owner !== "local"

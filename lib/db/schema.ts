@@ -576,6 +576,118 @@ export const questGroups = pgTable("quest_groups", {
   version: integer("version").notNull().default(1),
 });
 
+export const recurringTasks = pgTable(
+  "recurring_tasks",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    title: text("title").notNull(),
+    projectId: uuid("project_id"),
+    questGroupId: uuid("quest_group_id"),
+    legacyRecurrenceId: uuid("legacy_recurrence_id"),
+    legacyTemplateId: uuid("legacy_template_id"),
+    legacyTemplateVersion: integer("legacy_template_version"),
+    timezone: text("timezone").notNull(),
+    startDate: pgDate("start_date", { mode: "string" }).notNull(),
+    endDate: pgDate("end_date", { mode: "string" }),
+    frequency: text("frequency").notNull(),
+    scheduleInterval: integer("schedule_interval").notNull(),
+    weekdays: text("weekdays").array().notNull().default(sql`'{}'::text[]`),
+    monthDay: text("month_day"),
+    dueOffsetDays: integer("due_offset_days").notNull(),
+    state: text("state").notNull().default("waiting_to_schedule"),
+    archivedFromState: text("archived_from_state"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    lastSatisfiedOn: pgDate("last_satisfied_on", { mode: "string" }),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerIdUnique: unique("recurring_tasks_owner_id_uq").on(table.ownerKey, table.id),
+    ownerRequestUnique: unique("recurring_tasks_owner_request_id_uq").on(table.ownerKey, table.requestId),
+    legacyRecurrenceUnique: unique("recurring_tasks_legacy_recurrence_id_uq").on(table.legacyRecurrenceId),
+    ownerStateCreatedIdx: index("recurring_tasks_owner_state_created_idx").on(
+      table.ownerKey, table.state, table.createdAt, table.id,
+    ),
+    scheduleValid: check(
+      "recurring_tasks_weekdays_ck",
+      sql`momentum_recurrence_weekdays_valid(${table.weekdays}) AND (
+        (${table.frequency} = 'weekly' AND cardinality(${table.weekdays}) > 0 AND ${table.monthDay} IS NULL)
+        OR (${table.frequency} = 'daily' AND cardinality(${table.weekdays}) = 0 AND ${table.monthDay} IS NULL)
+        OR (${table.frequency} = 'monthly' AND cardinality(${table.weekdays}) = 0 AND ${table.monthDay} IS NOT NULL)
+      )`,
+    ),
+    archiveStateValid: check(
+      "recurring_tasks_archive_state_ck",
+      sql`(${table.state} = 'archived' AND ${table.archivedAt} IS NOT NULL AND ${table.archivedFromState} IS NOT NULL)
+        OR (${table.state} <> 'archived' AND ${table.archivedAt} IS NULL AND ${table.archivedFromState} IS NULL)`,
+    ),
+    ownerProjectFk: foreignKey({
+      name: "recurring_tasks_owner_project_fk",
+      columns: [table.ownerKey, table.projectId],
+      foreignColumns: [projects.ownerKey, projects.id],
+    }),
+    ownerQuestGroupFk: foreignKey({
+      name: "recurring_tasks_owner_quest_group_fk",
+      columns: [table.ownerKey, table.questGroupId],
+      foreignColumns: [questGroups.ownerKey, questGroups.id],
+    }),
+  }),
+);
+export type RecurringTask = typeof recurringTasks.$inferSelect;
+
+export const recurringTaskOccurrences = pgTable(
+  "recurring_task_occurrences",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    recurringTaskId: uuid("recurring_task_id").notNull(),
+    occurrenceKey: text("occurrence_key").notNull(),
+    scheduledOn: pgDate("scheduled_on", { mode: "string" }).notNull(),
+    dueOn: pgDate("due_on", { mode: "string" }).notNull(),
+    state: text("state").notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerIdUnique: unique("recurring_task_occurrences_owner_id_uq").on(table.ownerKey, table.id),
+    taskOccurrenceUnique: unique("recurring_task_occurrences_owner_task_key_uq").on(
+      table.ownerKey, table.recurringTaskId, table.occurrenceKey,
+    ),
+    ownerTaskFk: foreignKey({
+      name: "recurring_task_occurrences_owner_task_fk",
+      columns: [table.ownerKey, table.recurringTaskId],
+      foreignColumns: [recurringTasks.ownerKey, recurringTasks.id],
+    }),
+    oneOpenPerTask: uniqueIndex("recurring_task_occurrences_one_open_uq")
+      .on(table.ownerKey, table.recurringTaskId)
+      .where(sql`${table.state} = 'needs_doing'`),
+    ownerTaskDateIdx: index("recurring_task_occurrences_owner_task_date_idx").on(
+      table.ownerKey, table.recurringTaskId, table.scheduledOn.desc(), table.id,
+    ),
+  }),
+);
+export type RecurringTaskOccurrence = typeof recurringTaskOccurrences.$inferSelect;
+
+export const recurringTaskReceipts = pgTable(
+  "recurring_task_receipts",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    command: text("command").notNull(),
+    taskId: uuid("task_id").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    resultJson: jsonb("result_json").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    primaryKey: primaryKey({ columns: [table.ownerKey, table.requestId] }),
+  }),
+);
 export const quests = pgTable("quests", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),

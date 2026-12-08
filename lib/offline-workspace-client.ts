@@ -60,7 +60,9 @@ export type OfflineMutationAction =
   | "reorder"
   | "start"
   | "add"
-  | "remove";
+  | "remove"
+  | "complete";
+
 
 export type OfflineMutationOperation = {
   requestId: string;
@@ -439,9 +441,14 @@ function optimisticRecord(
   // replace the task/read-model snapshot with a guessed running state.
   if (operation.action === "start" && current) return current;
   const payload =
-    operation.action === "create"
-      ? mergePayload(operation.base, operation.changes)
-      : mergePayload(current?.payload ?? operation.base, operation.changes);
+    operation.action === "complete" && operation.kind === "recurring_task"
+      ? {
+          ...(mergePayload(current?.payload ?? operation.base, operation.changes) as Record<string, unknown>),
+          state: "waiting_to_schedule",
+        }
+      : operation.action === "create"
+        ? mergePayload(operation.base, operation.changes)
+        : mergePayload(current?.payload ?? operation.base, operation.changes);
   const status =
     operation.action === "archive" || operation.action === "delete"
       ? "archived"

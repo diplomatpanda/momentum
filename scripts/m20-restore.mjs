@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 const RESTORE_ORDER = [
   "content_item",
   "project",
+  "quest_group",
   "milestone",
   "quest",
   "quest_prerequisite",
@@ -41,6 +42,10 @@ const RESTORE_ORDER = [
   "note_relation",
 ];
 const HABIT_RESTORE_ORDER = ["habit", "habit_check_in"];
+const RECURRING_TASK_RESTORE_ORDER = [
+  "recurring_task",
+  "recurring_task_occurrence",
+];
 
 const EXPECTED_CORE_MIGRATIONS = Array.from(
   { length: 17 },
@@ -117,6 +122,11 @@ const EXPECTED_PUBLIC_TABLES = [
   "workstation_runners",
 ];
 const HABIT_PUBLIC_TABLES = ["habits", "habit_check_ins"];
+const RECURRING_TASK_PUBLIC_TABLES = [
+  "recurring_tasks",
+  "recurring_task_occurrences",
+  "recurring_task_receipts",
+];
 const MOVEMENT_PUBLIC_TABLES = [
   ...EXPECTED_PUBLIC_TABLES,
   "assistant_requests",
@@ -228,7 +238,29 @@ function number(value) {
 function mapDbRows(type, rows, { includeGrouping = false } = {}) {
   return rows.map((row) => {
     const record =
-      type === "habit"
+      type === "recurring_task"
+        ? {
+            id: String(row.id), requestId: String(row.request_id), title: String(row.title),
+            projectId: row.project_id == null ? null : String(row.project_id),
+            questGroupId: row.quest_group_id == null ? null : String(row.quest_group_id),
+            legacyRecurrenceId: row.legacy_recurrence_id == null ? null : String(row.legacy_recurrence_id),
+            legacyTemplateId: row.legacy_template_id == null ? null : String(row.legacy_template_id),
+            legacyTemplateVersion: row.legacy_template_version == null ? null : number(row.legacy_template_version),
+            timezone: String(row.timezone), startDate: String(row.start_date),
+            endDate: row.end_date == null ? null : String(row.end_date), frequency: String(row.frequency),
+            scheduleInterval: number(row.schedule_interval), weekdays: (row.weekdays ?? []).map(String),
+            monthDay: row.month_day == null ? null : row.month_day === "last" ? "last" : number(row.month_day), dueOffsetDays: number(row.due_offset_days),
+            state: String(row.state), archivedFromState: row.archived_from_state == null ? null : String(row.archived_from_state),
+            archivedAt: iso(row.archived_at), lastSatisfiedOn: row.last_satisfied_on == null ? null : String(row.last_satisfied_on),
+            createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), version: number(row.version),
+          }
+        : type === "recurring_task_occurrence"
+          ? {
+              id: String(row.id), recurringTaskId: String(row.recurring_task_id), occurrenceKey: String(row.occurrence_key),
+              scheduledOn: String(row.scheduled_on), dueOn: String(row.due_on), state: String(row.state),
+              completedAt: iso(row.completed_at), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), version: number(row.version),
+            }
+          : type === "habit"
         ? {
             id: String(row.id),
             requestId: String(row.request_id),
@@ -250,6 +282,18 @@ function mapDbRows(type, rows, { includeGrouping = false } = {}) {
               updatedAt: iso(row.updated_at),
               version: number(row.version),
             }
+          : type === "quest_group"
+            ? {
+                id: String(row.id),
+                requestId: String(row.request_id),
+                projectId: row.project_id == null ? null : String(row.project_id),
+                title: String(row.title),
+                notes: String(row.notes),
+                legacyRootTaskId: row.legacy_root_task_id == null ? null : String(row.legacy_root_task_id),
+                createdAt: iso(row.created_at),
+                updatedAt: iso(row.updated_at),
+                version: number(row.version),
+              }
           : type === "content_item"
             ? {
                 id: String(row.id),
@@ -800,9 +844,16 @@ export async function buildRestorePlan(bundleDirectory) {
   const habits = rows.some(
     (row) => row.type === "habit" || row.type === "habit_check_in",
   );
-  const restoreOrder = habits
-    ? [...HABIT_RESTORE_ORDER, ...RESTORE_ORDER]
-    : RESTORE_ORDER;
+  const recurringTasks = rows.some(
+    (row) =>
+      row.type === "recurring_task" || row.type === "recurring_task_occurrence",
+  );
+  const questGroups = rows.some((row) => row.type === "quest_group");
+  const restoreOrder = [
+    ...(habits ? HABIT_RESTORE_ORDER : []),
+    ...RESTORE_ORDER,
+    ...(recurringTasks ? RECURRING_TASK_RESTORE_ORDER : []),
+  ];
   const unsupported = rows.filter(
     (row) => !restoreOrder.includes(row.type) && row.type !== "attachment",
   );
@@ -901,8 +952,10 @@ export async function buildRestorePlan(bundleDirectory) {
     mediaAttachments,
     unsupportedMediaAttachments,
     grouping,
+    questGroups,
     noteRelations,
     habits,
+    recurringTasks,
     restoreOrder,
     counts: validated.counts,
   };
@@ -1250,6 +1303,7 @@ export async function assertDisposableDestination(
     canonicalJson(baseMigrationIds) ===
       canonicalJson(coordinatorNoRecurrenceGalleryMigrationIds);
   const hasHabitSchema = Boolean(habitTracking);
+  const hasRecurringTaskSchema = migrationLedger.includes("0080_recurring_tasks");
   if (recurrence && !hasRecurrenceSchema)
     throw new Error(
       "recurrence restore requires the exact disposable 0028 and 0036 migration set",
@@ -1364,6 +1418,7 @@ export async function assertDisposableDestination(
     ...(crewProfilesAssets ? ["crew_assets", "crew_agent_assets"] : []),
     ...(workspaceAssistant ? ["workspace_assistant_turns"] : []),
     ...(hasHabitSchema ? HABIT_PUBLIC_TABLES : []),
+    ...(hasRecurringTaskSchema ? RECURRING_TASK_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1732,12 +1787,14 @@ export async function assertDisposableDestination(
     hasPortfolioSchema,
     hasFollowUpSchema,
     hasHabitSchema,
+    hasRecurringTaskSchema,
+    hasTaskPlanningSchema,
   };
 }
 
 async function destinationCounts(
   tx,
-  { includeNoteRelations = false, includeHabits = false } = {},
+  { includeNoteRelations = false, includeHabits = false, includeRecurringTasks = false } = {},
 ) {
   const [row] = await tx`
     SELECT
@@ -1768,6 +1825,12 @@ async function destinationCounts(
         (SELECT count(*) FROM habit_check_ins) AS habits
     `;
     row.habits = habits.habits;
+  }
+  if (includeRecurringTasks) {
+    const [recurring] = await tx`
+      SELECT (SELECT count(*) FROM recurring_tasks) +
+        (SELECT count(*) FROM recurring_task_occurrences) AS recurring_tasks`;
+    row.recurring_tasks = recurring.recurring_tasks;
   }
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [key, Number(value)]),
@@ -1819,9 +1882,30 @@ async function existingRows(
     includeGrouping = false,
     includeNoteRelations = false,
     includeHabits = false,
+    includeRecurringTasks = false,
   } = {},
 ) {
   const rows = [];
+  if (includeRecurringTasks) {
+    rows.push(
+      ...mapDbRows(
+        "quest_group",
+        await tx`SELECT id,request_id,project_id,title,notes,legacy_root_task_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM quest_groups WHERE owner_key='local'`,
+      ),
+    );
+    rows.push(
+      ...mapDbRows(
+        "recurring_task",
+        await tx`SELECT id,request_id,title,project_id,quest_group_id,legacy_recurrence_id,legacy_template_id,legacy_template_version,timezone,start_date,end_date,frequency,schedule_interval,weekdays,month_day,due_offset_days,state,archived_from_state,to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,last_satisfied_on,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM recurring_tasks WHERE owner_key='local'`,
+      ),
+    );
+    rows.push(
+      ...mapDbRows(
+        "recurring_task_occurrence",
+        await tx`SELECT id,recurring_task_id,occurrence_key,scheduled_on,due_on,state,to_char(completed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM recurring_task_occurrences WHERE owner_key='local'`,
+      ),
+    );
+  }
   if (includeHabits) {
     rows.push(
       ...mapDbRows(
@@ -2024,6 +2108,12 @@ function firstRowMismatch(expected, actual) {
 async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
   const r = row.record;
   switch (row.type) {
+    case "recurring_task":
+      return tx`INSERT INTO recurring_tasks(id,owner_key,request_id,title,project_id,quest_group_id,legacy_recurrence_id,legacy_template_id,legacy_template_version,timezone,start_date,end_date,frequency,schedule_interval,weekdays,month_day,due_offset_days,state,archived_from_state,archived_at,last_satisfied_on,version,created_at,updated_at)
+        VALUES(${r.id},'local',${r.requestId},${r.title},${r.projectId},${r.questGroupId},${r.legacyRecurrenceId},${r.legacyTemplateId},${r.legacyTemplateVersion},${r.timezone},${r.startDate}::date,${r.endDate}::date,${r.frequency},${r.scheduleInterval},${r.weekdays},${r.monthDay},${r.dueOffsetDays},${r.state},${r.archivedFromState},${r.archivedAt}::text::timestamptz,${r.lastSatisfiedOn}::date,${r.version},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz)`;
+    case "recurring_task_occurrence":
+      return tx`INSERT INTO recurring_task_occurrences(id,owner_key,recurring_task_id,occurrence_key,scheduled_on,due_on,state,completed_at,version,created_at,updated_at)
+        VALUES(${r.id},'local',${r.recurringTaskId},${r.occurrenceKey},${r.scheduledOn}::date,${r.dueOn}::date,${r.state},${r.completedAt}::text::timestamptz,${r.version},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz)`;
     case "habit":
       return tx`INSERT INTO habits(id,owner_key,request_id,title,weekdays,state,archived_at,created_at,updated_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.title},${r.weekdays},${r.state},${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
@@ -2036,6 +2126,9 @@ async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
     case "project":
       return tx`INSERT INTO projects(id,owner_key,request_id,name,description,state,archived_from_state,last_decision,next_action,checkpoint_at,created_at,updated_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.name},${r.description},${r.state},${r.archivedFromState},${r.lastDecision},${r.nextAction},${r.checkpointAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
+    case "quest_group":
+      return tx`INSERT INTO quest_groups(id,owner_key,request_id,project_id,title,notes,legacy_root_task_id,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.legacyRootTaskId},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "milestone":
       return tx`INSERT INTO project_milestones(id,owner_key,request_id,project_id,title,position,completed_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.position},${r.completedAt}::text::timestamptz,${r.version})`;
@@ -2231,12 +2324,16 @@ export async function restoreToDisposable({
     throw new Error(
       "grouped quest bundle requires the 0019_quest_grouping migration",
     );
+  if (plan.questGroups && !capabilities.hasTaskPlanningSchema)
+    throw new Error("quest group bundle requires the 0046_quest_groups migration");
   if (plan.noteRelations && !capabilities.hasNoteRelationsSchema)
     throw new Error(
       "note relation bundle requires the 0020_note_relations migration",
     );
   if (plan.habits && !capabilities.hasHabitSchema)
     throw new Error("habit bundle requires the 0079_habits migration");
+  if (plan.recurringTasks && !capabilities.hasRecurringTaskSchema)
+    throw new Error("recurring task bundle requires the 0080_recurring_tasks migration");
   return state.begin(async (tx) => {
     await tx`
       SELECT pg_advisory_xact_lock(
@@ -2253,12 +2350,16 @@ export async function restoreToDisposable({
       throw new Error(
         "grouped quest bundle requires the 0019_quest_grouping migration",
       );
+    if (plan.questGroups && !destination.hasTaskPlanningSchema)
+      throw new Error("quest group bundle requires the 0046_quest_groups migration");
     if (plan.noteRelations && !destination.hasNoteRelationsSchema)
       throw new Error(
         "note relation bundle requires the 0020_note_relations migration",
       );
     if (plan.habits && !destination.hasHabitSchema)
       throw new Error("habit bundle requires the 0079_habits migration");
+    if (plan.recurringTasks && !destination.hasRecurringTaskSchema)
+      throw new Error("recurring task bundle requires the 0080_recurring_tasks migration");
     const savedQuests = plan.rows.filter(
       ({ type, record }) => type === "project" && record.resumeQuestId,
     );
@@ -2275,11 +2376,13 @@ export async function restoreToDisposable({
     const counts = await destinationCounts(tx, {
       includeNoteRelations: destination.hasNoteRelationsSchema,
       includeHabits: destination.hasHabitSchema,
+      includeRecurringTasks: destination.hasRecurringTaskSchema,
     });
     const projectedActual = await existingRows(tx, {
       includeGrouping: destination.hasGroupingSchema,
       includeNoteRelations: destination.hasNoteRelationsSchema,
       includeHabits: destination.hasHabitSchema,
+      includeRecurringTasks: destination.hasRecurringTaskSchema,
     });
     const groupedEdges = projectedActual.filter(
       (row) =>

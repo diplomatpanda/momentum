@@ -22,6 +22,7 @@ import {
 import Link from "next/link";
 import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
 import { HabitsPanel } from "./habits-panel";
+import { RecurringTasksPanel } from "./recurring-tasks-panel";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
@@ -271,6 +272,7 @@ export function HideoutHome() {
   return (
     <>
       <HabitsPanel />
+      <RecurringTasksPanel />
       <section
         id="weekly-shortlist"
         className="hideout-work"

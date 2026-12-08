@@ -3,6 +3,8 @@ import {
   calculateOccurrences,
   civilDateInTimezone,
   effectiveDueDate,
+  latestDueOccurrence,
+  nextCivilDateBoundary,
   normalizeCivilSchedule,
   type CivilScheduleInput,
 } from "../lib/recurrence-civil";
@@ -27,6 +29,14 @@ function expectCode(action: () => unknown, code: string) {
 }
 
 test.describe("M13 civil recurrence codec", () => {
+  test("finds the next local date boundary across DST changes", () => {
+    const from = new Date("2026-03-08T04:30:00.000Z");
+    const boundary = nextCivilDateBoundary("America/New_York", from);
+    expect(new Date(boundary).toISOString()).toBe("2026-03-08T05:00:00.000Z");
+    expect(civilDateInTimezone(new Date(boundary - 1), "America/New_York")).toBe("2026-03-07");
+    expect(civilDateInTimezone(new Date(boundary), "America/New_York")).toBe("2026-03-08");
+  });
+
   test("normalizes canonical IANA zones and rejects malformed schedules", () => {
     expect(
       normalizeCivilSchedule({
@@ -304,5 +314,58 @@ test.describe("M13 civil recurrence codec", () => {
       () => effectiveDueDate(daily({ dueOffsetDays: 1 }), "9999-12-31"),
       "invalid_date",
     );
+  });
+});
+
+
+test("recurring task due reconciliation keeps one overdue date and waits after completion", () => {
+  const today = "2026-12-08";
+  const overdue = latestDueOccurrence({
+    recurrenceId: "daily-task",
+    schedule: daily({ startDate: "2010-01-01", dueOffsetDays: 2 }),
+    evaluationDate: today,
+  });
+  expect(overdue).toMatchObject({
+    originalScheduledOn: "2026-12-06",
+    effectiveDueOn: today,
+    missed: true,
+  });
+
+  expect(
+    latestDueOccurrence({
+      recurrenceId: "daily-task",
+      schedule: daily({ startDate: "2010-01-01" }),
+      evaluationDate: today,
+      afterDate: today,
+    }),
+  ).toBeNull();
+
+  expect(
+    latestDueOccurrence({
+      recurrenceId: "weekly-task",
+      schedule: {
+        ...daily({ startDate: "2024-01-01" }),
+        frequency: "weekly",
+        interval: 1,
+        weekdays: ["FR"],
+      },
+      evaluationDate: today,
+      afterDate: "2026-12-04",
+    }),
+  ).toBeNull();
+
+  expect(
+    latestDueOccurrence({
+      recurrenceId: "finished-task",
+      schedule: {
+        ...daily({ startDate: "2024-01-01", endDate: "2024-03-31" }),
+        frequency: "monthly",
+        monthDay: "last",
+      },
+      evaluationDate: today,
+    }),
+  ).toMatchObject({
+    originalScheduledOn: "2024-03-31",
+    effectiveDueOn: "2024-03-31",
   });
 });

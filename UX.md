@@ -116,3 +116,17 @@ archive Undo remains available in the action rail.
 ## Accessibility
 
 Use semantic button elements, keyboard navigation, visible focus, proper dialog focus management, color contrast appropriate for dark mode, screen-reader agent status labels, reduced-motion support, descriptive error strings. RPG language must not obscure the literal action.
+
+## Recurring Tasks
+
+The dedicated Recurring Tasks page owns creating, editing, archiving, restoring,
+and reviewing scheduled work. Its Home disclosure shows only due occurrences;
+the completion action removes an item immediately without refreshing This Week.
+Each recurring task may link to a project and a quest. Schedule controls remain
+secondary to the name and primary actions.
+
+Use a native disclosure with an accessible label and remembered open state.
+Keep the due list readable at 320px, maintain 44px controls, and keep content
+clear of fixed bottom navigation. The six-item mobile navigation plus Capture
+must fit at 320, 393, 768, 1024, and 1440px. Due occurrences reconcile on page
+open and refresh at the user's civil date boundary while the app is open.

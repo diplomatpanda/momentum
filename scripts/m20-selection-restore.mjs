@@ -571,6 +571,7 @@ export async function restoreRecoveryBundle({
       validated.manifest.selection.reviewSourceIds,
     ),
     includeHabits: Boolean(validated.manifest.selection.habitIds),
+    includeRecurringTasks: Boolean(validated.manifest.selection.recurringTaskIds),
   });
   const ordered = orderRecoveryRecords(records, registry);
   return state.begin(async (tx) => {

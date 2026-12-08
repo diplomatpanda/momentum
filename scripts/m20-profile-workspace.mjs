@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 export const WORKSPACE_PROFILE_ID = "momentum.workspace";
 export const WORKSPACE_PROFILE_VERSION = 3;
 export const HABIT_WORKSPACE_PROFILE_VERSION = 4;
+export const RECURRING_TASK_WORKSPACE_PROFILE_VERSION = 5;
 
 const uuid = "uuid";
 const owner = "owner";
@@ -137,6 +138,43 @@ const validHabit = (row) =>
     (row.state === "archived" && row.archived_at !== null));
 const validHabitCheckIn = (row) =>
   localOwner(row) && Number.isInteger(row.version) && row.version > 0;
+const validQuestGroup = (row) =>
+  localOwner(row) && row.title?.trim().length > 0 &&
+  (row.project_id === null || typeof row.project_id === "string") &&
+  (row.legacy_root_task_id === null || typeof row.legacy_root_task_id === "string") &&
+  Number.isInteger(row.version) && row.version > 0;
+const validRecurringTask = (row) => {
+  if (
+    !localOwner(row) || !row.title?.trim() ||
+    typeof row.timezone !== "string" || !row.timezone.trim() ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(row.start_date) ||
+    (row.end_date !== null && !/^\d{4}-\d{2}-\d{2}$/.test(row.end_date)) ||
+    (row.end_date !== null && row.end_date < row.start_date) ||
+    !["daily", "weekly", "monthly"].includes(row.frequency) ||
+    !Number.isInteger(row.schedule_interval) || row.schedule_interval < 1 || row.schedule_interval > 365 ||
+    !Number.isInteger(row.due_offset_days) || row.due_offset_days < 0 || row.due_offset_days > 365 ||
+    !["waiting_to_schedule", "needs_doing", "archived"].includes(row.state) ||
+    !Number.isInteger(row.version) || row.version < 1 ||
+    !Array.isArray(row.weekdays)
+  ) return false;
+  try { new Intl.DateTimeFormat("en", { timeZone: row.timezone }); }
+  catch { return false; }
+  const days = new Set(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]);
+  if (row.frequency === "weekly") {
+    if (!row.weekdays.length || row.month_day !== null ||
+        row.weekdays.some((day) => !days.has(day)) ||
+        new Set(row.weekdays).size !== row.weekdays.length) return false;
+  } else if (row.weekdays.length !== 0) return false;
+  if (row.frequency === "daily" && row.month_day !== null) return false;
+  if (row.frequency === "monthly" &&
+      !(row.month_day === "last" || /^(?:[1-9]|[12][0-9]|3[01])$/.test(row.month_day)))
+    return false;
+  return row.state === "archived"
+    ? row.archived_at !== null && ["waiting_to_schedule", "needs_doing"].includes(row.archived_from_state)
+    : row.archived_at === null && row.archived_from_state === null;
+};
+const validRecurringTaskOccurrence = (row) =>
+  localOwner(row) && Number.isInteger(row.version) && row.version > 0;
 
 export const workspaceProfiles = [
   profile(
@@ -174,6 +212,59 @@ export const workspaceProfiles = [
     [ref(["owner_key", "habit_id"], "habits", ["owner_key", "id"])],
     [],
     validHabitCheckIn,
+  ),
+  profile(
+    "quest_groups",
+    ["id"],
+    {
+      id: uuid,
+      owner_key: owner,
+      request_id: uuid,
+      project_id: `${uuid}?`,
+      title: text,
+      notes: text,
+      legacy_root_task_id: `${uuid}?`,
+      created_at: timestamp,
+      updated_at: timestamp,
+      version: int,
+    },
+    [ref(["owner_key", "project_id"], "projects", ["owner_key", "id"], { optional: true })],
+    [],
+    validQuestGroup,
+  ),
+  profile(
+    "recurring_tasks",
+    ["id"],
+    {
+      id: uuid, owner_key: owner, request_id: uuid, title: text,
+      project_id: `${uuid}?`, quest_group_id: `${uuid}?`,
+      legacy_recurrence_id: `${uuid}?`, legacy_template_id: `${uuid}?`,
+      legacy_template_version: `${int}?`, timezone: text, start_date: date,
+      end_date: `${date}?`, frequency: text, schedule_interval: int,
+      weekdays: textArray, month_day: `${text}?`, due_offset_days: int,
+      state: text, archived_from_state: `${text}?`, archived_at: `${timestamp}?`,
+      last_satisfied_on: `${date}?`, version: int, created_at: timestamp,
+      updated_at: timestamp,
+    },
+    [
+      ref(["owner_key", "project_id"], "projects", ["owner_key", "id"], { optional: true }),
+      ref(["owner_key", "quest_group_id"], "quest_groups", ["owner_key", "id"], { optional: true }),
+    ],
+    [child("recurring_task_occurrences", ["recurring_task_id"], ["id"])],
+    validRecurringTask,
+  ),
+  profile(
+    "recurring_task_occurrences",
+    ["id"],
+    {
+      id: uuid, owner_key: owner, recurring_task_id: uuid,
+      occurrence_key: text, scheduled_on: date, due_on: date, state: text,
+      completed_at: `${timestamp}?`, version: int, created_at: timestamp,
+      updated_at: timestamp,
+    },
+    [ref(["owner_key", "recurring_task_id"], "recurring_tasks", ["owner_key", "id"])],
+    [],
+    validRecurringTaskOccurrence,
   ),
   profile(
     "content_items",

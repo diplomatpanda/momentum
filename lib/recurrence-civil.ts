@@ -284,6 +284,21 @@ export function civilDateInTimezone(instant: Date, timezone: string) {
   return `${year.padStart(4, "0")}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
 }
 
+export function nextCivilDateBoundary(timezone: string, from = new Date()) {
+  const today = civilDateInTimezone(from, timezone);
+  let low = from.getTime();
+  let high = low + 36 * 60 * 60 * 1000;
+  while (civilDateInTimezone(new Date(high), timezone) === today)
+    high += 12 * 60 * 60 * 1000;
+  while (high - low > 1_000) {
+    const midpoint = Math.floor((low + high) / 2);
+    if (civilDateInTimezone(new Date(midpoint), timezone) === today)
+      low = midpoint;
+    else high = midpoint;
+  }
+  return high;
+}
+
 function monday(value: string) {
   return mondayForCivilDate(value);
 }
@@ -468,4 +483,57 @@ export function effectiveDueDate(
   const normalized = normalizeCivilSchedule(schedule);
   dateParts(effectiveScheduledOn);
   return addDays(effectiveScheduledOn, normalized.dueOffsetDays);
+}
+
+/**
+ * Find the most recent schedule occurrence whose due date has arrived.
+ * This intentionally does not use the bounded preview window: a task that
+ * stayed overdue for a long time still resolves to one current due item.
+ */
+export function latestDueOccurrence(input: {
+  recurrenceId: string;
+  schedule: CivilScheduleInput | CivilSchedule;
+  evaluationDate: string;
+  afterDate?: string | null;
+}): RecurrenceOccurrence | null {
+  const schedule = normalizeCivilSchedule(input.schedule);
+  dateParts(input.evaluationDate);
+  if (input.afterDate) dateParts(input.afterDate);
+  let latestScheduledOn = addDays(
+    input.evaluationDate,
+    -schedule.dueOffsetDays,
+  );
+  if (schedule.endDate)
+    latestScheduledOn = minDate(latestScheduledOn, schedule.endDate);
+  if (latestScheduledOn < schedule.startDate) return null;
+
+  const cadenceWindow =
+    schedule.frequency === "daily"
+      ? schedule.interval + 1
+      : schedule.frequency === "weekly"
+        ? schedule.interval * 7 + 7
+        : schedule.interval * 31 + 31;
+  let earliestCandidateOn = addDays(
+    latestScheduledOn,
+    -(cadenceWindow + schedule.dueOffsetDays),
+  );
+  if (input.afterDate)
+    earliestCandidateOn = maxDate(
+      earliestCandidateOn,
+      addDays(input.afterDate, 1),
+    );
+  earliestCandidateOn = maxDate(earliestCandidateOn, schedule.startDate);
+  if (earliestCandidateOn > latestScheduledOn) return null;
+
+  const dates = candidateDates(schedule, earliestCandidateOn, latestScheduledOn);
+  const originalScheduledOn = dates.at(-1);
+  if (!originalScheduledOn) return null;
+  const effectiveDueOn = addDays(originalScheduledOn, schedule.dueOffsetDays);
+  return {
+    occurrenceKey: `${input.recurrenceId}:${originalScheduledOn}`,
+    originalScheduledOn,
+    effectiveScheduledOn: originalScheduledOn,
+    effectiveDueOn,
+    missed: originalScheduledOn < input.evaluationDate,
+  };
 }

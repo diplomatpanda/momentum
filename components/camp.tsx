@@ -545,12 +545,14 @@ function NavIcon({ name }: { name: string }) {
   if (name === "scratch") return <StickyNote {...props} />;
   if (name === "library") return <LibraryIcon {...props} />;
   if (name === "settings") return <SettingsIcon {...props} />;
+  if (name === "recurring") return <Check {...props} />;
   return <Home {...props} />;
 }
 
 const navItems = [
   { href: "/", label: "Hideout", icon: "home" },
   { href: "/tasks", label: "Tasks", icon: "quests" },
+  { href: "/recurring-tasks", label: "Recurring Tasks", icon: "recurring" },
   { href: "/scratch", label: "Scratch", icon: "scratch" },
   { href: "/library", label: "Library", icon: "library" },
   { href: "/settings", label: "Settings", icon: "settings" },

@@ -59,6 +59,8 @@ async function removeTaskPlanningSchema(sql) {
 // their triggers, foreign keys and representation columns cannot leak into an
 // older exact-schema simulation.
 async function removeOfflineSchema(sql) {
+  await sql`DROP TABLE IF EXISTS recurring_task_receipts,
+    recurring_task_occurrences, recurring_tasks CASCADE`;
   await sql`ALTER TABLE weekly_weeks
     DROP CONSTRAINT IF EXISTS weekly_weeks_sunday_start_ck`;
   await sql`ALTER TABLE weekly_rollover_receipts
@@ -115,7 +117,8 @@ async function removeOfflineSchema(sql) {
     '0071_offline_restore_generation', '0072_scratch_task_receipt_provenance',
     '0073_crew_profiles_assets', '0074_generalist_run_identity',
     '0075_generalist_prompt', '0076_retire_library_metadata',
-    '0077_workspace_assistant', '0078_sunday_week_boundary', '0079_habits'
+    '0077_workspace_assistant', '0078_sunday_week_boundary', '0079_habits',
+    '0080_recurring_tasks'
   )`;
 }
 
@@ -518,8 +521,8 @@ test("dry-run builds the bounded synthetic restore plan without DATABASE_URL or 
     assert.deepEqual(dryRun.restoreOrder.slice(0, 4), [
       "content_item",
       "project",
+      "quest_group",
       "milestone",
-      "quest",
     ]);
     assert.equal(dryRun.pendingAttachments.length, 1);
     assert.equal(

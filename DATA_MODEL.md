@@ -77,3 +77,17 @@ advancing the projection in the same transaction. Exact retries read the
 immutable result. See the [M25 architecture decision](docs/adr/m25-follow-ups-guide-and-recovery.md).
 
 Weekly rollover writes one receipt per processed week, in the same transaction that appends carried memberships. Membership and review outcome history for earlier weeks stays available.
+
+## Recurring tasks
+
+| Record | Table | Key fields | Purpose |
+| --- | --- | --- | --- |
+| Recurring work | `recurring_tasks` | id, title, project_id, quest_group_id, civil schedule, state, last_satisfied_on, version | Independent scheduled record; at most one open occurrence; completing the occurrence waits for a schedule date after completion day. |
+| Recurring occurrence | `recurring_task_occurrences` | id, recurring_task_id, occurrence_key, scheduled_on, due_on, state, completed_at, version | Separate history for due/complete states. Overdue dates coalesce into one open occurrence. |
+| Recurring mutation receipt | `recurring_task_receipts` | owner_key, request_id, command, task_id, payload_hash, result_json | Idempotent create, update, and completion replay. |
+
+Legacy quest-mode recurrence rows are copied into recurring_tasks with template
+title and schedule. Existing recurrence occurrences, events, and generated
+Quest rows stay intact and are linked through legacy_recurrence_id. Paused and
+archived Task routines map to archived records. Project-mode recurrence rows
+remain in the legacy planner.
