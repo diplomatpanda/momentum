@@ -676,14 +676,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
             </Link>
           );
         })}
-        <button
-          type="button"
-          className="bottom-link capture-link"
-          onClick={openCapture}
-        >
-          <Plus size={18} />
-          <span>Capture</span>
-        </button>
       </nav>
     </div>
   );

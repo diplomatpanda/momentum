@@ -1308,9 +1308,6 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     left: 0;
     padding: 0 25px;
   }
-  .top-capture {
-    display: none;
-  }
   .main-content {
     margin-left: 0;
     padding-top: 61px;
@@ -1324,7 +1321,7 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     bottom: 0;
     left: 0;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 2px;
     padding: 8px 7px calc(8px + env(safe-area-inset-bottom));
     border-top: 1px solid #443b56;
@@ -1346,11 +1343,6 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   .bottom-link.active {
     color: #eedbff;
     background: #403055;
-  }
-  .bottom-link.capture-link {
-    color: var(--gold);
-    border: 0;
-    background: transparent;
   }
   .more-mobile > .bottom-link {
     width: 100%;
