@@ -61,3 +61,19 @@ The runner is a separate service on a dedicated internal Compose network. It rec
 ## Allowed deviations
 
 A simpler equivalent stack is acceptable if it preserves mobile UX, durable capture/search, audit history, and isolated worker execution. Document any alternative with a short ADR. Do not add Redis, Elasticsearch, a separate vector DB, Kubernetes, or an agent framework unless a demonstrated requirement forces it.
+
+## Recurring-task boundary
+
+A recurring task is a first-class scheduled record with a separate occurrence
+history. Schedule reconciliation is idempotent and runs on Home or Recurring
+Tasks page access; it creates at most one open due occurrence per series and
+coalesces missed dates. Completion closes that occurrence and advances the
+series' satisfaction date. It never materializes a Quest or a normal Task.
+Schedules use the existing civil-time recurrence codec to preserve timezone
+and daylight-saving behavior.
+
+Legacy quest-template routines migrate to the new domain while their recurrence
+records, generated Quest rows, and event history remain intact. Project-template
+sequences stay in the legacy recurrence tables and planner. Due completion can
+queue from a cached offline view and replays through the same server mutation
+boundary with restore-generation and version checks.

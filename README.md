@@ -200,3 +200,21 @@ Do not start building a full game engine, village scene, inventory economy, mult
 ## Go / no-go for initial implementation
 
 First implementation should pass the acceptance scenarios for **M0–M2** with real persistence and test coverage before starting real agent execution. The first useful release is not a static mockup and does not require third-party AI.
+
+## Recurring Tasks
+
+Create and manage recurring work from the dedicated **Recurring Tasks** page.
+Each recurring task is its own record with a title, civil schedule, and optional
+project and quest links. It is not a Task or a Quest. When the schedule becomes
+due, Momentum creates one due occurrence for that recurring task; missed dates
+coalesce into that one item. Completing it removes it from the Home disclosure
+and waits until a later scheduled date. It never creates a normal task.
+
+Home and the Recurring Tasks page reconcile schedules when opened, and refresh
+at the local date boundary while open. No background worker is needed to
+trigger schedules. The separate **Tasks → Planning tools → Recurrence** page
+continues to create project sequences from project templates.
+
+Quest-mode Task routines from the old recurrence planner migrate into the new
+domain. Their source recurrence, generated work, and occurrence/event history
+remain available as history. Paused and archived routines migrate archived.

@@ -2064,7 +2064,11 @@ export async function listRecurrences(
       FROM recurrences
       WHERE owner_key=${OWNER}
         ${cursor ? tx`AND (created_at,id) > (${cursor.value}::text::timestamptz,${cursor.id}::uuid)` : tx``}
-      ORDER BY created_at,id
+        AND NOT EXISTS (
+          SELECT 1 FROM recurring_tasks moved
+          WHERE moved.owner_key=recurrences.owner_key
+            AND moved.legacy_recurrence_id=recurrences.id
+        )      ORDER BY created_at,id
       LIMIT ${limit + 1}
     `;
     const hasMore = rows.length > limit;

@@ -65,3 +65,14 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 ## Definition of done
 
 For each task: automated tests pass, error/empty states covered, desktop and mobile verified, accessibility basics verified, persistent migrations included where appropriate, security implications reviewed, and documentation updated. Provide screenshots plus a note explaining what was tested.
+
+- **A30 — Independent recurring tasks.** Create a daily and weekly recurring
+  task, optionally linked to a project and quest. Verify the due item appears
+  only in the Recurring Tasks Home disclosure and dedicated page, with one open
+  item even when several schedule dates were missed. Completing it removes it
+  without refreshing This Week and leaves the series waiting until a future
+  scheduled date. Verify archive/restore and occurrence history. Confirm
+  quest-mode legacy routines migrate with history retained, paused/archived
+  routines become archived, and project-sequence recurrences remain in the
+  legacy planner. Queue a cached due completion offline and verify it applies
+  once after reconnect. Check nav, responsive layout, keyboard controls, and Axe.

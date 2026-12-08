@@ -54,6 +54,7 @@ const selections = Object.freeze({
   projectIds: ["projects", ["id"], "uuid"],
   questIds: ["quests", ["id"], "uuid"],
   habitIds: ["habits", ["id"], "uuid"],
+  recurringTaskIds: ["recurring_tasks", ["id"], "uuid"],
   runIds: ["agent_runs", ["id"], "uuid"],
   itemIds: ["content_items", ["id"], "uuid"],
   personIds: ["people", ["id"], "uuid"],

@@ -27,6 +27,8 @@ const domains: Record<string, string> = {
   product_workflow: "workflow",
   habit: "habit",
   habit_check_in: "habit_check_in",
+  recurring_task: "recurring_task",
+  recurring_task_occurrence: "recurring_task_occurrence",
 };
 const actions = new Set([
   "create",
@@ -38,6 +40,7 @@ const actions = new Set([
   "add",
   "remove",
   "start",
+  "complete",
 ]);
 export function readOfflineCommand(input: unknown): OfflineCommand | null {
   if (

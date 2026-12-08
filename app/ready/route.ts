@@ -77,6 +77,7 @@ const requiredMigrations = [
   "0077_workspace_assistant",
   "0078_sunday_week_boundary",
   "0079_habits",
+  "0080_recurring_tasks",
 ];
 
 export async function GET() {
@@ -116,6 +117,20 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, owner_key, habit_id, check_in_date, completed, version FROM habit_check_ins LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, title, project_id, quest_group_id, legacy_recurrence_id,
+        timezone, start_date, end_date, frequency, schedule_interval, weekdays, month_day,
+        due_offset_days, state, archived_from_state, archived_at, last_satisfied_on, version
+      FROM recurring_tasks LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, recurring_task_id, occurrence_key, scheduled_on, due_on,
+        state, completed_at, version FROM recurring_task_occurrences LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT owner_key, request_id, command, task_id, payload_hash, result_json
+      FROM recurring_task_receipts LIMIT 0`,
     );
     await db.execute(
       sql`SELECT epoch, restore_generation FROM offline_sync_state LIMIT 0`,

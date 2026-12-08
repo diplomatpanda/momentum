@@ -412,6 +412,7 @@ test(
           "0077_workspace_assistant",
           "0078_sunday_week_boundary",
           "0079_habits",
+          "0080_recurring_tasks",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

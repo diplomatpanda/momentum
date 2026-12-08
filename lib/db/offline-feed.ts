@@ -40,6 +40,8 @@ export const OFFLINE_KINDS = [
   "movement_review_conversion",
   "habit",
   "habit_check_in",
+  "recurring_task",
+  "recurring_task_occurrence",
 ] as const;
 
 export type OfflineKind = (typeof OFFLINE_KINDS)[number];
@@ -581,6 +583,39 @@ function project(
           createdAt: requiredIso(row.created_at),
           updatedAt: requiredIso(row.updated_at),
         };
+      case "recurring_task":
+        return {
+          id: String(row.id),
+          title: String(row.title),
+          projectId: row.project_id == null ? null : String(row.project_id),
+          questGroupId: row.quest_group_id == null ? null : String(row.quest_group_id),
+          timezone: String(row.timezone),
+          startDate: String(row.start_date),
+          endDate: row.end_date == null ? null : String(row.end_date),
+          frequency: String(row.frequency),
+          scheduleInterval: Number(row.schedule_interval),
+          weekdays: Array.isArray(row.weekdays) ? row.weekdays.map(String) : [],
+          monthDay: row.month_day == null ? null : String(row.month_day),
+          dueOffsetDays: Number(row.due_offset_days),
+          state: String(row.state),
+          archivedFromState: row.archived_from_state == null ? null : String(row.archived_from_state),
+          archivedAt: iso(row.archived_at),
+          lastSatisfiedOn: row.last_satisfied_on == null ? null : String(row.last_satisfied_on),
+          createdAt: requiredIso(row.created_at),
+          updatedAt: requiredIso(row.updated_at),
+        };
+      case "recurring_task_occurrence":
+        return {
+          id: String(row.id),
+          recurringTaskId: String(row.recurring_task_id),
+          occurrenceKey: String(row.occurrence_key),
+          scheduledOn: String(row.scheduled_on),
+          dueOn: String(row.due_on),
+          state: String(row.state),
+          completedAt: iso(row.completed_at),
+          createdAt: requiredIso(row.created_at),
+          updatedAt: requiredIso(row.updated_at),
+        };
     }
   })();
   return { kind, id, version: Number(row.version ?? 1), data };
@@ -669,6 +704,10 @@ function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
       return sql`SELECT id,title,weekdays,state,archived_at,created_at,updated_at,version FROM habits WHERE owner_key='local' AND id=${id}`;
     case "habit_check_in":
       return sql`SELECT id,habit_id,check_in_date,completed,created_at,updated_at,version FROM habit_check_ins WHERE owner_key='local' AND id=${id}`;
+    case "recurring_task":
+      return sql`SELECT id,title,project_id,quest_group_id,timezone,start_date,end_date,frequency,schedule_interval,weekdays,month_day,due_offset_days,state,archived_from_state,archived_at,last_satisfied_on,created_at,updated_at,version FROM recurring_tasks WHERE owner_key='local' AND id=${id}`;
+    case "recurring_task_occurrence":
+      return sql`SELECT id,recurring_task_id,occurrence_key,scheduled_on,due_on,state,completed_at,created_at,updated_at,version FROM recurring_task_occurrences WHERE owner_key='local' AND id=${id}`;
   }
 }
 
@@ -771,6 +810,10 @@ function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
       return sql`SELECT id,title,weekdays,state,archived_at,created_at,updated_at,version FROM habits WHERE owner_key='local'`;
     case "habit_check_in":
       return sql`SELECT id,habit_id,check_in_date,completed,created_at,updated_at,version FROM habit_check_ins WHERE owner_key='local'`;
+    case "recurring_task":
+      return sql`SELECT id,title,project_id,quest_group_id,timezone,start_date,end_date,frequency,schedule_interval,weekdays,month_day,due_offset_days,state,archived_from_state,archived_at,last_satisfied_on,created_at,updated_at,version FROM recurring_tasks WHERE owner_key='local'`;
+    case "recurring_task_occurrence":
+      return sql`SELECT id,recurring_task_id,occurrence_key,scheduled_on,due_on,state,completed_at,created_at,updated_at,version FROM recurring_task_occurrences WHERE owner_key='local'`;
   }
 }
 

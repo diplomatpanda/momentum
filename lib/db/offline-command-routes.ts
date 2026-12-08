@@ -16,6 +16,7 @@ import { POST as changeCollection } from "../../app/api/collections/[id]/actions
 import { PUT as changeWeek } from "../../app/api/weekly-shortlist/route";
 import { PATCH as changePrompt } from "../../app/api/prompts/route";
 import { PUT as changeHabitCheckIn } from "../../app/api/habit-check-ins/[id]/route";
+import { POST as completeRecurringTask } from "../../app/api/recurring-tasks/[id]/complete/route";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
 import { isWorkflowKind, RETIRED_WORKFLOW_MESSAGE } from "./product-workflows";
 import type {
@@ -130,6 +131,24 @@ function targetFor(
         checkInDate,
         completed,
         version: action === "create" ? 0 : version,
+      },
+    };
+  }
+  if (kind === "recurring_task" && action === "complete" && record) {
+    requireFields(changes, "occurrenceId occurrenceVersion");
+    if (
+      typeof changes.occurrenceId !== "string" ||
+      !Number.isSafeInteger(Number(changes.occurrenceVersion))
+    )
+      return null;
+    return {
+      handler: completeRecurringTask,
+      method: "POST",
+      fields: {
+        requestId,
+        version,
+        occurrenceId: changes.occurrenceId,
+        occurrenceVersion: Number(changes.occurrenceVersion),
       },
     };
   }

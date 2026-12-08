@@ -63,3 +63,19 @@ Keep plain-language subtitles available where needed; users must always understa
 - No automatic browser shopping, purchasing, or publishing.
 - No notification flood and no stale "daily" suggestions.
 - No web-content rehosting or aggressive scraping in MVP; preserve URLs, user notes, and permitted metadata first. Source snapshots can be added as an opt-in feature with rights-aware boundaries.
+
+## Recurring tasks
+
+Recurring tasks are a separate work domain, alongside Tasks, Habits, and Notes.
+A recurring task has its own title, schedule, optional project and quest links,
+and lifecycle state. Its current due occurrence is displayed only in the
+Recurring Tasks disclosure on Hideout and the dedicated Recurring Tasks page.
+Completing an occurrence returns the series to waiting and excludes all earlier
+dates through the completion day, so one overdue item cannot immediately
+reappear. It does not create or complete a normal Task.
+
+Schedules reconcile on Home and Recurring Tasks page open and at the local
+date boundary while the app remains open. There is no scheduler service.
+Project-template sequences remain in the legacy Recurrence planner. Existing
+quest-mode Task routines migrate, and their historical occurrence/event records
+remain linked to the migrated series.

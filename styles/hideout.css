@@ -86,6 +86,57 @@
   background: var(--surface);
 }
 
+.hideout-recurring-tasks {
+  max-width: 780px;
+  margin-block-end: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.hideout-recurring-summary {
+  display: flex;
+  min-height: 54px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 16px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.hideout-recurring-heading { margin: 0; }
+.hideout-recurring-summary > span:first-of-type { font: 700 20px/1.2 var(--serif); }
+.hideout-recurring-summary > span:last-child { margin-left: auto; color: var(--muted); }
+.hideout-recurring-content { display: grid; gap: 12px; padding: 0 16px 16px; }
+.hideout-recurring-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.hideout-recurring-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.hideout-recurring-list li span { display: grid; gap: 3px; min-width: 0; }
+.hideout-recurring-list small { color: var(--muted); }
+
+.recurring-tasks-shell { max-width: 960px; margin: 0 auto; }
+.recurring-task-list { display: grid; gap: 10px; }
+.recurring-task-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.recurring-task-card h2 { margin: 0; font-size: 1.05rem; }
+.recurring-task-card p { margin: 4px 0 0; color: var(--muted); }
+.recurring-history { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+.recurring-history summary { min-height: 36px; cursor: pointer; color: var(--muted); }
+.recurring-history ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: .88rem; }
+.recurring-task-card .workspace-actions { flex-wrap: wrap; }
+.recurring-archived { margin-top: 18px; }
+.recurring-archived summary { display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; }
+.recurring-archived > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.recurring-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.recurring-days { display: flex; flex-wrap: wrap; gap: 8px; }
+.recurring-days label { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; }
+@media (max-width: 600px) {
+  .recurring-form-grid { grid-template-columns: 1fr; }
+  .hideout-recurring-list li { align-items: stretch; flex-direction: column; }
+  .hideout-recurring-list li button { width: 100%; }
+}
+
 .hideout-habits > summary {
   display: flex;
   min-height: 54px;
