@@ -144,7 +144,7 @@ ON CONFLICT (legacy_recurrence_id) DO NOTHING;
 -- Move unfinished generated routine Tasks out of the active Task domain. Their
 -- rows remain archived and linked to the legacy recurrence for history.
 UPDATE quests q
-SET archived_at=COALESCE(q.archived_at,now()),updated_at=now(),version=version+1
+SET archived_at=COALESCE(q.archived_at,now()),updated_at=now(),version=q.version+1
 FROM recurrences r
 WHERE r.owner_key=q.owner_key AND r.id=q.recurrence_id
   AND r.mode='quest' AND r.state='active'
