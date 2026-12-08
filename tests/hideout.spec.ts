@@ -12,6 +12,69 @@ async function expectNoOverflow(page: Page) {
 }
 
 test.describe("M2-04 live Hideout", () => {
+  test("places the optional Habits disclosure before This Week and remembers its state", async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      localStorage.removeItem("momentum.hideout.habits.open"),
+    );
+    await page.goto("/");
+    const habits = page.locator("details.hideout-habits");
+    await expect(habits).toHaveAttribute("open", "");
+    await expect(habits.getByRole("heading", { name: "Habits" })).toBeVisible();
+    const order = await page.evaluate(() => {
+      const tracker = document.querySelector(".hideout-habits");
+      const weekly = document.querySelector("#weekly-shortlist");
+      return Boolean(
+        tracker &&
+        weekly &&
+        tracker.compareDocumentPosition(weekly) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    });
+    expect(order).toBe(true);
+
+    await habits.locator("summary").click();
+    await expect(habits).not.toHaveAttribute("open");
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          localStorage.getItem("momentum.hideout.habits.open"),
+        ),
+      )
+      .toBe("false");
+    await page.reload();
+    await expect(page.locator("details.hideout-habits")).not.toHaveAttribute(
+      "open",
+    );
+  });
+
+  test("creates a habit, toggles today's check-in, and archives it reversibly", async ({
+    page,
+  }) => {
+    const name = `Habit check ${Date.now()}`;
+    await page.goto("/");
+    await page.getByRole("button", { name: "Add habit" }).click();
+    await page.getByLabel("Habit name").fill(name);
+    await page.getByRole("button", { name: "Create habit" }).click();
+
+    const group = page.getByRole("group", {
+      name: new RegExp(`${name} check-ins for`),
+    });
+    const today = group.locator(".hideout-habit-day.is-today");
+    await expect(today).toBeEnabled();
+    await today.click();
+    await expect(today).toHaveAttribute("aria-pressed", "true");
+    await expect(today).toBeEnabled();
+    await today.click();
+    await expect(today).toHaveAttribute("aria-pressed", "false");
+
+    await page.getByRole("button", { name: `Archive ${name}` }).click();
+    await page.getByText("Archived habits (1)").click();
+    await page.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(group).toBeVisible();
+  });
+
   test("starts with actionable work and keeps Settings directly reachable", async ({
     page,
   }) => {

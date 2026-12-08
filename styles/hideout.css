@@ -77,6 +77,347 @@
   max-width: 780px;
 }
 
+.hideout-habits {
+  max-width: 780px;
+  margin-block-end: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.hideout-habits > summary {
+  display: flex;
+  min-height: 54px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.hideout-habits > summary::-webkit-details-marker {
+  display: none;
+}
+
+.hideout-habits > summary > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 140ms ease;
+}
+
+.hideout-habits[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.hideout-habits > summary h2 {
+  margin: 0;
+  font: 700 20px/1.2 var(--serif);
+}
+
+.hideout-habits-content {
+  display: grid;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.hideout-habits-toolbar,
+.hideout-habit-title,
+.hideout-habit-actions,
+.hideout-habit-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hideout-habits-toolbar p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.hideout-habits-toolbar button,
+.hideout-habit-actions button,
+.hideout-habit-form-actions button,
+.hideout-habits-archived button {
+  min-height: 44px;
+}
+
+.hideout-habits-toolbar button,
+.hideout-habit-actions button,
+.hideout-habit-form-actions button,
+.hideout-habits-archived button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.hideout-habits-list {
+  min-width: 0;
+}
+
+.hideout-habits-days,
+.hideout-habit {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 1.9fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.hideout-habits-days {
+  padding: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  text-align: center;
+}
+
+.hideout-habit-name-label {
+  text-align: left;
+}
+
+.hideout-habits-days-grid,
+.hideout-habit-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.hideout-habits-days-grid > span {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.hideout-habits-days-grid small {
+  font-size: 0.72rem;
+}
+
+.hideout-habit {
+  min-height: 60px;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.hideout-habit-title {
+  min-width: 0;
+}
+
+.hideout-habit-title > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hideout-habit-actions {
+  flex: 0 0 auto;
+}
+
+.hideout-habit-actions .text-button {
+  padding-inline: 6px;
+}
+
+.hideout-habit-day {
+  display: grid;
+  min-width: 0;
+  min-height: 44px;
+  place-items: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hideout-habit-day:hover:not(:disabled),
+.hideout-habit-day:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.hideout-habit-day:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.hideout-habit-day-mark {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+
+.hideout-habit-day-date {
+  display: none;
+}
+
+.hideout-habit-day.is-today .hideout-habit-day-mark {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+
+.hideout-habit-day.is-complete {
+  color: var(--text);
+}
+
+.hideout-habit-day.is-complete .hideout-habit-day-mark {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--ink, #171714);
+}
+
+.hideout-habit-day.is-pending .hideout-habit-day-mark {
+  border-style: dashed;
+}
+
+.hideout-habit-day.has-conflict .hideout-habit-day-mark {
+  border-color: var(--danger, #c87567);
+}
+
+.hideout-habit-sync,
+.hideout-habits-sync,
+.hideout-habits-notice,
+.hideout-habits-error,
+.hideout-habits-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.hideout-habits-error {
+  color: var(--danger, #c87567);
+}
+
+.hideout-habit-form {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.hideout-habit-form h3 {
+  margin: 0;
+  font: 700 18px/1.25 var(--serif);
+}
+
+.hideout-habit-form > label {
+  display: grid;
+  gap: 6px;
+}
+
+.hideout-habit-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hideout-habit-form legend {
+  margin-block-end: 6px;
+}
+
+.hideout-habit-schedule {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.hideout-habit-schedule label {
+  display: grid;
+  min-height: 44px;
+  place-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.hideout-habit-schedule input {
+  accent-color: var(--gold);
+}
+
+.hideout-habit-form-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.hideout-habits-archived {
+  border-top: 1px solid var(--line);
+}
+
+.hideout-habits-archived > summary {
+  min-height: 44px;
+  padding-block: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hideout-habits-archived ul {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.hideout-habits-archived li {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 680px) {
+  .hideout-habits > summary {
+    min-height: 50px;
+    padding-inline: 12px;
+  }
+
+  .hideout-habits-content {
+    padding-inline: 12px;
+  }
+
+  .hideout-habits-days {
+    display: none;
+  }
+
+  .hideout-habit {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .hideout-habit-days {
+    gap: 1px;
+  }
+
+  .hideout-habit-day {
+    padding: 2px;
+  }
+
+  .hideout-habit-day-date {
+    display: block;
+    font-size: 0.62rem;
+    line-height: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hideout-habits > summary > svg {
+    transition: none;
+  }
+}
+
 .hideout-week-heading {
   display: flex;
   align-items: center;

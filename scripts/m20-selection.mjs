@@ -105,6 +105,7 @@ function profileDescriptor(profile) {
 async function recoveryProfileGroups({
   movementReview = false,
   legacyCompanionHarness = false,
+  includeHabits = false,
 } = {}) {
   const [workspace, family, history, review] = await Promise.all([
     import("./m20-profile-workspace.mjs"),
@@ -112,8 +113,13 @@ async function recoveryProfileGroups({
     import("./m20-profile-history.mjs"),
     import("./m20-profile-review.mjs"),
   ]);
+  const selectedWorkspaceProfiles = includeHabits
+    ? workspace.workspaceProfiles
+    : workspace.workspaceProfiles.filter(
+        (entry) => !["habits", "habit_check_ins"].includes(entry.table),
+      );
   const workspaceProfiles = movementReview
-    ? workspace.workspaceProfiles.map((entry) =>
+    ? selectedWorkspaceProfiles.map((entry) =>
         entry.table === "content_items"
           ? {
               ...entry,
@@ -128,7 +134,7 @@ async function recoveryProfileGroups({
             }
           : entry,
       )
-    : workspace.workspaceProfiles;
+    : selectedWorkspaceProfiles;
   const portableWorkspaceProfiles = legacyCompanionHarness
     ? workspaceProfiles.map((entry) =>
         entry.table === "agents"
@@ -148,7 +154,9 @@ async function recoveryProfileGroups({
       id: workspace.WORKSPACE_PROFILE_ID,
       version: legacyCompanionHarness
         ? workspace.WORKSPACE_PROFILE_VERSION - 1
-        : workspace.WORKSPACE_PROFILE_VERSION,
+        : includeHabits
+          ? workspace.HABIT_WORKSPACE_PROFILE_VERSION
+          : workspace.WORKSPACE_PROFILE_VERSION,
       profiles: portableWorkspaceProfiles,
     },
     {
@@ -176,6 +184,7 @@ export async function recoveryProfileContract({
   acceptedImport = false,
   movementReview = false,
   legacyCompanionHarness = false,
+  includeHabits = false,
 } = {}) {
   if (collection && acceptedImport)
     throw new Error(
@@ -186,6 +195,7 @@ export async function recoveryProfileContract({
   const groups = await recoveryProfileGroups({
     movementReview,
     legacyCompanionHarness,
+    includeHabits,
   });
   const profiles = groups.flatMap(({ profiles }) => profiles);
   const legacyRegistry = makeRecoveryRegistry(profiles);
@@ -310,6 +320,7 @@ export async function supportsBundleMigrations(source) {
     "0076_retire_library_metadata",
     "0077_workspace_assistant",
     "0078_sunday_week_boundary",
+    "0079_habits",
   ]) {
     const index = expected.indexOf(migration);
     if (
@@ -654,22 +665,37 @@ export async function validateSelectedBundle(bundleDirectory) {
   const movementReview = Boolean(
     selection.reviewItemIds || selection.reviewSourceIds,
   );
+  const includeHabits = Boolean(selection.habitIds);
+  if (includeHabits && !manifest.sourceMigrations.includes("0079_habits"))
+    throw new Error("habit recovery requires the 0079_habits migration");
   if (acceptedImport) {
     acceptedImportSelection(selection);
     const expected = await expectedMigrations();
     const sourceMigrations = canonicalJson(manifest.sourceMigrations);
     const currentMigrations = canonicalJson(expected);
+    // Habit rows use their own additive profile version and require the habit
+    // migration, while older accepted bundles remain valid before that suffix.
+    const withoutHabitTracking = canonicalJson(
+      expected.slice(0, expected.indexOf("0079_habits")),
+    );
     // Weekly operational state is intentionally omitted from portable bundles.
     // A bundle written at the 0077 boundary remains valid after the week-key
     // rebase because the selected recovery profile does not restore those rows.
-    const withoutSundayWeekBoundary = canonicalJson(expected.slice(0, -1));
+    const withoutSundayWeekBoundary = canonicalJson(
+      expected.slice(0, expected.indexOf("0078_sunday_week_boundary")),
+    );
     // Workspace Assistant is also omitted from portable bundles.
-    const withoutWorkspaceAssistant = canonicalJson(expected.slice(0, -2));
+    const withoutWorkspaceAssistant = canonicalJson(
+      expected.slice(0, expected.indexOf("0077_workspace_assistant")),
+    );
     // Preserve the pre-0076 compatibility boundary separately: those bundles
     // also omit the Library metadata retirement migration.
-    const withoutLibraryRetirement = canonicalJson(expected.slice(0, -3));
+    const withoutLibraryRetirement = canonicalJson(
+      expected.slice(0, expected.indexOf("0076_retire_library_metadata")),
+    );
     if (
       sourceMigrations !== currentMigrations &&
+      sourceMigrations !== withoutHabitTracking &&
       sourceMigrations !== withoutSundayWeekBoundary &&
       sourceMigrations !== withoutWorkspaceAssistant &&
       !(
@@ -691,6 +717,7 @@ export async function validateSelectedBundle(bundleDirectory) {
     collection,
     acceptedImport,
     movementReview,
+    includeHabits,
   });
   let validatedProfile = profile;
   let legacyCompanionHarness = false;
@@ -704,6 +731,7 @@ export async function validateSelectedBundle(bundleDirectory) {
       acceptedImport,
       movementReview,
       legacyCompanionHarness: true,
+      includeHabits,
     });
     const legacyFamily = acceptedImport
       ? "acceptedImport"
@@ -833,6 +861,7 @@ export async function exportSelectedBundle({
     movementReview: Boolean(
       selection.reviewItemIds || selection.reviewSourceIds,
     ),
+    includeHabits: Boolean(selection.habitIds),
   });
   const { registry } = profile;
   const sql = postgres(databaseUrl, {

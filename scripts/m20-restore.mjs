@@ -40,6 +40,7 @@ const RESTORE_ORDER = [
   "artifact",
   "note_relation",
 ];
+const HABIT_RESTORE_ORDER = ["habit", "habit_check_in"];
 
 const EXPECTED_CORE_MIGRATIONS = Array.from(
   { length: 17 },
@@ -115,6 +116,7 @@ const EXPECTED_PUBLIC_TABLES = [
   "workstation_requests",
   "workstation_runners",
 ];
+const HABIT_PUBLIC_TABLES = ["habits", "habit_check_ins"];
 const MOVEMENT_PUBLIC_TABLES = [
   ...EXPECTED_PUBLIC_TABLES,
   "assistant_requests",
@@ -226,257 +228,284 @@ function number(value) {
 function mapDbRows(type, rows, { includeGrouping = false } = {}) {
   return rows.map((row) => {
     const record =
-      type === "content_item"
+      type === "habit"
         ? {
             id: String(row.id),
             requestId: String(row.request_id),
-            kind: String(row.kind),
             title: String(row.title),
-            body: String(row.body),
-            originalUrl:
-              row.original_url == null ? null : String(row.original_url),
-            originalBody:
-              row.original_body == null ? null : String(row.original_body),
-            tags: row.tags ?? [],
-            status: String(row.status),
-            capturedAt: iso(row.captured_at),
+            weekdays: (row.weekdays ?? []).map(String),
+            state: String(row.state),
             archivedAt: iso(row.archived_at),
             createdAt: iso(row.created_at),
             updatedAt: iso(row.updated_at),
             version: number(row.version),
           }
-        : type === "project"
+        : type === "habit_check_in"
           ? {
               id: String(row.id),
-              requestId: String(row.request_id),
-              name: String(row.name),
-              description: String(row.description),
-              state: String(row.state),
-              archivedFromState:
-                row.archived_from_state == null
-                  ? null
-                  : String(row.archived_from_state),
-              lastDecision: String(row.last_decision),
-              nextAction: String(row.next_action),
-              checkpointAt: iso(row.checkpoint_at),
-              ...(row.resume_quest_id
-                ? { resumeQuestId: String(row.resume_quest_id) }
-                : {}),
+              habitId: String(row.habit_id),
+              checkInDate: String(row.check_in_date),
+              completed: Boolean(row.completed),
               createdAt: iso(row.created_at),
               updatedAt: iso(row.updated_at),
               version: number(row.version),
             }
-          : type === "milestone"
+          : type === "content_item"
             ? {
                 id: String(row.id),
                 requestId: String(row.request_id),
-                projectId: String(row.project_id),
+                kind: String(row.kind),
                 title: String(row.title),
-                position: number(row.position),
-                completedAt: iso(row.completed_at),
+                body: String(row.body),
+                originalUrl:
+                  row.original_url == null ? null : String(row.original_url),
+                originalBody:
+                  row.original_body == null ? null : String(row.original_body),
+                tags: row.tags ?? [],
+                status: String(row.status),
+                capturedAt: iso(row.captured_at),
+                archivedAt: iso(row.archived_at),
+                createdAt: iso(row.created_at),
+                updatedAt: iso(row.updated_at),
                 version: number(row.version),
               }
-            : type === "quest"
+            : type === "project"
               ? {
                   id: String(row.id),
                   requestId: String(row.request_id),
-                  projectId:
-                    row.project_id == null ? null : String(row.project_id),
-                  title: String(row.title),
-                  notes: String(row.notes),
-                  estimateMinutes:
-                    row.estimate_minutes == null
+                  name: String(row.name),
+                  description: String(row.description),
+                  state: String(row.state),
+                  archivedFromState:
+                    row.archived_from_state == null
                       ? null
-                      : number(row.estimate_minutes),
-                  status: String(row.status),
-                  blockedReason:
-                    row.blocked_reason == null
-                      ? null
-                      : String(row.blocked_reason),
-                  sourceItemId:
-                    row.source_item_id == null
-                      ? null
-                      : String(row.source_item_id),
+                      : String(row.archived_from_state),
+                  lastDecision: String(row.last_decision),
+                  nextAction: String(row.next_action),
+                  checkpointAt: iso(row.checkpoint_at),
+                  ...(row.resume_quest_id
+                    ? { resumeQuestId: String(row.resume_quest_id) }
+                    : {}),
                   createdAt: iso(row.created_at),
                   updatedAt: iso(row.updated_at),
                   version: number(row.version),
-                  ...(includeGrouping
-                    ? {
-                        parentQuestId:
-                          row.parent_quest_id == null
-                            ? null
-                            : String(row.parent_quest_id),
-                        milestoneId:
-                          row.milestone_id == null
-                            ? null
-                            : String(row.milestone_id),
-                      }
-                    : {}),
                 }
-              : type === "quest_prerequisite"
+              : type === "milestone"
                 ? {
                     id: String(row.id),
                     requestId: String(row.request_id),
                     projectId: String(row.project_id),
-                    questId: String(row.quest_id),
-                    prerequisiteQuestId: String(row.prerequisite_quest_id),
+                    title: String(row.title),
+                    position: number(row.position),
+                    completedAt: iso(row.completed_at),
                     version: number(row.version),
-                    createdAt: iso(row.created_at),
-                    removedAt: iso(row.removed_at),
-                    removeRequestId:
-                      row.remove_request_id == null
-                        ? null
-                        : String(row.remove_request_id),
                   }
-                : type === "source_link"
-                  ? row.target_type === "project"
-                    ? {
-                        id: `project:${row.project_id}:item:${row.item_id}`,
-                        targetType: "project",
-                        targetId: String(row.project_id),
-                        itemId: String(row.item_id),
-                        createdAt: iso(row.created_at),
-                      }
-                    : {
-                        id: `quest:${row.quest_id}:item:${row.item_id}`,
-                        targetType: "quest",
-                        targetId: String(row.quest_id),
-                        itemId: String(row.item_id),
-                        createdAt: iso(row.created_at),
-                      }
-                  : type === "project_event"
+                : type === "quest"
+                  ? {
+                      id: String(row.id),
+                      requestId: String(row.request_id),
+                      projectId:
+                        row.project_id == null ? null : String(row.project_id),
+                      title: String(row.title),
+                      notes: String(row.notes),
+                      estimateMinutes:
+                        row.estimate_minutes == null
+                          ? null
+                          : number(row.estimate_minutes),
+                      status: String(row.status),
+                      blockedReason:
+                        row.blocked_reason == null
+                          ? null
+                          : String(row.blocked_reason),
+                      sourceItemId:
+                        row.source_item_id == null
+                          ? null
+                          : String(row.source_item_id),
+                      createdAt: iso(row.created_at),
+                      updatedAt: iso(row.updated_at),
+                      version: number(row.version),
+                      ...(includeGrouping
+                        ? {
+                            parentQuestId:
+                              row.parent_quest_id == null
+                                ? null
+                                : String(row.parent_quest_id),
+                            milestoneId:
+                              row.milestone_id == null
+                                ? null
+                                : String(row.milestone_id),
+                          }
+                        : {}),
+                    }
+                  : type === "quest_prerequisite"
                     ? {
                         id: String(row.id),
+                        requestId: String(row.request_id),
                         projectId: String(row.project_id),
-                        eventType: String(row.event_type),
-                        payload: row.payload,
+                        questId: String(row.quest_id),
+                        prerequisiteQuestId: String(row.prerequisite_quest_id),
+                        version: number(row.version),
                         createdAt: iso(row.created_at),
+                        removedAt: iso(row.removed_at),
+                        removeRequestId:
+                          row.remove_request_id == null
+                            ? null
+                            : String(row.remove_request_id),
                       }
-                    : type === "attempt"
-                      ? {
-                          id: String(row.id),
-                          requestId: String(row.request_id),
-                          previousRunId:
-                            row.previous_run_id == null
-                              ? null
-                              : String(row.previous_run_id),
-                          runKind: String(row.run_kind),
-                          questId:
-                            row.quest_id == null ? null : String(row.quest_id),
-                          contentItemId:
-                            row.content_item_id == null
-                              ? null
-                              : String(row.content_item_id),
-                          agentId: String(row.agent_id),
-                          scenario: String(row.scenario),
-                          status: String(row.status),
-                          reviewState:
-                            row.review_state == null
-                              ? null
-                              : String(row.review_state),
-                          adapterId: String(row.adapter_id),
-                          model: row.model == null ? null : String(row.model),
-                          harnessVersion:
-                            row.harness_version == null
-                              ? null
-                              : String(row.harness_version),
-                          scope: row.scope,
-                          reviewDecisions: [],
-                          version: number(row.version),
-                          createdAt: iso(row.created_at),
-                          updatedAt: iso(row.updated_at),
-                          startedAt: iso(row.started_at),
-                          finishedAt: iso(row.finished_at),
-                        }
-                      : type === "run_event"
+                    : type === "source_link"
+                      ? row.target_type === "project"
                         ? {
-                            id: String(row.id),
-                            runId: String(row.run_id),
-                            sequence: number(row.sequence),
-                            type: String(row.type),
-                            payload: row.payload,
-                            requestId:
-                              row.request_id == null
-                                ? null
-                                : String(row.request_id),
+                            id: `project:${row.project_id}:item:${row.item_id}`,
+                            targetType: "project",
+                            targetId: String(row.project_id),
+                            itemId: String(row.item_id),
                             createdAt: iso(row.created_at),
                           }
-                        : type === "attachment"
+                        : {
+                            id: `quest:${row.quest_id}:item:${row.item_id}`,
+                            targetType: "quest",
+                            targetId: String(row.quest_id),
+                            itemId: String(row.item_id),
+                            createdAt: iso(row.created_at),
+                          }
+                      : type === "project_event"
+                        ? {
+                            id: String(row.id),
+                            projectId: String(row.project_id),
+                            eventType: String(row.event_type),
+                            payload: row.payload,
+                            createdAt: iso(row.created_at),
+                          }
+                        : type === "attempt"
                           ? {
                               id: String(row.id),
-                              contentItemId: String(row.content_item_id),
-                              sourceKey: String(row.source_key),
-                              originalReference: String(row.original_reference),
-                              sourceMediaType:
-                                row.source_media_type == null
+                              requestId: String(row.request_id),
+                              previousRunId:
+                                row.previous_run_id == null
                                   ? null
-                                  : String(row.source_media_type),
-                              detectedMediaType: String(
-                                row.detected_media_type,
-                              ),
-                              checksumSha256: String(row.checksum_sha256),
-                              byteSize: number(row.byte_size),
-                              position: number(row.position),
-                              caption:
-                                row.caption == null
+                                  : String(row.previous_run_id),
+                              runKind: String(row.run_kind),
+                              questId:
+                                row.quest_id == null
                                   ? null
-                                  : String(row.caption),
-                              version: number(row.version ?? 1),
+                                  : String(row.quest_id),
+                              contentItemId:
+                                row.content_item_id == null
+                                  ? null
+                                  : String(row.content_item_id),
+                              agentId: String(row.agent_id),
+                              scenario: String(row.scenario),
+                              status: String(row.status),
+                              reviewState:
+                                row.review_state == null
+                                  ? null
+                                  : String(row.review_state),
+                              adapterId: String(row.adapter_id),
+                              model:
+                                row.model == null ? null : String(row.model),
+                              harnessVersion:
+                                row.harness_version == null
+                                  ? null
+                                  : String(row.harness_version),
+                              scope: row.scope,
+                              reviewDecisions: [],
+                              version: number(row.version),
+                              createdAt: iso(row.created_at),
+                              updatedAt: iso(row.updated_at),
+                              startedAt: iso(row.started_at),
+                              finishedAt: iso(row.finished_at),
                             }
-                          : type === "note_relation"
+                          : type === "run_event"
                             ? {
                                 id: String(row.id),
-                                requestId: String(row.request_id),
-                                callerId: String(row.caller_id),
-                                importId:
-                                  row.import_id == null
-                                    ? null
-                                    : String(row.import_id),
-                                sourceItemId: String(row.source_item_id),
-                                sourceVersion: number(row.source_version),
-                                sourceChecksum: String(
-                                  row.source_checksum,
-                                ).toLowerCase(),
-                                occurrenceLocator: String(
-                                  row.occurrence_locator,
-                                ),
-                                rawTarget: String(row.raw_target),
-                                rawFragment:
-                                  row.raw_fragment == null
-                                    ? null
-                                    : String(row.raw_fragment),
-                                rawLabel:
-                                  row.raw_label == null
-                                    ? null
-                                    : String(row.raw_label),
-                                relationType: String(row.relation_type),
-                                targetItemId:
-                                  row.target_item_id == null
-                                    ? null
-                                    : String(row.target_item_id),
-                                targetStatus: String(row.target_status),
-                                anchorStatus: String(row.anchor_status),
-                                targetCandidateIds: (
-                                  row.target_candidate_ids ?? []
-                                ).map((id) => String(id)),
-                                relationStatus: String(row.relation_status),
-                                retiredAt: iso(row.retired_at),
-                                createdAt: iso(row.created_at),
-                                updatedAt: iso(row.updated_at),
-                                version: number(row.version),
-                              }
-                            : {
-                                id: String(row.id),
                                 runId: String(row.run_id),
-                                body: String(row.body),
-                                bodySha256: String(row.checksum),
+                                sequence: number(row.sequence),
+                                type: String(row.type),
+                                payload: row.payload,
+                                requestId:
+                                  row.request_id == null
+                                    ? null
+                                    : String(row.request_id),
                                 createdAt: iso(row.created_at),
-                                provenance: {
-                                  sources: [],
-                                  citations: [],
-                                  unknownMarkers: [],
-                                },
-                              };
+                              }
+                            : type === "attachment"
+                              ? {
+                                  id: String(row.id),
+                                  contentItemId: String(row.content_item_id),
+                                  sourceKey: String(row.source_key),
+                                  originalReference: String(
+                                    row.original_reference,
+                                  ),
+                                  sourceMediaType:
+                                    row.source_media_type == null
+                                      ? null
+                                      : String(row.source_media_type),
+                                  detectedMediaType: String(
+                                    row.detected_media_type,
+                                  ),
+                                  checksumSha256: String(row.checksum_sha256),
+                                  byteSize: number(row.byte_size),
+                                  position: number(row.position),
+                                  caption:
+                                    row.caption == null
+                                      ? null
+                                      : String(row.caption),
+                                  version: number(row.version ?? 1),
+                                }
+                              : type === "note_relation"
+                                ? {
+                                    id: String(row.id),
+                                    requestId: String(row.request_id),
+                                    callerId: String(row.caller_id),
+                                    importId:
+                                      row.import_id == null
+                                        ? null
+                                        : String(row.import_id),
+                                    sourceItemId: String(row.source_item_id),
+                                    sourceVersion: number(row.source_version),
+                                    sourceChecksum: String(
+                                      row.source_checksum,
+                                    ).toLowerCase(),
+                                    occurrenceLocator: String(
+                                      row.occurrence_locator,
+                                    ),
+                                    rawTarget: String(row.raw_target),
+                                    rawFragment:
+                                      row.raw_fragment == null
+                                        ? null
+                                        : String(row.raw_fragment),
+                                    rawLabel:
+                                      row.raw_label == null
+                                        ? null
+                                        : String(row.raw_label),
+                                    relationType: String(row.relation_type),
+                                    targetItemId:
+                                      row.target_item_id == null
+                                        ? null
+                                        : String(row.target_item_id),
+                                    targetStatus: String(row.target_status),
+                                    anchorStatus: String(row.anchor_status),
+                                    targetCandidateIds: (
+                                      row.target_candidate_ids ?? []
+                                    ).map((id) => String(id)),
+                                    relationStatus: String(row.relation_status),
+                                    retiredAt: iso(row.retired_at),
+                                    createdAt: iso(row.created_at),
+                                    updatedAt: iso(row.updated_at),
+                                    version: number(row.version),
+                                  }
+                                : {
+                                    id: String(row.id),
+                                    runId: String(row.run_id),
+                                    body: String(row.body),
+                                    bodySha256: String(row.checksum),
+                                    createdAt: iso(row.created_at),
+                                    provenance: {
+                                      sources: [],
+                                      citations: [],
+                                      unknownMarkers: [],
+                                    },
+                                  };
     return { type, id: record.id, record };
   });
 }
@@ -768,8 +797,14 @@ export async function buildRestorePlan(bundleDirectory) {
     includeRecords: true,
   });
   const rows = sanitizeRetiredLibraryMetadataRows(validated.rows);
+  const habits = rows.some(
+    (row) => row.type === "habit" || row.type === "habit_check_in",
+  );
+  const restoreOrder = habits
+    ? [...HABIT_RESTORE_ORDER, ...RESTORE_ORDER]
+    : RESTORE_ORDER;
   const unsupported = rows.filter(
-    (row) => !RESTORE_ORDER.includes(row.type) && row.type !== "attachment",
+    (row) => !restoreOrder.includes(row.type) && row.type !== "attachment",
   );
   if (unsupported.length)
     throw new Error(`unsupported restore record type: ${unsupported[0].type}`);
@@ -833,28 +868,30 @@ export async function buildRestorePlan(bundleDirectory) {
       reason:
         "media source references include provenance that the current destination schema cannot persist losslessly",
     }));
-  const orderedRows = RESTORE_ORDER.flatMap((type) => {
-    const typeRows = grouped(rows, type);
-    if (type === "attempt") return sortAttempts(typeRows);
-    if (
-      type === "quest" &&
-      typeRows.some((row) => row.record.parentQuestId !== undefined)
-    )
-      return sortQuests(typeRows);
-    if (type === "note_relation")
-      return [...typeRows].sort(byNoteRelationOccurrence);
-    return [...typeRows].sort((a, b) =>
-      type === "project_event"
-        ? a.record.projectId.localeCompare(b.record.projectId) ||
-          a.record.createdAt.localeCompare(b.record.createdAt) ||
-          byStableId(a, b)
-        : type === "run_event"
-          ? a.record.runId.localeCompare(b.record.runId) ||
-            a.record.sequence - b.record.sequence ||
+  const orderedRows = restoreOrder
+    .flatMap((type) => {
+      const typeRows = grouped(rows, type);
+      if (type === "attempt") return sortAttempts(typeRows);
+      if (
+        type === "quest" &&
+        typeRows.some((row) => row.record.parentQuestId !== undefined)
+      )
+        return sortQuests(typeRows);
+      if (type === "note_relation")
+        return [...typeRows].sort(byNoteRelationOccurrence);
+      return [...typeRows].sort((a, b) =>
+        type === "project_event"
+          ? a.record.projectId.localeCompare(b.record.projectId) ||
+            a.record.createdAt.localeCompare(b.record.createdAt) ||
             byStableId(a, b)
-          : byStableId(a, b),
-    );
-  }).filter((row) => row.type !== "companion");
+          : type === "run_event"
+            ? a.record.runId.localeCompare(b.record.runId) ||
+              a.record.sequence - b.record.sequence ||
+              byStableId(a, b)
+            : byStableId(a, b),
+      );
+    })
+    .filter((row) => row.type !== "companion");
   return {
     bundle: validated.bundle,
     manifest: validated.manifest,
@@ -865,6 +902,8 @@ export async function buildRestorePlan(bundleDirectory) {
     unsupportedMediaAttachments,
     grouping,
     noteRelations,
+    habits,
+    restoreOrder,
     counts: validated.counts,
   };
 }
@@ -927,7 +966,7 @@ export async function dryRunRestore(bundleDirectory) {
     counts: plan.counts,
     grouping: plan.grouping,
     noteRelations: plan.noteRelations,
-    restoreOrder: RESTORE_ORDER,
+    restoreOrder: plan.restoreOrder,
     pendingAttachments: plan.pendingAttachments,
     unsupportedMediaAttachments: plan.unsupportedMediaAttachments,
     mediaAttachments: plan.mediaAttachments.map((row) => ({
@@ -1068,6 +1107,7 @@ export async function assertDisposableDestination(
     generalistRunIdentity,
     libraryMetadataRetirement,
     workspaceAssistant,
+    habitTracking,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1209,6 +1249,7 @@ export async function assertDisposableDestination(
       canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]) ||
     canonicalJson(baseMigrationIds) ===
       canonicalJson(coordinatorNoRecurrenceGalleryMigrationIds);
+  const hasHabitSchema = Boolean(habitTracking);
   if (recurrence && !hasRecurrenceSchema)
     throw new Error(
       "recurrence restore requires the exact disposable 0028 and 0036 migration set",
@@ -1254,7 +1295,8 @@ export async function assertDisposableDestination(
     !hasPeopleSchema &&
     !hasLedgerOrPortfolioSchema &&
     !hasCoordinatorSchema &&
-    !hasFollowUpSchema
+    !hasFollowUpSchema &&
+    !hasHabitSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -1321,6 +1363,7 @@ export async function assertDisposableDestination(
     ...(offlineOperationReceipts ? ["offline_operation_receipts"] : []),
     ...(crewProfilesAssets ? ["crew_assets", "crew_agent_assets"] : []),
     ...(workspaceAssistant ? ["workspace_assistant_turns"] : []),
+    ...(hasHabitSchema ? HABIT_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1688,10 +1731,14 @@ export async function assertDisposableDestination(
     hasNoteRelationsSchema,
     hasPortfolioSchema,
     hasFollowUpSchema,
+    hasHabitSchema,
   };
 }
 
-async function destinationCounts(tx, { includeNoteRelations = false } = {}) {
+async function destinationCounts(
+  tx,
+  { includeNoteRelations = false, includeHabits = false } = {},
+) {
   const [row] = await tx`
     SELECT
       (SELECT count(*) FROM content_items) AS content_items,
@@ -1713,6 +1760,14 @@ async function destinationCounts(tx, { includeNoteRelations = false } = {}) {
       SELECT count(*) AS note_relations FROM note_relations
     `;
     row.note_relations = relations.note_relations;
+  }
+  if (includeHabits) {
+    const [habits] = await tx`
+      SELECT
+        (SELECT count(*) FROM habits) +
+        (SELECT count(*) FROM habit_check_ins) AS habits
+    `;
+    row.habits = habits.habits;
   }
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [key, Number(value)]),
@@ -1760,9 +1815,27 @@ async function companionIdentity(tx, rows) {
 
 async function existingRows(
   tx,
-  { includeGrouping = false, includeNoteRelations = false } = {},
+  {
+    includeGrouping = false,
+    includeNoteRelations = false,
+    includeHabits = false,
+  } = {},
 ) {
   const rows = [];
+  if (includeHabits) {
+    rows.push(
+      ...mapDbRows(
+        "habit",
+        await tx`SELECT id,request_id,title,weekdays,state,to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM habits WHERE owner_key='local'`,
+      ),
+    );
+    rows.push(
+      ...mapDbRows(
+        "habit_check_in",
+        await tx`SELECT id,habit_id,check_in_date,completed,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM habit_check_ins WHERE owner_key='local'`,
+      ),
+    );
+  }
   rows.push(
     ...mapDbRows(
       "content_item",
@@ -1951,6 +2024,12 @@ function firstRowMismatch(expected, actual) {
 async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
   const r = row.record;
   switch (row.type) {
+    case "habit":
+      return tx`INSERT INTO habits(id,owner_key,request_id,title,weekdays,state,archived_at,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.title},${r.weekdays},${r.state},${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
+    case "habit_check_in":
+      return tx`INSERT INTO habit_check_ins(id,owner_key,habit_id,check_in_date,completed,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.habitId},${r.checkInDate}::date,${r.completed},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "content_item":
       return tx`INSERT INTO content_items(id,owner_key,request_id,kind,title,body,original_url,original_body,tags,status,captured_at,archived_at,created_at,updated_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.kind},${r.title},${r.body},${r.originalUrl},${r.originalBody},${r.tags},${r.status},${r.capturedAt}::text::timestamptz,${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
@@ -2156,6 +2235,8 @@ export async function restoreToDisposable({
     throw new Error(
       "note relation bundle requires the 0020_note_relations migration",
     );
+  if (plan.habits && !capabilities.hasHabitSchema)
+    throw new Error("habit bundle requires the 0079_habits migration");
   return state.begin(async (tx) => {
     await tx`
       SELECT pg_advisory_xact_lock(
@@ -2176,6 +2257,8 @@ export async function restoreToDisposable({
       throw new Error(
         "note relation bundle requires the 0020_note_relations migration",
       );
+    if (plan.habits && !destination.hasHabitSchema)
+      throw new Error("habit bundle requires the 0079_habits migration");
     const savedQuests = plan.rows.filter(
       ({ type, record }) => type === "project" && record.resumeQuestId,
     );
@@ -2191,10 +2274,12 @@ export async function restoreToDisposable({
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx, {
       includeNoteRelations: destination.hasNoteRelationsSchema,
+      includeHabits: destination.hasHabitSchema,
     });
     const projectedActual = await existingRows(tx, {
       includeGrouping: destination.hasGroupingSchema,
       includeNoteRelations: destination.hasNoteRelationsSchema,
+      includeHabits: destination.hasHabitSchema,
     });
     const groupedEdges = projectedActual.filter(
       (row) =>

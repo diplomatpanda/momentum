@@ -25,6 +25,8 @@ const domains: Record<string, string> = {
   weekly_week: "week",
   prompt: "prompt",
   product_workflow: "workflow",
+  habit: "habit",
+  habit_check_in: "habit_check_in",
 };
 const actions = new Set([
   "create",

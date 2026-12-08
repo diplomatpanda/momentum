@@ -411,6 +411,7 @@ test(
           "0076_retire_library_metadata",
           "0077_workspace_assistant",
           "0078_sunday_week_boundary",
+          "0079_habits",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

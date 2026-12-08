@@ -9,6 +9,7 @@ A private, single-user home for everything worth saving, doing, or delegating—
 - Capture thoughts, tasks, web links, GitHub repositories, videos, product comparisons, and research with almost no friction.
 - Come back to an old project after weeks and immediately see the last decision, what changed, and one useful next action.
 - Keep saved material searchable and rediscoverable without inbox-zero pressure.
+- Optionally track a few habits without turning daily life into a streak or quota system.
 - Organize flexible projects and tasks, including paused / someday work.
 - Assign actual tasks to named agents, supply scoped tools, monitor runs from desktop or phone, and approve their results.
 - Favor short work bursts, low-noise notifications, and visual progress.
@@ -33,6 +34,7 @@ A private, single-user home for everything worth saving, doing, or delegating—
 | Hideout | Home |
 | Task board | Individual work across projects |
 | Task | An individual action, with an optional project and quest |
+| Habit | An independent routine with its own scheduled days and dated check-ins |
 | Quest | A collection of tasks, with an optional project |
 | Crew / companion | Agent configuration |
 | Recruit | Enable an agent profile |

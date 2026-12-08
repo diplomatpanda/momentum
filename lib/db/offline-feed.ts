@@ -38,6 +38,8 @@ export const OFFLINE_KINDS = [
   "movement_review_source",
   "movement_review_item",
   "movement_review_conversion",
+  "habit",
+  "habit_check_in",
 ] as const;
 
 export type OfflineKind = (typeof OFFLINE_KINDS)[number];
@@ -560,6 +562,25 @@ function project(
           sourceContentItemId: String(row.source_content_item_id),
           createdAt: requiredIso(row.created_at),
         };
+      case "habit":
+        return {
+          id: String(row.id),
+          title: String(row.title),
+          weekdays: Array.isArray(row.weekdays) ? row.weekdays.map(String) : [],
+          state: String(row.state),
+          archivedAt: iso(row.archived_at),
+          createdAt: requiredIso(row.created_at),
+          updatedAt: requiredIso(row.updated_at),
+        };
+      case "habit_check_in":
+        return {
+          id: String(row.id),
+          habitId: String(row.habit_id),
+          checkInDate: String(row.check_in_date),
+          completed: boolValue(row.completed),
+          createdAt: requiredIso(row.created_at),
+          updatedAt: requiredIso(row.updated_at),
+        };
     }
   })();
   return { kind, id, version: Number(row.version ?? 1), data };
@@ -644,6 +665,10 @@ function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
       return sql`SELECT id,content_item_id,canonical_source_item_id,source_id,source_checksum,source_version,occurrence_key,position,raw_text,checked,unresolved_reference,state,archived_from_state,archived_at,created_at,updated_at,version FROM movement_review_items WHERE owner_key='local' AND id=${id}`;
     case "movement_review_conversion":
       return sql`SELECT id,review_item_id,target_kind,target_id,source_content_item_id,created_at,1 AS version FROM movement_review_conversions WHERE owner_key='local' AND id=${id}`;
+    case "habit":
+      return sql`SELECT id,title,weekdays,state,archived_at,created_at,updated_at,version FROM habits WHERE owner_key='local' AND id=${id}`;
+    case "habit_check_in":
+      return sql`SELECT id,habit_id,check_in_date,completed,created_at,updated_at,version FROM habit_check_ins WHERE owner_key='local' AND id=${id}`;
   }
 }
 
@@ -742,6 +767,10 @@ function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
       return sql`SELECT id,content_item_id,canonical_source_item_id,source_id,source_checksum,source_version,occurrence_key,position,raw_text,checked,unresolved_reference,state,archived_from_state,archived_at,created_at,updated_at,version FROM movement_review_items WHERE owner_key='local'`;
     case "movement_review_conversion":
       return sql`SELECT id,review_item_id,target_kind,target_id,source_content_item_id,created_at,1 AS version FROM movement_review_conversions WHERE owner_key='local'`;
+    case "habit":
+      return sql`SELECT id,title,weekdays,state,archived_at,created_at,updated_at,version FROM habits WHERE owner_key='local'`;
+    case "habit_check_in":
+      return sql`SELECT id,habit_id,check_in_date,completed,created_at,updated_at,version FROM habit_check_ins WHERE owner_key='local'`;
   }
 }
 

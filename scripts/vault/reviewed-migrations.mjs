@@ -33,6 +33,7 @@ export const LIBRARY_METADATA_RETIREMENT_MIGRATION =
   "0076_retire_library_metadata";
 export const WORKSPACE_ASSISTANT_MIGRATION = "0077_workspace_assistant";
 export const SUNDAY_WEEK_BOUNDARY_MIGRATION = "0078_sunday_week_boundary";
+export const HABIT_TRACKING_MIGRATION = "0079_habits";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -114,6 +115,7 @@ export function splitReviewedImportMigrations(migrations) {
     [[LIBRARY_METADATA_RETIREMENT_MIGRATION], "libraryMetadataRetirement"],
     [[WORKSPACE_ASSISTANT_MIGRATION], "workspaceAssistant"],
     [[SUNDAY_WEEK_BOUNDARY_MIGRATION], "sundayWeekBoundary"],
+    [[HABIT_TRACKING_MIGRATION], "habitTracking"],
   ];
   const applied = {};
   let offset = 0;

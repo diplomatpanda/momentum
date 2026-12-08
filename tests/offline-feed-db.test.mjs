@@ -128,3 +128,71 @@ test(
     );
   },
 );
+
+test(
+  "offline feed exposes habits and check-ins as separate safe records",
+  { skip: !runDb, timeout: 60_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase(
+      "momentum_offline_habits",
+      async ({ sql, url }) => {
+        process.env.DATABASE_URL = url;
+        const jiti = (await import("jiti")).createJiti(
+          fileURLToPath(import.meta.url),
+          {
+            alias: {
+              "server-only": fileURLToPath(
+                new URL("./fixtures/server-only-empty.mjs", import.meta.url),
+              ),
+            },
+          },
+        );
+        const { getOfflineRecord } = await jiti.import(
+          "../lib/db/offline-feed.ts",
+        );
+        const habitId = randomUUID();
+        const checkInId = randomUUID();
+        const requestId = randomUUID();
+        const now = new Date().toISOString();
+        await sql`
+          INSERT INTO habits
+            (id,owner_key,request_id,title,weekdays,state,version,created_at,updated_at)
+          VALUES
+            (${habitId},'local',${requestId},'Read','{MO,WE,FR}','active',1,${now},${now})`;
+        await sql`
+          INSERT INTO habit_check_ins
+            (id,owner_key,habit_id,check_in_date,completed,version,created_at,updated_at)
+          VALUES
+            (${checkInId},'local',${habitId},'2026-12-07',true,1,${now},${now})`;
+        const habit = await getOfflineRecord(sql, "habit", habitId);
+        assert.deepEqual(habit.data, {
+          id: habitId,
+          title: "Read",
+          weekdays: ["MO", "WE", "FR"],
+          state: "active",
+          archivedAt: null,
+          createdAt: habit.data.createdAt,
+          updatedAt: habit.data.updatedAt,
+        });
+        assert.equal(habit.data.ownerKey, undefined);
+        const checkIn = await getOfflineRecord(
+          sql,
+          "habit_check_in",
+          checkInId,
+        );
+        assert.deepEqual(checkIn.data, {
+          id: checkInId,
+          habitId,
+          checkInDate: "2026-12-07",
+          completed: true,
+          createdAt: checkIn.data.createdAt,
+          updatedAt: checkIn.data.updatedAt,
+        });
+        assert.equal(checkIn.data.ownerKey, undefined);
+        await sql.end({ timeout: 5 });
+      },
+    );
+  },
+);

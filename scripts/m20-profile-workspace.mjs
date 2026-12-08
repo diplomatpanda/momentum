@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 
 export const WORKSPACE_PROFILE_ID = "momentum.workspace";
 export const WORKSPACE_PROFILE_VERSION = 3;
+export const HABIT_WORKSPACE_PROFILE_VERSION = 4;
 
 const uuid = "uuid";
 const owner = "owner";
@@ -121,7 +122,59 @@ const semanticReferences = {
   agent_runs: selectedRunSources,
   portfolio_batch_receipts: portfolioReferences,
 };
+const habitWeekdays = new Set(["SU", "MO", "TU", "WE", "TH", "FR", "SA"]);
+const validHabit = (row) =>
+  localOwner(row) &&
+  row.title.trim().length > 0 &&
+  row.title.length <= 160 &&
+  row.weekdays.length >= 1 &&
+  row.weekdays.length <= 7 &&
+  row.weekdays.every((day) => habitWeekdays.has(day)) &&
+  new Set(row.weekdays).size === row.weekdays.length &&
+  Number.isInteger(row.version) &&
+  row.version > 0 &&
+  ((row.state === "active" && row.archived_at === null) ||
+    (row.state === "archived" && row.archived_at !== null));
+const validHabitCheckIn = (row) =>
+  localOwner(row) && Number.isInteger(row.version) && row.version > 0;
+
 export const workspaceProfiles = [
+  profile(
+    "habits",
+    ["id"],
+    {
+      id: uuid,
+      owner_key: owner,
+      request_id: uuid,
+      title: text,
+      weekdays: textArray,
+      state: text,
+      archived_at: `${timestamp}?`,
+      version: int,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+    [],
+    [child("habit_check_ins", ["habit_id"], ["id"])],
+    validHabit,
+  ),
+  profile(
+    "habit_check_ins",
+    ["id"],
+    {
+      id: uuid,
+      owner_key: owner,
+      habit_id: uuid,
+      check_in_date: date,
+      completed: bool,
+      version: int,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+    [ref(["owner_key", "habit_id"], "habits", ["owner_key", "id"])],
+    [],
+    validHabitCheckIn,
+  ),
   profile(
     "content_items",
     ["id"],
