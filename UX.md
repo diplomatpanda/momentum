@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Recurring Tasks, Scratch, Library, and Settings. Capture sits beside Assistant at the far right of the header at every width; the mobile bottom navigation contains only its six destinations. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Recurring, Scratch, Library, and Settings. Capture is an icon-only plus button beside Assistant at the far right of the header at every width, with the accessible name “Capture.” The mobile bottom navigation contains only its six destinations. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 

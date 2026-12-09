@@ -552,7 +552,7 @@ function NavIcon({ name }: { name: string }) {
 const navItems = [
   { href: "/", label: "Hideout", icon: "home" },
   { href: "/tasks", label: "Tasks", icon: "quests" },
-  { href: "/recurring-tasks", label: "Recurring Tasks", icon: "recurring" },
+  { href: "/recurring-tasks", label: "Recurring", icon: "recurring" },
   { href: "/scratch", label: "Scratch", icon: "scratch" },
   { href: "/library", label: "Library", icon: "library" },
   { href: "/settings", label: "Settings", icon: "settings" },
@@ -653,10 +653,11 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="capture-button top-capture"
+            aria-label="Capture"
+            title="Capture"
             onClick={openCapture}
           >
-            <Plus size={17} />
-            <span className="capture-label">Capture</span>
+            <Plus size={19} />
           </button>
         </div>
       </header>
