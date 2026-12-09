@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("primary navigation keeps Settings direct and has no More/Crew destination", async ({
+test("header keeps Settings direct and primary navigation has no More/Crew destination", async ({
   page,
 }) => {
   await page.goto("/");
@@ -8,7 +8,16 @@ test("primary navigation keeps Settings direct and has no More/Crew destination"
     .getByRole("complementary", { name: "Primary navigation" })
     .or(page.getByRole("navigation", { name: "Main navigation" }));
   await expect(
+    page.locator("header.topbar").getByRole("link", {
+      name: "Settings",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
     primary.getByRole("link", { name: "Settings", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    primary.getByRole("button", { name: "Capture", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("More", { exact: true })).toHaveCount(0);
   await expect(

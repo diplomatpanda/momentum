@@ -31,10 +31,10 @@ test("pages and open dialogs pass automated accessibility checks", async ({
 
 test("keyboard users can operate and leave dialogs", async ({ page }) => {
   await page.goto("/");
-  const opener = page
-    .locator("button:visible")
-    .filter({ hasText: /^(Capture|Quick capture)$/ })
-    .first();
+  const opener = page.getByRole("button", {
+    name: "Capture",
+    exact: true,
+  });
   await opener.focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
