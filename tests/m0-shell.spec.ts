@@ -40,7 +40,9 @@ async function expectFits(page: Page) {
   expect(bounds).toEqual({ documentFits: true, dialogFits: true });
 }
 
-test("primary navigation includes direct Settings", async ({ page }) => {
+test("header provides direct Settings while navigation provides Capture", async ({
+  page,
+}) => {
   await page.goto("/");
   await expect(
     page.getByRole("region", { name: "Camp navigation" }),
@@ -56,6 +58,12 @@ test("primary navigation includes direct Settings", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: "Settings", exact: true }),
   ).toHaveAttribute("href", "/settings");
+  await expect(
+    page
+      .getByRole("complementary", { name: "Primary navigation" })
+      .or(page.getByRole("navigation", { name: "Main navigation" }))
+      .getByRole("button", { name: "Capture", exact: true }),
+  ).toBeVisible();
 });
 
 test("Hideout camp shortcuts do not include Workshop", async ({ page }) => {
@@ -138,11 +146,7 @@ for (const width of widths) {
           })
           .toBe(true);
       }
-      await page
-        .locator("button:visible")
-        .filter({ hasText: /^(Capture|Quick capture)$/ })
-        .first()
-        .click();
+      await page.getByRole("button", { name: "Capture", exact: true }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await expectFits(page);
       await page.keyboard.press("Escape");

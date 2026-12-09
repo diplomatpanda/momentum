@@ -544,7 +544,7 @@ function NavIcon({ name }: { name: string }) {
   if (name === "quests") return <BookOpen {...props} />;
   if (name === "scratch") return <StickyNote {...props} />;
   if (name === "library") return <LibraryIcon {...props} />;
-  if (name === "settings") return <SettingsIcon {...props} />;
+  if (name === "capture") return <Plus {...props} />;
   if (name === "recurring") return <Check {...props} />;
   return <Home {...props} />;
 }
@@ -555,7 +555,6 @@ const navItems = [
   { href: "/recurring-tasks", label: "Recurring", icon: "recurring" },
   { href: "/scratch", label: "Scratch", icon: "scratch" },
   { href: "/library", label: "Library", icon: "library" },
-  { href: "/settings", label: "Settings", icon: "settings" },
 ];
 
 const utilitySections = new Map([
@@ -626,6 +625,15 @@ export function AppChrome({ children }: { children: ReactNode }) {
               </Link>
             );
           })}
+          <button
+            type="button"
+            className="nav-link capture-nav-button"
+            aria-label="Capture"
+            title="Capture"
+            onClick={openCapture}
+          >
+            <NavIcon name="capture" />
+          </button>
         </nav>
       </aside>
       <header className="topbar">
@@ -650,15 +658,15 @@ export function AppChrome({ children }: { children: ReactNode }) {
         </div>
         <div className="topbar-actions">
           <AssistantDrawer path={pathname} />
-          <button
-            type="button"
-            className="capture-button top-capture"
-            aria-label="Capture"
-            title="Capture"
-            onClick={openCapture}
+          <Link
+            href="/settings"
+            className={`topbar-settings ${pathname.startsWith("/settings") ? "active" : ""}`}
+            aria-label="Settings"
+            aria-current={pathname.startsWith("/settings") ? "page" : undefined}
           >
-            <Plus size={19} />
-          </button>
+            <SettingsIcon size={17} aria-hidden="true" />
+            <span>Settings</span>
+          </Link>
         </div>
       </header>
       <main className="main-content">{children}</main>
@@ -677,6 +685,15 @@ export function AppChrome({ children }: { children: ReactNode }) {
             </Link>
           );
         })}
+        <button
+          type="button"
+          className="bottom-link capture-nav-button"
+          aria-label="Capture"
+          title="Capture"
+          onClick={openCapture}
+        >
+          <NavIcon name="capture" />
+        </button>
       </nav>
     </div>
   );

@@ -1,28 +1,35 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("primary navigation", () => {
-  test("exposes Settings directly and retires More/Crew navigation", async ({
+  test("keeps Settings in the header and retires More/Crew navigation", async ({
     page,
   }) => {
     await page.goto("/");
     const primary = page
       .getByRole("complementary", { name: "Primary navigation" })
       .or(page.getByRole("navigation", { name: "Main navigation" }));
-    const settings = primary.getByRole("link", {
+    const settings = page.locator("header.topbar").getByRole("link", {
       name: "Settings",
       exact: true,
     });
     await expect(settings).toBeVisible();
+    await expect(
+      primary.getByRole("link", { name: "Settings", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      primary.getByRole("button", { name: "Capture", exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("More", { exact: true })).toHaveCount(0);
     await expect(
       page.getByRole("link", { name: "Crew", exact: true }),
     ).toHaveCount(0);
     await expect(settings).toHaveAttribute("href", "/settings");
     await settings.press("Enter");
+    await expect(page).toHaveURL(/\/settings$/);
     await expect(settings).toHaveAttribute("aria-current", "page");
   });
 
-  test("keeps capture beside assistant at the far right of the header", async ({
+  test("keeps Settings beside Assistant and Capture in the six nav slots", async ({
     page,
   }) => {
     for (const width of [1440, 1024, 768, 393, 320]) {
@@ -34,47 +41,58 @@ test.describe("primary navigation", () => {
         name: "Ask assistant",
         exact: true,
       });
-      const capture = topbar.getByRole("button", {
-        name: "Capture",
+      const settings = topbar.getByRole("link", {
+        name: "Settings",
         exact: true,
       });
       await expect(assistant).toBeVisible();
-      await expect(capture).toBeVisible();
-      await expect(capture).toHaveAttribute("aria-label", "Capture");
-      await expect(capture).toHaveText("");
-      await expect(capture.locator("svg")).toHaveCount(1);
+      await expect(settings).toBeVisible();
+      await expect(
+        topbar.getByRole("button", { name: "Capture", exact: true }),
+      ).toHaveCount(0);
 
       const assistantBox = await assistant.boundingBox();
-      const captureBox = await capture.boundingBox();
+      const settingsBox = await settings.boundingBox();
       const headerBox = await topbar.boundingBox();
       expect(assistantBox).not.toBeNull();
-      expect(captureBox).not.toBeNull();
+      expect(settingsBox).not.toBeNull();
       expect(headerBox).not.toBeNull();
       expect(
-        captureBox!.x - (assistantBox!.x + assistantBox!.width),
+        settingsBox!.x - (assistantBox!.x + assistantBox!.width),
       ).toBeGreaterThanOrEqual(0);
       expect(
-        captureBox!.x - (assistantBox!.x + assistantBox!.width),
+        settingsBox!.x - (assistantBox!.x + assistantBox!.width),
       ).toBeLessThan(24);
       expect(
-        headerBox!.x + headerBox!.width - captureBox!.x - captureBox!.width,
+        headerBox!.x + headerBox!.width - settingsBox!.x - settingsBox!.width,
       ).toBeLessThan(50);
 
       const nav = page.getByRole("navigation", { name: "Main navigation" });
+      const capture =
+        width < 1100
+          ? nav.getByRole("button", { name: "Capture", exact: true })
+          : page
+              .getByRole("complementary", { name: "Primary navigation" })
+              .getByRole("button", { name: "Capture", exact: true });
+
       if (width < 1100) {
         await expect(nav).toBeVisible();
-        const links = nav.locator(".bottom-link");
-        await expect(links).toHaveCount(6);
+        const items = nav.locator(".bottom-link");
+        await expect(items).toHaveCount(6);
+        await expect(items.last()).toHaveClass(/capture-nav-button/);
         await expect(nav.getByText("Recurring", { exact: true })).toBeVisible();
         await expect(
           nav.getByText("Recurring Tasks", { exact: true }),
         ).toHaveCount(0);
         await expect(nav.getByText("Capture", { exact: true })).toHaveCount(0);
-        const positions = await links.evaluateAll((items) =>
+        await expect(nav.getByRole("link", { name: "Settings" })).toHaveCount(
+          0,
+        );
+        const positions = await items.evaluateAll((items) =>
           items.map((item) => item.getBoundingClientRect().y),
         );
         expect(new Set(positions).size).toBe(1);
-        const labelHeights = await links
+        const labelHeights = await items
           .locator("span")
           .evaluateAll((items) =>
             items.map((item) => item.getBoundingClientRect().height),
@@ -84,8 +102,18 @@ test.describe("primary navigation", () => {
         ).toBeLessThan(0.5);
       } else {
         await expect(nav).toBeHidden();
+        const sidebar = page.getByRole("complementary", {
+          name: "Primary navigation",
+        });
+        await expect(sidebar.locator(".nav-link").last()).toHaveClass(
+          /capture-nav-button/,
+        );
       }
 
+      await expect(capture).toBeVisible();
+      await expect(capture).toHaveAttribute("aria-label", "Capture");
+      await expect(capture).toHaveText("");
+      await expect(capture.locator("svg")).toHaveCount(1);
       await capture.press("Enter");
       await expect(
         page.getByRole("dialog", { name: "Quick capture" }),

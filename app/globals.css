@@ -679,9 +679,14 @@ textarea:focus-visible {
   align-items: center;
   gap: 13px;
   padding: 0 13px;
+  border: 0;
   border-radius: 11px;
   color: #aaa5ba;
+  background: transparent;
+  font: inherit;
   font-weight: 700;
+  text-align: left;
+  cursor: pointer;
   transition:
     background 0.18s ease,
     color 0.18s ease;
@@ -695,10 +700,23 @@ textarea:focus-visible {
   color: var(--ink);
   background: #292542;
 }
+.capture-nav-button {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  padding: 0;
+  color: #281d39;
+  background: linear-gradient(135deg, #ddb0f2, #a981df);
+  box-shadow: 0 8px 24px #a981df29;
+}
+.capture-nav-button:hover {
+  color: #281d39;
+  background: linear-gradient(135deg, #e9c6f7, #b995e7);
+}
 .sidebar-bottom {
   margin-top: auto;
 }
-.capture-button,
 .button {
   min-height: 44px;
   border: 0;
@@ -709,20 +727,6 @@ textarea:focus-visible {
   gap: 8px;
   padding: 0 17px;
   font-weight: 700;
-}
-.capture-button {
-  width: 100%;
-  color: #281d39;
-  background: linear-gradient(135deg, #ddb0f2, #a981df);
-  box-shadow: 0 8px 24px #a981df29;
-}
-.top-capture {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  padding: 0;
-  gap: 0;
-  margin-left: auto;
 }
 .demo-note {
   margin: 14px 0 0;
@@ -752,6 +756,30 @@ textarea:focus-visible {
   border-bottom: 1px solid var(--line);
   background: #111427ef;
   backdrop-filter: blur(16px);
+}
+.topbar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+.topbar-settings {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 9px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.topbar-settings:hover,
+.topbar-settings.active {
+  color: var(--ink);
+  background: var(--surface-2);
 }
 .crumb {
   display: flex;
@@ -1339,15 +1367,31 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     place-items: center;
     align-content: center;
     gap: 3px;
+    border: 0;
     border-radius: 9px;
     color: var(--muted);
+    background: transparent;
+    font-family: inherit;
     font-size: 10px;
     font-weight: 700;
     white-space: nowrap;
+    cursor: pointer;
   }
   .bottom-link.active {
     color: #eedbff;
     background: #403055;
+  }
+  .bottom-link.capture-nav-button {
+    width: auto;
+    height: auto;
+    min-width: 0;
+    color: #281d39;
+    background: linear-gradient(135deg, #ddb0f2, #a981df);
+    box-shadow: 0 5px 16px #a981df29;
+  }
+  .bottom-link.capture-nav-button:hover {
+    color: #281d39;
+    background: linear-gradient(135deg, #e9c6f7, #b995e7);
   }
   .more-mobile > .bottom-link {
     width: 100%;
