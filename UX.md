@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Scratch, Library, and Settings. Capture sits beside Assistant at the far right of the header at every width; the mobile bottom navigation contains only its five destinations. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The desktop sidebar and mobile bar link to Hideout, Tasks, Recurring Tasks, Scratch, Library, and Settings. Capture sits beside Assistant at the far right of the header at every width; the mobile bottom navigation contains only its six destinations. Settings includes Sync and a link to Task delegation. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
@@ -104,7 +104,7 @@ archive Undo remains available in the action rail.
 
 - Desktop ≥1100px: full sidebar, a single Hideout list, and a multi-lane task board.
 - Medium 700–1099px: bottom nav, with task boards that may stack.
-- Small <700px: bottom nav and one-column content. All five bottom navigation items share equal widths. A drawer may use a full-height or bottom-sheet detail view.
+- Small <700px: bottom nav and one-column content. All six bottom navigation items share equal widths. A drawer may use a full-height or bottom-sheet detail view.
 - 320px viewport: content fits the document client width, including with a classic scrollbar. Keep focus and the last control clear of fixed navigation.
 
 ## Non-happy states
@@ -127,5 +127,5 @@ secondary to the name and primary actions.
 
 Use a native disclosure with an accessible label and remembered open state.
 Keep the due list readable at 320px, maintain 44px controls, and keep content
-clear of fixed bottom navigation. The five-item mobile navigation and header actions must fit at 320, 393, 768, 1024, and 1440px. Due occurrences reconcile on page
+clear of fixed bottom navigation. The six-item mobile navigation and header actions must fit at 320, 393, 768, 1024, and 1440px. Due occurrences reconcile on page
 open and refresh at the user's civil date boundary while the app is open.

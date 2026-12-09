@@ -60,8 +60,13 @@ test.describe("primary navigation", () => {
       const nav = page.getByRole("navigation", { name: "Main navigation" });
       if (width < 1100) {
         await expect(nav).toBeVisible();
-        await expect(nav.locator(".bottom-link")).toHaveCount(5);
+        const links = nav.locator(".bottom-link");
+        await expect(links).toHaveCount(6);
         await expect(nav.getByText("Capture", { exact: true })).toHaveCount(0);
+        const positions = await links.evaluateAll((items) =>
+          items.map((item) => item.getBoundingClientRect().y),
+        );
+        expect(new Set(positions).size).toBe(1);
       } else {
         await expect(nav).toBeHidden();
       }
