@@ -40,6 +40,9 @@ test.describe("primary navigation", () => {
       });
       await expect(assistant).toBeVisible();
       await expect(capture).toBeVisible();
+      await expect(capture).toHaveAttribute("aria-label", "Capture");
+      await expect(capture).toHaveText("");
+      await expect(capture.locator("svg")).toHaveCount(1);
 
       const assistantBox = await assistant.boundingBox();
       const captureBox = await capture.boundingBox();
@@ -62,11 +65,23 @@ test.describe("primary navigation", () => {
         await expect(nav).toBeVisible();
         const links = nav.locator(".bottom-link");
         await expect(links).toHaveCount(6);
+        await expect(nav.getByText("Recurring", { exact: true })).toBeVisible();
+        await expect(
+          nav.getByText("Recurring Tasks", { exact: true }),
+        ).toHaveCount(0);
         await expect(nav.getByText("Capture", { exact: true })).toHaveCount(0);
         const positions = await links.evaluateAll((items) =>
           items.map((item) => item.getBoundingClientRect().y),
         );
         expect(new Set(positions).size).toBe(1);
+        const labelHeights = await links
+          .locator("span")
+          .evaluateAll((items) =>
+            items.map((item) => item.getBoundingClientRect().height),
+          );
+        expect(
+          Math.max(...labelHeights) - Math.min(...labelHeights),
+        ).toBeLessThan(0.5);
       } else {
         await expect(nav).toBeHidden();
       }

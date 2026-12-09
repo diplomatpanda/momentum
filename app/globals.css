@@ -717,7 +717,11 @@ textarea:focus-visible {
   box-shadow: 0 8px 24px #a981df29;
 }
 .top-capture {
-  width: auto;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0;
+  gap: 0;
   margin-left: auto;
 }
 .demo-note {
@@ -1339,6 +1343,7 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     color: var(--muted);
     font-size: 10px;
     font-weight: 700;
+    white-space: nowrap;
   }
   .bottom-link.active {
     color: #eedbff;
