@@ -299,20 +299,33 @@ test("prerequisites gate readiness without changing status and allow cross-proje
       page.getByText("Dependencies: Ready prerequisite", { exact: false }),
     ).toBeVisible();
     await page.goto(`/quests/${dependent.id}`);
-    await page.getByLabel("Add prerequisite").selectOption(alternate.id);
     await page
+      .locator("summary")
+      .filter({ hasText: /^Details$/ })
+      .press("Enter");
+    const prerequisites = page.getByRole("region", { name: "Prerequisites" });
+    await prerequisites
+      .getByLabel("Add prerequisite")
+      .selectOption(alternate.id);
+    await prerequisites
       .getByRole("button", { name: "Add prerequisite", exact: true })
       .press("Enter");
     await expect(
-      page.getByRole("link", { name: "Alternate prerequisite", exact: true }),
+      prerequisites.getByRole("link", {
+        name: "Alternate prerequisite",
+        exact: true,
+      }),
     ).toBeVisible();
-    const removeAlternate = page.getByRole("button", {
+    const removeAlternate = prerequisites.getByRole("button", {
       name: /Remove Alternate prerequisite/,
     });
     if (testInfo.project.name === "phone") await removeAlternate.tap();
     else await removeAlternate.click();
     await expect(
-      page.getByRole("link", { name: "Alternate prerequisite", exact: true }),
+      prerequisites.getByRole("link", {
+        name: "Alternate prerequisite",
+        exact: true,
+      }),
     ).toHaveCount(0);
 
     const move = await request.patch(`/api/quests/${dependent.id}`, {

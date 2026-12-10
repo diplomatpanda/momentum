@@ -706,23 +706,29 @@
   border-radius: 8px;
 }
 
-.offline-snapshot-controls {
+.task-detail-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-detail-header .workspace-actions {
+  margin-top: 4px;
+}
+
+.task-detail-disclosure > summary {
+  align-content: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.task-detail-disclosure.workspace-panel {
+  padding-block: 4px;
+}
+
+.task-detail-sections {
   display: grid;
-  gap: 12px;
-  margin: 18px 0;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
-}
-
-.offline-snapshot-controls h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.offline-snapshot-controls .workspace-actions {
-  flex-wrap: wrap;
+  gap: 14px;
+  padding-block: 4px 12px;
 }
 
 .workspace-shell.offline-reader {

@@ -63,6 +63,10 @@ test("links tasks across projects and keeps the dependent project as metadata", 
   try {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(`/tasks/${dependent.id}`);
+    await page
+      .locator("summary")
+      .filter({ hasText: /^Details$/ })
+      .press("Enter");
     await expect(
       page.getByRole("combobox", { name: "Add prerequisite" }),
     ).toBeVisible();

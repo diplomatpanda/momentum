@@ -131,12 +131,6 @@ async function activateAction(page: Page, pattern: RegExp, keyboard = false) {
   }
 }
 
-async function expectPinned(page: Page) {
-  await expect(page.locator(".offline-snapshot-controls")).toContainText(
-    "Pinned on this device",
-  );
-}
-
 async function seedProjectCopy(page: Page, projectId: string) {
   const payload = await page.evaluate(async (id) => {
     const response = await fetch(`/api/offline-snapshots/project/${id}`, {
@@ -158,6 +152,41 @@ async function seedProjectCopy(page: Page, projectId: string) {
         transaction.objectStore("snapshots").put({
           ...value,
           key: `project:${value.id}`,
+          capturedAt: Date.now(),
+          localRevision: Date.now(),
+        });
+        transaction.oncomplete = () => {
+          database.close();
+          resolve();
+        };
+        transaction.onerror = () => reject(transaction.error);
+      };
+    });
+  }, payload);
+}
+
+async function seedQuestCopy(page: Page, questId: string) {
+  const payload = await page.evaluate(async (id) => {
+    const response = await fetch(`/api/offline-snapshots/quest/${id}`, {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Quest offline copy unavailable.");
+    return response.json();
+  }, questId);
+  await page.evaluate((value) => {
+    const request = indexedDB.open("momentum-offline-snapshots", 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("snapshots"))
+        request.result.createObjectStore("snapshots", { keyPath: "key" });
+    };
+    return new Promise<void>((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const transaction = database.transaction("snapshots", "readwrite");
+        transaction.objectStore("snapshots").put({
+          ...value,
+          key: `quest:${value.id}`,
           capturedAt: Date.now(),
           localRevision: Date.now(),
         });
@@ -296,7 +325,7 @@ async function seedIncompatibleSnapshot(page: Page) {
   );
 }
 
-test("pins only the selected project and quest, then reads them after offline reload", async ({
+test("reads only the selected project and quest copies after offline reload", async ({
   page,
   request,
   context,
@@ -306,9 +335,7 @@ test("pins only the selected project and quest, then reads them after offline re
   await page.goto(`/quests/projects/${project.id}`);
   expect(await waitForWorkerReady(page)).toBe(true);
   await seedProjectCopy(page, project.id);
-  await page.goto(`/quests/${quest.id}`);
-  await clickAction(page, /\bpin\b/i);
-  await expectPinned(page);
+  await seedQuestCopy(page, quest.id);
 
   await page.goto("/offline-copies");
   await expect(offlineCopy(page, project.name)).toHaveCount(1);
@@ -457,9 +484,7 @@ test("refreshes and removes one local snapshot without changing the server recor
   const { project, quest } = await createWorkspace(request);
   await page.goto(`/quests/projects/${project.id}`);
   await seedProjectCopy(page, project.id);
-  await page.goto(`/quests/${quest.id}`);
-  await clickAction(page, /\bpin\b/i);
-  await expectPinned(page);
+  await seedQuestCopy(page, quest.id);
 
   const renamed = `${project.name} refreshed`;
   const projectRead = await request.get(`/api/projects/${project.id}`);
@@ -573,9 +598,7 @@ test("keeps captures out of Cache Storage and preserves the outbox across an upd
 
   await page.goto(fixture.url(`/quests/projects/${project.id}`));
   await seedProjectCopy(page, project.id);
-  await page.goto(fixture.url(`/quests/${quest.id}`));
-  await clickAction(page, /\bpin\b/i);
-  await expectPinned(page);
+  await seedQuestCopy(page, quest.id);
 
   await page.goto(fixture.url("/outbox"));
   await page.evaluate(async () => {
@@ -803,13 +826,13 @@ test("preserves the active shell when a same-cache candidate install fails", asy
       waitUntil: "domcontentloaded",
     });
     await expect(
-      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+      page.getByRole("link", { name: "Momentum · offline" }),
     ).toBeVisible();
     await page.goto(fixture.url("/offline"), {
       waitUntil: "domcontentloaded",
     });
     await expect(
-      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+      page.getByRole("link", { name: "Momentum · offline" }),
     ).toBeVisible();
     expect(await outboxRecords(page)).toMatchObject([
       {
@@ -845,45 +868,4 @@ test("keeps capture usable online while a first install cannot prepare offline w
   } finally {
     fixture.setServiceWorkerPreparationFailure(false);
   }
-});
-
-test("reports a truthful storage failure when a snapshot cannot be written", async ({
-  page,
-  request,
-}) => {
-  const { quest } = await createWorkspace(request);
-  await page.goto(`/quests/${quest.id}`);
-  await page.evaluate(() => {
-    const originalPut = IDBObjectStore.prototype.put;
-    Object.defineProperty(IDBObjectStore.prototype, "put", {
-      configurable: true,
-      value: function (
-        this: IDBObjectStore,
-        ...args: Parameters<IDBObjectStore["put"]>
-      ) {
-        if (this.name !== "snapshots") return originalPut.apply(this, args);
-        throw new DOMException(
-          "Synthetic quota exceeded",
-          "QuotaExceededError",
-        );
-      },
-    });
-    (
-      window as unknown as { restoreSnapshotPut: () => void }
-    ).restoreSnapshotPut = () => {
-      Object.defineProperty(IDBObjectStore.prototype, "put", {
-        configurable: true,
-        value: originalPut,
-      });
-    };
-  });
-  await clickAction(page, /\bpin\b/i);
-  await expect(
-    page.locator(".offline-snapshot-controls").getByRole("alert"),
-  ).toContainText("This device has no room for another offline copy.");
-  await page.evaluate(() =>
-    (
-      window as unknown as { restoreSnapshotPut: () => void }
-    ).restoreSnapshotPut(),
-  );
 });

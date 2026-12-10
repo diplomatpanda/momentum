@@ -603,6 +603,7 @@ test("task detail exposes a keyboard-operable milestone selector", async ({
   const child = await createQuest(request, project.id, "Child");
   try {
     await page.goto(`/tasks/${child.id}`);
+    await page.getByText("Details", { exact: true }).click();
     const milestone = page.getByRole("combobox", {
       name: "Milestone",
       exact: true,
@@ -616,6 +617,7 @@ test("task detail exposes a keyboard-operable milestone selector", async ({
       .poll(async () => (await currentQuest(request, child.id)).milestoneId)
       .toBe(milestoneIds[0]);
     await page.reload();
+    await page.getByText("Details", { exact: true }).press("Enter");
     await expect(milestone).toHaveValue(milestoneIds[0]);
     await milestone.selectOption("");
     await page.getByRole("button", { name: "Save milestone" }).click();

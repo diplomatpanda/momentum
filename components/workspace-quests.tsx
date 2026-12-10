@@ -31,7 +31,6 @@ import {
   useWorkspaceWrite,
 } from "./workspace-form";
 
-import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { useProjectInlineEditor } from "./project-inline-editor";
 import { QuestGroupForm, QuestGroupList } from "./quest-groups";
 import { requestId } from "./camp";
@@ -1311,12 +1310,16 @@ export function QuestPage({
   prerequisiteChoices,
   origin = "tasks",
   returnHref: requestedReturnHref,
+  lifecycleAction,
+  linkedPeople,
   children,
 }: {
   view: QuestView;
   group: { id: string; title: string } | null;
   origin?: "tasks" | "weekly" | "search";
   returnHref?: string;
+  lifecycleAction: ReactNode;
+  linkedPeople?: ReactNode;
   prerequisiteChoices: Array<
     Pick<Quest, "id" | "title"> & { projectName: string | null }
   >;
@@ -1332,6 +1335,14 @@ export function QuestPage({
     requestedReturnHref ?? (origin === "weekly" ? "/weekly" : "/tasks");
   const close = useCallback(() => setEdit(null), []);
   const blocked = Boolean(quest.blockedReason || quest.prerequisiteBlocked);
+  const editable = project?.state !== "archived" && !archivedTask;
+  const blockers = quest.prerequisites.filter(
+    (item) => item.prerequisiteStatus !== "done",
+  );
+  const hasPrerequisites =
+    quest.prerequisites.length > 0 ||
+    (editable && prerequisiteChoices.some(({ id }) => id !== quest.id));
+  const hasMilestones = Boolean(quest.milestoneId || projectMilestones.length);
   const markDone = () =>
     void mutation.save(async () => {
       await workspaceWrite(`/api/tasks/${quest.id}`, "PATCH", {
@@ -1341,7 +1352,7 @@ export function QuestPage({
       router.refresh();
     });
   return (
-    <div className="workspace-shell">
+    <div className="workspace-shell task-detail">
       <Link href={returnHref}>
         {returnHref.startsWith("/weekly")
           ? "Back to weekly"
@@ -1349,12 +1360,46 @@ export function QuestPage({
             ? "Back to task search"
             : workspaceLabels.tasks}
       </Link>
-      <header className="workspace-heading">
-        <div>
-          <p className="eyebrow">{workspaceLabels.task}</p>
+      <header className="workspace-heading task-detail-header">
+        <div className="task-detail-heading">
           <h1>{quest.title}</h1>
+          <div className="workspace-project-meta">
+            <span className="workspace-state">
+              {workspaceLabel(quest.status)}
+            </span>
+            {archivedTask && <span>Archived task</span>}
+            {quest.estimateMinutes !== null && (
+              <span>{quest.estimateMinutes} minutes</span>
+            )}
+            {project?.state === "archived" && <span>Archived project</span>}
+          </div>
+          <nav aria-label="Task hierarchy" className="workspace-project-meta">
+            {project?.areaId && project.areaName && (
+              <>
+                <Link href={`/quests/areas/${project.areaId}`}>
+                  {project.areaName}
+                </Link>
+                <span aria-hidden="true">›</span>
+              </>
+            )}
+            {project ? (
+              <Link href={projectHref(project.id)}>{project.name}</Link>
+            ) : (
+              <span>No project</span>
+            )}
+            {group && (
+              <>
+                <span aria-hidden="true">›</span>
+                <Link href={questGroupHref(group.id)}>{group.title}</Link>
+              </>
+            )}
+          </nav>
         </div>
-        <div className="workspace-actions">
+        <div
+          className="workspace-actions"
+          role="group"
+          aria-label="Task actions"
+        >
           {!archivedTask &&
             project?.state !== "archived" &&
             quest.status !== "done" &&
@@ -1381,6 +1426,7 @@ export function QuestPage({
               Edit task
             </button>
           )}
+          {lifecycleAction}
         </div>
       </header>
       {mutation.error && (
@@ -1388,35 +1434,6 @@ export function QuestPage({
           {mutation.error}
         </p>
       )}
-      <div className="workspace-project-meta">
-        <span className="workspace-state">{workspaceLabel(quest.status)}</span>
-        {archivedTask && <span>Archived task</span>}
-        {quest.estimateMinutes !== null && (
-          <span>{quest.estimateMinutes} minutes</span>
-        )}
-        {project?.state === "archived" && <span>Archived project</span>}
-      </div>
-      <nav aria-label="Task hierarchy" className="workspace-project-meta">
-        {project?.areaId && project.areaName && (
-          <>
-            <Link href={`/quests/areas/${project.areaId}`}>
-              {project.areaName}
-            </Link>
-            <span aria-hidden="true">›</span>
-          </>
-        )}
-        {project ? (
-          <Link href={projectHref(project.id)}>{project.name}</Link>
-        ) : (
-          <span>No project</span>
-        )}
-        {group && (
-          <>
-            <span aria-hidden="true">›</span>
-            <Link href={questGroupHref(group.id)}>{group.title}</Link>
-          </>
-        )}
-      </nav>
       <section className="workspace-panel" id="task-notes">
         <h2>Notes</h2>
         <p className="workspace-subtitle">
@@ -1428,32 +1445,40 @@ export function QuestPage({
         {quest.prerequisiteBlocked && (
           <p className="workspace-blocker">
             Waiting on:{" "}
-            {quest.prerequisites
-              .filter((item) => item.prerequisiteStatus !== "done")
-              .map((item) => item.prerequisiteTitle)
-              .join(", ")}
+            {blockers.map((item, index) => (
+              <span key={item.id}>
+                {index > 0 && ", "}
+                <Link href={`/tasks/${item.prerequisiteQuestId}`}>
+                  {item.prerequisiteTitle}
+                </Link>
+              </span>
+            ))}
           </p>
         )}
       </section>
-      {(quest.milestoneId || projectMilestones.length > 0) && (
-        <TaskMilestonePanel
-          key={`${quest.version}:${quest.milestoneId ?? ""}`}
-          quest={quest}
-          milestones={projectMilestones}
-          editable={project?.state !== "archived" && !archivedTask}
-        />
+      {(hasPrerequisites || hasMilestones || linkedPeople) && (
+        <details className="workspace-panel task-detail-disclosure">
+          <summary>Details</summary>
+          <div className="task-detail-sections">
+            {hasPrerequisites && (
+              <QuestPrerequisitePanel
+                quest={quest}
+                candidates={prerequisiteChoices}
+                editable={editable}
+              />
+            )}
+            {hasMilestones && (
+              <TaskMilestonePanel
+                key={`${quest.version}:${quest.milestoneId ?? ""}`}
+                quest={quest}
+                milestones={projectMilestones}
+                editable={editable}
+              />
+            )}
+            {linkedPeople}
+          </div>
+        </details>
       )}
-      <QuestPrerequisitePanel
-        quest={quest}
-        candidates={prerequisiteChoices}
-        editable={project?.state !== "archived" && !archivedTask}
-      />
-      <TaskDependencySummary quest={quest} />
-      <OfflineSnapshotControls
-        kind="quest"
-        id={quest.id}
-        sourceVersion={quest.version}
-      />
       {children}
       {edit && (
         <QuestForm
@@ -1465,35 +1490,6 @@ export function QuestPage({
         />
       )}
     </div>
-  );
-}
-
-function TaskDependencySummary({ quest }: { quest: Quest }) {
-  const unresolved = quest.prerequisites.find(
-    (item) => item.prerequisiteStatus !== "done" && !item.prerequisiteArchived,
-  );
-  return (
-    <section
-      className="workspace-panel"
-      aria-labelledby="task-dependency-summary"
-    >
-      <h2 id="task-dependency-summary">Dependency summary</h2>
-      {unresolved ? (
-        <p className="workspace-blocker">
-          First unresolved prerequisite:{" "}
-          <Link href={`/tasks/${unresolved.prerequisiteQuestId}`}>
-            {unresolved.prerequisiteTitle}
-          </Link>
-        </p>
-      ) : (
-        <p>No unresolved prerequisites.</p>
-      )}
-      <h3>What this unblocks</h3>
-      <p className="workspace-subtitle">
-        Dependent tasks appear here when they are linked to this task.
-        Completing this task will make any waiting dependents actionable.
-      </p>
-    </section>
   );
 }
 
@@ -1521,10 +1517,7 @@ function TaskMilestonePanel({
     });
   };
   return (
-    <section
-      className="workspace-panel"
-      aria-labelledby="quest-grouping-heading"
-    >
+    <section aria-labelledby="quest-grouping-heading">
       <h2 id="quest-grouping-heading">Project milestone</h2>
       {editable ? (
         <form className="workspace-grouping-form" onSubmit={save}>
@@ -1594,18 +1587,8 @@ function QuestPrerequisitePanel({
       router.refresh();
     });
   return (
-    <section
-      className="workspace-panel"
-      aria-labelledby="quest-prerequisites-heading"
-    >
-      <div className="workspace-heading">
-        <div>
-          <h2 id="quest-prerequisites-heading">Prerequisites</h2>
-          <p className="workspace-subtitle">
-            Complete these tasks before advancing this task.
-          </p>
-        </div>
-      </div>
+    <section aria-labelledby="quest-prerequisites-heading">
+      <h2 id="quest-prerequisites-heading">Prerequisites</h2>
       {quest.prerequisites.length ? (
         <ul className="workspace-prerequisite-list">
           {quest.prerequisites.map((item) => (
