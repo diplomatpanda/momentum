@@ -38,8 +38,7 @@ export function RestoreTaskButton({
   }
 
   return (
-    <section className="workspace-panel" aria-label="Archived task">
-      <p>This task is archived.</p>
+    <>
       <button
         className="secondary-button"
         type="button"
@@ -48,7 +47,11 @@ export function RestoreTaskButton({
       >
         {pending ? "Restoring…" : "Restore task"}
       </button>
-      {error && <p role="alert">{error}</p>}
-    </section>
+      {error && (
+        <p className="workspace-notice" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }

@@ -523,6 +523,10 @@ test(
 
                     await page.goto(base + taskPath);
                     await page
+                      .locator("summary")
+                      .filter({ hasText: /^Run history$/ })
+                      .click();
+                    await page
                       .getByRole("list", { name: "Run history" })
                       .locator(`a[href="${runPath}"]`)
                       .click();

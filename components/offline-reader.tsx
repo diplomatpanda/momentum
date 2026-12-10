@@ -181,7 +181,7 @@ export function OfflineReader() {
       if (!next) {
         await load();
         setError(
-          "This offline copy is no longer pinned. Pin it again while connected.",
+          "This offline copy is no longer available. Enable syncing in Settings → Sync to create it again.",
         );
         return;
       }
@@ -322,13 +322,12 @@ export function OfflineReader() {
         <div className="workspace-empty">
           <h2>No pinned offline copies</h2>
           <p>
-            Open a project or task while connected and choose Pin for offline.
-          </p>
-          {online && (
-            <Link href="/tasks" prefetch={false}>
-              Browse tasks and projects
+            Offline copies are managed automatically. Enable syncing in{" "}
+            <Link href="/settings#sync" prefetch={false}>
+              Settings → Sync
             </Link>
-          )}
+            .
+          </p>
         </div>
       ) : (
         <div className="offline-reader-grid">

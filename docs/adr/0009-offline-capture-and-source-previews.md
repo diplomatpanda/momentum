@@ -39,6 +39,11 @@ loads only local copies and can retry captures through Quick Capture.
 Pin and Refresh are explicit online reads. Remove and Clear pinned copies affect
 only the snapshot store.
 
+The automatic workspace sync described in [ADR 0046](0046-offline-workspace-and-images.md)
+now handles new offline data through Settings → Sync. The task detail page no
+longer creates manual pins. The legacy reader can still open, refresh, and remove
+copies already on the device.
+
 The managed Unraid release terminates HTTPS with its own persistent CA on
 the private LAN. The HTTP listener continues to serve online use. The
 worker, PostgreSQL, and provider gateway keep their existing network

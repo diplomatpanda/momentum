@@ -33,11 +33,13 @@ export function WorkspaceLibraryLinks({
   destinationId,
   links,
   archived,
+  hideEmptyMessage = false,
 }: {
   kind: "project" | "quest";
   destinationId: string;
   links: WorkspaceLibrary | null;
   archived: boolean;
+  hideEmptyMessage?: boolean;
 }) {
   const router = useRouter();
   const [picker, setPicker] = useState<HTMLElement | null>(null);
@@ -46,6 +48,8 @@ export function WorkspaceLibraryLinks({
   const add = useRef<HTMLButtonElement>(null);
   const mutation = useWorkspaceWrite();
   const headingId = `${kind}-library-title`;
+  const empty = links && !links.source && !links.items.length;
+  if (hideEmptyMessage && archived && empty) return null;
   return (
     <section
       className="workspace-panel workspace-library-links"
@@ -73,9 +77,7 @@ export function WorkspaceLibraryLinks({
           <ReferenceLink item={links.source} />
         </p>
       )}
-      {links && !links.source && !links.items.length && (
-        <p>No Library items linked yet.</p>
-      )}
+      {!hideEmptyMessage && empty && <p>No Library items linked yet.</p>}
       {links && links.items.length > 0 && (
         <ul className="workspace-library-list">
           {links.items.map((item) => (

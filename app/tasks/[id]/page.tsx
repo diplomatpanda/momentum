@@ -14,6 +14,7 @@ import { WorkspaceLibraryLinks } from "../../../components/workspace-library";
 import { getWorkspaceLibrary } from "../../../lib/db/workspace-library";
 
 import { getQuestRuns } from "../../../lib/db/runs";
+import { isUnresolvedRun } from "../../../lib/runs";
 import { QuestSimulationAssignment } from "../../../components/simulation-run";
 import { SimulationHistory } from "../../../components/simulation-history";
 import { WeeklyAddButton } from "../../../components/weekly-add-button";
@@ -75,19 +76,22 @@ export default async function TaskRoute({
     return <WorkspaceUnavailable />;
   }
   if (!view) notFound();
+  const archived = Boolean(view.quest.archivedAt);
+  const projectArchived = view.projects.some(
+    (project) =>
+      project.id === view.quest.projectId && project.state === "archived",
+  );
   const [links, simulations, questPeople, group, prerequisiteChoices] =
     await Promise.all([
       getWorkspaceLibrary("quest", id).catch(() => null),
       getQuestRuns(id).catch(() => null),
       listQuestPeople(id).catch(() => []),
       getTaskQuest(id).catch(() => null),
-      view.quest.archivedAt
+      archived || projectArchived
         ? []
         : listTaskPrerequisiteChoices().catch(() => []),
     ]);
-  let disabledReason: string | undefined;
-  if (!simulations) disabledReason = "Simulations are unavailable.";
-  else disabledReason = simulations.options.disabledReason;
+  const runs = simulations?.runs ?? [];
   return (
     <QuestPage
       key={id}
@@ -96,67 +100,70 @@ export default async function TaskRoute({
       origin={from === "weekly" || from === "search" ? from : "tasks"}
       returnHref={returnUrl?.startsWith("/") ? returnUrl : undefined}
       prerequisiteChoices={prerequisiteChoices}
+      lifecycleAction={
+        archived ? (
+          <RestoreTaskButton id={id} version={view.quest.version} />
+        ) : (
+          <WeeklyAddButton kind="task" id={id} />
+        )
+      }
+      linkedPeople={
+        questPeople.length ? (
+          <section aria-labelledby="quest-people-heading">
+            <h2 id="quest-people-heading">People</h2>
+            <ul className="workspace-record-links">
+              {questPeople.map((person) => (
+                <li key={person.id}>
+                  <Link
+                    href={`/library?view=people&person=${encodeURIComponent(person.id)}#person-${person.id}`}
+                  >
+                    {person.displayName}
+                  </Link>
+                  {person.organization && <span>{person.organization}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null
+      }
     >
-      {view.quest.archivedAt ? (
-        <RestoreTaskButton id={id} version={view.quest.version} />
-      ) : (
-        <WeeklyAddButton kind="task" id={id} />
-      )}
       <WorkspaceLibraryLinks
         kind="quest"
         destinationId={id}
         links={links}
-        archived={
-          Boolean(view.quest.archivedAt) ||
-          view.projects.some(
-            (project) =>
-              project.id === view.quest.projectId &&
-              project.state === "archived",
-          )
-        }
+        archived={archived || projectArchived}
+        hideEmptyMessage
       />
-      {questPeople.length > 0 && (
+      {(!archived || runs.length > 0 || !simulations) && (
         <section
           className="workspace-panel"
-          aria-labelledby="quest-people-heading"
+          aria-labelledby="quest-simulations-heading"
         >
-          <h2 id="quest-people-heading">People</h2>
-          <p className="workspace-subtitle">
-            People explicitly linked to this task.
-          </p>
-          <ul className="workspace-record-links">
-            {questPeople.map((person) => (
-              <li key={person.id}>
-                <Link
-                  href={`/library?view=people&person=${encodeURIComponent(person.id)}#person-${person.id}`}
-                >
-                  {person.displayName}
-                </Link>
-                {person.organization && <span>{person.organization}</span>}
-              </li>
-            ))}
-          </ul>
+          <div className="workspace-heading">
+            <h2 id="quest-simulations-heading">Agent runs</h2>
+            {!archived && (
+              <QuestSimulationAssignment
+                questId={id}
+                disabledReason={
+                  simulations
+                    ? simulations.options.disabledReason
+                    : "Simulations are unavailable."
+                }
+              />
+            )}
+          </div>
+          {!simulations && <p role="status">Run history is unavailable.</p>}
+          {runs.length > 0 && (
+            <details
+              className="task-detail-disclosure"
+              open={runs.some(isUnresolvedRun)}
+            >
+              <summary>Run history</summary>
+              <SimulationHistory runs={runs} />
+            </details>
+          )}
         </section>
       )}
-      <section
-        className="workspace-panel"
-        aria-labelledby="quest-simulations-heading"
-      >
-        <div className="workspace-heading">
-          <h2 id="quest-simulations-heading">Agent runs</h2>
-          {!view.quest.archivedAt && (
-            <QuestSimulationAssignment
-              questId={id}
-              disabledReason={disabledReason}
-            />
-          )}
-        </div>
-        {simulations ? (
-          <SimulationHistory runs={simulations.runs} />
-        ) : (
-          <p>Run history is unavailable.</p>
-        )}
-      </section>
     </QuestPage>
   );
 }
