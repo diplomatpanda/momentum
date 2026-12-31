@@ -1,6 +1,7 @@
 import { createWorker } from "./engine";
 import { purgeMovementReviewInTransaction } from "../lib/movement-review-purge";
 import { purgeArchivedLibraryInTransaction } from "../lib/archive-retention-purge";
+import { purgeArchivedTasksInTransaction } from "../lib/task-archive-retention-purge";
 import { rolloverInTransaction } from "../lib/db/weekly-rollover";
 import { currentWorkspaceWeek } from "../lib/weekly-shortlist";
 import {
@@ -15,6 +16,9 @@ const healthOnly = process.argv.includes("--health");
 const requireOpenCode = process.argv.includes("--require-opencode");
 const archiveRetentionDryRun = process.argv.includes(
   "--archive-retention-dry-run",
+);
+const taskArchiveRetentionDryRun = process.argv.includes(
+  "--task-archive-retention-dry-run",
 );
 const requiredRunner =
   process.env.MOMENTUM_OPENCODE_MODEL?.trim() === OPENCODE_GO_MODEL
@@ -43,16 +47,24 @@ async function run() {
   if (healthOnly) return health();
   if (!databaseUrl) throw new Error("DATABASE_URL is required for the worker");
   const worker = createWorker(databaseUrl);
-  if (archiveRetentionDryRun) {
+  if (archiveRetentionDryRun || taskArchiveRetentionDryRun) {
     try {
-      const result = await worker.sql.begin((tx) =>
-        purgeArchivedLibraryInTransaction(tx, {
-          dryRun: archiveRetentionDryRun,
-        }),
-      );
-      console.log(
-        JSON.stringify({ job: "library-archive-retention", ...result }),
-      );
+      if (archiveRetentionDryRun) {
+        const result = await worker.sql.begin((tx) =>
+          purgeArchivedLibraryInTransaction(tx, { dryRun: true }),
+        );
+        console.log(
+          JSON.stringify({ job: "library-archive-retention", ...result }),
+        );
+      }
+      if (taskArchiveRetentionDryRun) {
+        const result = await worker.sql.begin((tx) =>
+          purgeArchivedTasksInTransaction(tx, { dryRun: true }),
+        );
+        console.log(
+          JSON.stringify({ job: "task-archive-retention", ...result }),
+        );
+      }
     } finally {
       await worker.sql.end({ timeout: 5 }).catch(() => undefined);
     }
@@ -65,6 +77,8 @@ async function run() {
   const purgeEnabled = process.env.MOMENTUM_ENABLE_REVIEW_PURGE === "1";
   const archiveRetentionEnabled =
     process.env.MOMENTUM_ENABLE_LIBRARY_ARCHIVE_PURGE === "1";
+  const taskArchiveRetentionEnabled =
+    process.env.MOMENTUM_ENABLE_TASK_ARCHIVE_PURGE === "1";
   function maintenanceFailure(
     job: string,
     operationId: string,
@@ -112,6 +126,7 @@ async function run() {
   rollover();
   let nextReviewSweep = 0;
   let nextArchiveRetentionSweep = 0;
+  let nextTaskArchiveRetentionSweep = 0;
   let workspaceAssistantRunning: Promise<void> | null = null;
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
@@ -171,6 +186,33 @@ async function run() {
             operationId,
             cause,
             nextArchiveRetentionSweep,
+          );
+        }
+      }
+      if (
+        taskArchiveRetentionEnabled &&
+        !stopping.signal.aborted &&
+        Date.now() >= nextTaskArchiveRetentionSweep
+      ) {
+        nextTaskArchiveRetentionSweep = Date.now() + 24 * 60 * 60 * 1000;
+        const operationId = crypto.randomUUID();
+        try {
+          const result = await worker.sql.begin((tx) =>
+            purgeArchivedTasksInTransaction(tx),
+          );
+          console.log(
+            JSON.stringify({
+              job: "task-archive-retention",
+              operationId,
+              ...result,
+            }),
+          );
+        } catch (cause) {
+          maintenanceFailure(
+            "task-archive-retention",
+            operationId,
+            cause,
+            nextTaskArchiveRetentionSweep,
           );
         }
       }

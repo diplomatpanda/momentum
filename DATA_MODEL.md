@@ -6,7 +6,7 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 |---|---|---|
 | `projects` | id, name, description, state, next_action, last_decision, paused_at | State ∈ idea/exploring/active/paused/done/archived; no invented AI recap |
 | `project_milestones` | id, project_id, title, rank, completed_at | Order fixed per project; completion tracked individually |
-| Tasks (stored in `quests`) | id, project_id, quest_group_id, title, notes, status, archived_at, estimate_minutes, source_item_id | Stable IDs preserve canonical source, prerequisite, run and historical Weekly references. Archive is reversible and removes the Task’s direct membership from the current week. Project and quest links are independently optional. |
+| Tasks (stored in `quests`) | id, project_id, quest_group_id, title, notes, status, archived_at, estimate_minutes, source_item_id | Stable IDs preserve canonical source, prerequisite, run and historical Weekly references. Archive is reversible and removes the Task’s direct membership from the current week. Daily retention removes unlinked archived Tasks after 30 days; those references protect a Task. Project and quest links are independently optional. |
 | `quest_groups` | id, project_id, title, notes, version | Progress is derived from member tasks. A quest with zero tasks stays open. |
 | Task prerequisites (stored in `quest_prerequisites`) | owner, task IDs, optional project audit reference, version | An owner-scoped acyclic graph spans the workspace. |
 | Weekly membership | owner, civil Sunday, position, task ID or quest group ID | One canonical target per entry and a versioned, ordered list per Sunday–Saturday week. |
