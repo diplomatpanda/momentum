@@ -43,6 +43,7 @@ field. Closing the dialog ends the batch.
 
 - The project filter shows matching project names and paths while typing and narrows the tree at the same time. Select a suggestion to see that branch. Clearing the filter restores the list's collapse state.
 - **Hide empty parents** is on by default and removes any parent branch with no unarchived task descendants. The browser remembers an explicit override. Search reveals matching branches without changing saved expansion. A new empty parent remains reachable from its creation confirmation.
+- Archived tasks remain restorable from **Archived tasks**. Daily retention removes eligible unlinked archived tasks after 30 days; linked tasks stay available.
 - Task detail starts with the title, status, hierarchy, and common actions. Notes and blocker links stay visible. A collapsed Details section holds prerequisites, milestones, and people when applicable. Library links and Generalist assignment stay accessible, and run history opens automatically when a run needs attention. Offline data is managed through Settings → Sync. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation uses the companion's effective permissions. Run details record the runner and approved scope.
 - Resume must derive its recap from real project activity; if no evidence exists, say "No previous session yet".
